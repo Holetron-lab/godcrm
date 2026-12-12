@@ -9,6 +9,7 @@
 import { dbGet, dbRun, dbAll, isPostgres, sqlNow, toBool, withTransactionAsync } from '../../database/connection.js';
 import { z } from 'zod';
 import { tableKeySchema } from '../../utils/tableKeySchema.js';
+import { columnKeySchema, deriveColumnKey } from '../../utils/columnKeySchema.js';
 import { VALID_COLUMN_TYPES, persistColumnType } from '../ColumnService.js';
 import { generateBaseId } from '../../utils/baseId.js';
 import { resolveSelectValues, validateAllColumns } from '../SelectValueResolver.js';
@@ -266,7 +267,16 @@ export const dataToolHandlers = {
     z.number().int().positive().parse(project_id);
     z.boolean().parse(show_in_nav);
     z.string().optional().parse(display_name);
-    z.array(z.object({ name: z.string().min(1), type: z.enum(VALID_COLUMN_TYPES).optional() }).passthrough()).parse(columns);
+    const normalizedColumns = z.array(z.object({
+      name: z.string().min(1),
+      key: columnKeySchema.optional(),
+      type: z.enum(VALID_COLUMN_TYPES).optional(),
+    }).passthrough())
+      .parse(columns)
+      .map(col => ({
+        ...col,
+        columnName: columnKeySchema.parse(col.key === undefined ? deriveColumnKey(col.name) : col.key),
+      }));
 
     return withTransactionAsync(async (trx) => {
       // Lock before inserting the table: its project FK also acquires a row lock.
@@ -280,12 +290,12 @@ export const dataToolHandlers = {
       `, [project_id, name, display_name || name, icon, toBool(show_in_nav), userId ?? null]);
       const tableId = tableResult.lastInsertRowid || tableResult.lastID;
 
-      for (let i = 0; i < columns.length; i++) {
-        const col = columns[i];
+      for (let i = 0; i < normalizedColumns.length; i++) {
+        const col = normalizedColumns[i];
         await trx.run(`
           INSERT INTO table_columns (table_id, column_name, display_name, type, config, width, is_required, order_index, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${sqlNow()}, ${sqlNow()})
-        `, [tableId, col.name.toLowerCase().replace(/\s+/g, '_'), col.name, persistColumnType(col.type === undefined ? 'text' : col.type),
+        `, [tableId, col.columnName, col.name, persistColumnType(col.type === undefined ? 'text' : col.type),
           JSON.stringify({ icon: col.icon || '📝', ...(col.settings || {}) }),
           col.width || 150, toBool(col.required), i + 1]);
       }

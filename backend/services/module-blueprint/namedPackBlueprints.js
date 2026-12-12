@@ -208,7 +208,7 @@ const AI_TABLES = [
     column('response_mode', 'select', { display: 'Response Mode', config: { ...select(['always', 'topic_only', 'mention_only']), default_value: 'mention_only' } }),
     column('default_budget_json', 'json', { display: 'Default Budget' }),
     column('comment'),
-    column('run_timeout_min', 'number', { config: { min: 1, max: 180, step: 1, default_value: 10 } }),
+    column('run_timeout_min', 'number', { display: 'Idle Timeout (min)', config: { min: 1, max: 180, step: 1, default_value: 60 } }),
   ], 'ai_agents'),
   table('ai_chat_history', 'ai_chat_history', 'AI Chat History', '💬', [
     column('agent_id', 'number'),

@@ -33,6 +33,22 @@ module.exports = {
       // env intentionally empty → inherit shell/PM2 parent env (JWT_SECRET, POSTGRES_*, etc.)
       env: {},
     },
+    {
+      name: 'factory-task-reader',
+      script: 'backend/workers/factory-task-reader-bot.js',
+      cwd: '/root/production/business-crm',
+      instances: 1,
+      exec_mode: 'fork',
+      autorestart: true,
+      max_memory_restart: '256M',
+      kill_timeout: 45000,
+      wait_ready: true,
+      listen_timeout: 60000,
+      max_restarts: 20,
+      restart_delay: 5000,
+      watch: false,
+      env: {},
+    },
     ...(process.env.CODEMODE_ENABLED === 'true' ? [{
       name: 'godcrm-sandbox',
       script: 'backend/workers/sandbox-host.js',

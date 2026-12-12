@@ -6,10 +6,10 @@ import socket
 import struct
 import threading
 import time
-from core import ROOT, STATE, ETC, RUN, canonical, request, sign, trusted, read_json, staging_session
+from core import ROOT, STATE, ETC, RUN, canonical, request, sign, trusted
 from ledger import Ledger
 from egress import Egress
-from runtime import readiness, execute, cleanup, lock_run
+from runtime import readiness, execute, cleanup, lock_run, run_session, fixture_create
 
 
 def serve_one(connection, key):
@@ -95,7 +95,10 @@ def execute_run(body, ledger, connection, gate):
             directory = RUN / body['run_id']
             directory.mkdir(mode=0o755)
             session = directory / 'session.json'
-            session.write_bytes(canonical(staging_session(read_json(ETC / 'staging-session.json', 32768, private=True), body['deadline_at'])))
+            session_value = run_session(body)
+            if body['writes']:
+                session_value['fixture'] = fixture_create(body, session_value)
+            session.write_bytes(canonical(session_value))
             os.chown(session, 65534, 65534)
             session.chmod(0o400)
             proxy = Egress(directory / 'egress.sock', body['deadline_at'] / 1000)
@@ -107,7 +110,8 @@ def execute_run(body, ledger, connection, gate):
         descriptor = ledger.save_artifact(body, value)
         checks = [{key: item for key, item in check.items() if key not in ('target', 'rule')}
                   | {'kind': check['rule']} for check in value['checks']]
-        if len(checks) > 100:
+        limit = 1000 if body['suite_id'] == 'inspection-qualification-v1' else 100
+        if len(checks) > limit:
             raise ValueError('report_limit')
         return {'run_id': body['run_id'], 'worker_id': body['worker_id'],
                 'report': {'passed': all(c['passed'] for c in checks), 'checks': checks, 'artifacts': [descriptor]}}

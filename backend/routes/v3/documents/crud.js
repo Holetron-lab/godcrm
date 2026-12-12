@@ -7,25 +7,10 @@ import {
   requireEditorAccess, slugify,
   createTableColumns, REGISTRY_COLUMNS, ATOMS_COLUMNS, DOCUMENT_TABLE_COLUMNS,
 } from './_helpers.js';
+import { withTransactionAsync } from '../../../database/connection.js';
+import { getBddTableId } from '../../../services/bdd/tableResolver.js';
 
 const router = express.Router();
-
-// ADR-0003 §C-1: resolve logical BDD tables (space 11) by name with per-process cache.
-// Used by create/delete hooks to keep symmetry without hardcoding table ids.
-const BDD_SPACE_ID = 11;
-const bddTableIdCache = new Map();
-async function resolveBddTableId(name) {
-  if (bddTableIdCache.has(name)) return bddTableIdCache.get(name);
-  const row = await dbGet(
-    `SELECT ut.id FROM universal_tables ut
-     JOIN projects p ON p.id = ut.project_id
-     WHERE p.space_id = ? AND ut.name = ? LIMIT 1`,
-    [BDD_SPACE_ID, name]
-  );
-  const id = row?.id || null;
-  if (id) bddTableIdCache.set(name, id);
-  return id;
-}
 
 /** POST /api/v3/projects/:projectId/documents/init */
 router.post('/projects/:projectId/documents/init', async (req, res) => {
@@ -157,16 +142,23 @@ router.post('/projects/:projectId/documents', async (req, res) => {
       return error(res, 'VALIDATION_ERROR', 'Registry provenance required (ADR-0003 C-1)', 400, { rejected_fields });
     }
 
-    // ADR-0154 (widget_id-first): when the widget is bound to a custom registry — e.g. a
-    // public-space _registry that doesn't match the project's default folder — the client
-    // passes registry_table_id explicitly. Honor it as the registry directly and derive
-    // project_id / folder_path / _atoms from that row (symmetry with the DELETE handler).
-    // When absent, fall back to the legacy project_id + folder_path resolution unchanged.
+    // ADR-0154: a custom title/order table requires documents-widget provenance.
+    // Canonical names/types retain their existing resolution.
     let registry, atoms, effectiveProjectId, effectiveFolderPath;
+    let registryColumns = [];
     if (registry_table_id) {
       const registryTable = await dbGet(
-        `SELECT id, project_id, folder_path FROM universal_tables WHERE id = ? AND name = '_registry'`,
-        [registry_table_id]
+        `SELECT id, project_id, folder_path FROM universal_tables
+         WHERE id = ? AND (
+           name = '_registry' OR table_type = 'documents_registry' OR EXISTS (
+             SELECT 1 FROM widgets w
+             WHERE w.preset_name = 'documents' AND (
+               w.config::jsonb->>'registry_table_id' = ?::text OR
+               w.config::jsonb->>'documents_table_id' = ?::text
+             )
+           )
+         )`,
+        [registry_table_id, String(registry_table_id), String(registry_table_id)]
       );
       if (!registryTable) return badRequest(res, 'registry_table_id does not resolve to a documents registry');
       registry = { id: registryTable.id };
@@ -175,6 +167,10 @@ router.post('/projects/:projectId/documents', async (req, res) => {
       atoms = await dbGet(
         `SELECT id FROM universal_tables WHERE project_id = ? AND name = '_atoms' AND folder_path LIKE ?`,
         [effectiveProjectId, `%${effectiveFolderPath}%`]
+      );
+      registryColumns = await dbAll(
+        'SELECT column_name, type FROM table_columns WHERE table_id = ?',
+        [registry.id]
       );
     } else {
       effectiveProjectId = projectId;
@@ -192,6 +188,15 @@ router.post('/projects/:projectId/documents', async (req, res) => {
 
     // Authorize against the effective registry owner (mirrors DELETE), after registry resolution.
     if (!(await requireEditorAccess(req, res, effectiveProjectId))) return;
+
+    if (registry_table_id) {
+      const columnTypes = new Map(registryColumns.map(column => [column.column_name, column.type]));
+      const hasTitle = ['name', 'title'].some(column => columnTypes.get(column) === 'text');
+      const hasOrder = ['order_index', 'order'].some(column => columnTypes.get(column) === 'number');
+      if (!hasTitle || columnTypes.get('status') !== 'select' || !hasOrder) {
+        return badRequest(res, 'registry_table_id has an incompatible documents registry schema');
+      }
+    }
 
     const docSlug = slug || slugify(name);
     const slugQuery = isPostgres()
@@ -216,31 +221,32 @@ router.post('/projects/:projectId/documents', async (req, res) => {
       }
     } catch (e) { /* Fallback to 'draft' */ }
 
-    const registryBaseId = generateBaseId();
     const initialRegistryData = {
       name, description: description || '', slug: docSlug,
       table_id: null, icon: icon || '📄',
       category: category || null, status: defaultStatus, order_index: 0
     };
+    if (registryColumns.some(column => column.column_name === 'title')) initialRegistryData.title = name;
+    if (registryColumns.some(column => column.column_name === 'order')) initialRegistryData.order = 0;
 
-    const registryResult = await dbRun(
-      `INSERT INTO table_rows (table_id, base_id, data, created_by) VALUES (?, ?, ?, ?)`,
-      [registry.id, registryBaseId, JSON.stringify(initialRegistryData), userId]
-    );
-    const documentId = registryResult.lastInsertRowid;
-
-    const tableName = `doc_${docSlug}_${documentId}`;
-    const docTableBaseId = generateBaseId();
-    const docTableResult = await dbRun(
-      `INSERT INTO universal_tables (project_id, name, display_name, table_type, folder_path, base_id, created_by)
-       VALUES (?, ?, ?, 'document_content', ?, ?, ?)`,
-      [effectiveProjectId, tableName, name, effectiveFolderPath, docTableBaseId, userId]
-    );
-    const docTableId = docTableResult.lastInsertRowid;
-
-    await createTableColumns(docTableId, DOCUMENT_TABLE_COLUMNS, atoms?.id);
-    const registryData = { ...initialRegistryData, table_id: docTableId };
-    await dbRun(`UPDATE table_rows SET data = ? WHERE id = ?`, [JSON.stringify(registryData), documentId]);
+    const { documentId, docTableId, tableName } = await withTransactionAsync(async (trx) => {
+      const registryResult = await trx.run(
+        `INSERT INTO table_rows (table_id, base_id, data, created_by) VALUES (?, ?, ?, ?)`,
+        [registry.id, generateBaseId(), JSON.stringify(initialRegistryData), userId]
+      );
+      const documentId = registryResult.lastInsertRowid;
+      const tableName = `doc_${docSlug}_${documentId}`;
+      const docTableResult = await trx.run(
+        `INSERT INTO universal_tables (project_id, name, display_name, table_type, folder_path, base_id, created_by)
+         VALUES (?, ?, ?, 'document_content', ?, ?, ?)`,
+        [effectiveProjectId, tableName, name, effectiveFolderPath, generateBaseId(), userId]
+      );
+      const docTableId = docTableResult.lastInsertRowid;
+      await createTableColumns(docTableId, DOCUMENT_TABLE_COLUMNS, atoms?.id, null, trx.run);
+      const registryData = { ...initialRegistryData, table_id: docTableId };
+      await trx.run(`UPDATE table_rows SET data = ? WHERE id = ?`, [JSON.stringify(registryData), documentId]);
+      return { documentId, docTableId, tableName };
+    });
 
     apiLogger.info(`[Documents v4] Created document "${name}" (${tableName}): registry_id=${documentId}, table_id=${docTableId}`);
 
@@ -253,7 +259,8 @@ router.post('/projects/:projectId/documents', async (req, res) => {
       if (widget) {
         const cfg = typeof widget.config === 'string' ? safeJsonParse(widget.config, {}) : (widget.config || {});
         if (cfg?.bdd_enabled === true) {
-          const specsTableId = await resolveBddTableId('bdd_specs');
+          const project = await dbGet('SELECT space_id FROM projects WHERE id = ?', [effectiveProjectId]);
+          const specsTableId = await getBddTableId('bdd_specs', project?.space_id);
           if (specsTableId) {
             const specBaseId = `bdd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
             const specData = {
@@ -290,7 +297,11 @@ router.delete('/documents/:documentId', async (req, res) => {
     const { registryTableId, deleteTable = true, reason = null } = req.body;
     if (!registryTableId) return badRequest(res, 'registryTableId is required');
 
-    const registryTable = await dbGet('SELECT project_id FROM universal_tables WHERE id = ?', [registryTableId]);
+    const registryTable = await dbGet(
+      'SELECT ut.project_id, p.space_id FROM universal_tables ut JOIN projects p ON p.id = ut.project_id WHERE ut.id = ?',
+      [registryTableId]
+    );
+    const resolveBddTableId = name => getBddTableId(name, registryTable?.space_id);
     if (registryTable?.project_id) {
       if (!(await requireEditorAccess(req, res, registryTable.project_id))) return;
     }

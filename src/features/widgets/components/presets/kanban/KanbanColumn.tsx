@@ -10,7 +10,7 @@ import type { KanbanDraggableCardProps, KanbanDroppableColumnProps, KanbanCardDa
 // ═══════════════════════════════════════════════
 export function KanbanDraggableCard({
   item, isExpanded, activeId,
-  cardTitleColumn, cardSubtitleColumn, assigneeColumn, startDateCol, endDateCol,
+  cardTitleColumn, cardSubtitleColumn, assigneeColumn, spaceId, startDateCol, endDateCol,
   colorCol, emojiCol, groupByColumn, cardColumns, visibleColumns,
   columnsInfo, relationData,
   onToggleExpand, onDoubleClick, onOpenComments, onOpenChat,
@@ -33,6 +33,7 @@ export function KanbanDraggableCard({
         cardTitleColumn={cardTitleColumn}
         cardSubtitleColumn={cardSubtitleColumn}
         assigneeColumn={assigneeColumn}
+        spaceId={spaceId}
         scheduledDateColumn={startDateCol}
         dueDateColumn={endDateCol}
         colorColumn={colorCol}
@@ -65,7 +66,7 @@ export function KanbanDraggableCard({
 export function KanbanDroppableColumn({
   columnValue, columnLabel, columnItems, columnColor,
   badgeStyles, columnStyles, colIndex, activeColumnId,
-  expandedCards, activeId, cardTitleColumn, cardSubtitleColumn, assigneeColumn,
+  expandedCards, activeId, cardTitleColumn, cardSubtitleColumn, assigneeColumn, spaceId,
   startDateCol, endDateCol, colorCol, emojiCol, groupByColumn,
   cardColumns, visibleColumns, columnsInfo, relationData,
   onToggleCardExpanded, onCardDoubleClick, onOpenRowChat,
@@ -190,6 +191,7 @@ export function KanbanDroppableColumn({
                           cardTitleColumn={cardTitleColumn}
                           cardSubtitleColumn={cardSubtitleColumn}
                           assigneeColumn={assigneeColumn}
+                          spaceId={spaceId}
                           startDateCol={startDateCol}
                           endDateCol={endDateCol}
                           colorCol={colorCol}
@@ -229,6 +231,7 @@ export function KanbanDroppableColumn({
                 cardTitleColumn={cardTitleColumn}
                 cardSubtitleColumn={cardSubtitleColumn}
                 assigneeColumn={assigneeColumn}
+                spaceId={spaceId}
                 startDateCol={startDateCol}
                 endDateCol={endDateCol}
                 colorCol={colorCol}

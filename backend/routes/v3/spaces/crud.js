@@ -208,7 +208,7 @@ import { success, created, error, badRequest, notFound } from '../../../utils/re
  *   delete:
  *     tags: [Spaces]
  *     summary: Delete space
- *     description: Deletes an empty space together with empty default dashboards. Remove projects, other dashboards and widgets first. Only owner or admin can delete.
+ *     description: Deletes a space with its projects, tables, dashboards and widgets. Only owner or admin can delete.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -223,8 +223,6 @@ import { success, created, error, badRequest, notFound } from '../../../utils/re
  *         description: Space deleted
  *       403:
  *         description: Forbidden - only owner or admin can delete
- *       409:
- *         description: Space still contains projects or dashboards (SPACE_NOT_EMPTY)
  *       404:
  *         description: Space not found
  */
@@ -458,11 +456,28 @@ export default function registerCrudRoutes(router) {
         return error(res, 'FORBIDDEN', 'You are not authorized to delete this space', 403);
       }
 
-      await deleteSpace(spaceId);
+      const parsedBody = z.object({
+        conversationAction: z.enum(['detach', 'move']).default('detach'),
+        targetSpaceId: z.coerce.number().int().positive().safe().optional()
+      }).safeParse(req.body ?? {});
+      if (!parsedBody.success) return badRequest(res, 'Invalid conversation deletion options');
+      const { conversationAction, targetSpaceId } = parsedBody.data;
+
+      if (conversationAction === 'move') {
+        if (!targetSpaceId || targetSpaceId === spaceId) {
+          return badRequest(res, 'A different target space is required');
+        }
+        const targetSpace = await getSpaceById(targetSpaceId);
+        if (!targetSpace) return notFound(res, 'Target space');
+        if (targetSpace.owner_id !== req.user.id && !isSysAdmin) {
+          return error(res, 'FORBIDDEN', 'You are not authorized to move conversations to this space', 403);
+        }
+      }
+
+      await deleteSpace(spaceId, { conversationAction, targetSpaceId });
 
       success(res, { message: 'Space deleted successfully' });
     } catch (err) {
-      if (err.code === 'SPACE_NOT_EMPTY') return error(res, err.code, err.message, 409);
       apiLogger.error('Error deleting space:', err);
       error(res, 'DELETE_ERROR', err.message, 500);
     }

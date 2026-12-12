@@ -1,0 +1,15 @@
+{
+  "base_url": "https://app.godcrm.ai",
+  "space_id": 7828,
+  "table_id": 123456,
+  "agent_user_id": 17,
+  "worker_id": "joel-imac-2017",
+  "blender_path": "/Applications/Blender.app/Contents/MacOS/Blender",
+  "ffmpeg_path": "/usr/local/bin/ffmpeg",
+  "ffprobe_path": "/usr/local/bin/ffprobe",
+  "sandbox_exec_path": "/usr/bin/sandbox-exec",
+  "state_dir": "/Users/REPLACE_ME/.godcrm-blender-worker",
+  "poll_seconds": 5,
+  "render_timeout_seconds": 1500,
+  "max_output_bytes": 104857600
+}

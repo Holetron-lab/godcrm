@@ -4,16 +4,12 @@
  * ADR-156 Appendix C §2.6 ("Review gate") — acceptance (the TOTP confirm flow)
  * is only enabled when the backing document's `review_status` is one of
  * 'ready_for_review' or 'in_review'. Anything else → 409 Conflict.
- *
- * The document lives in the ADRs widget registry table (id 2197). This is the
- * iteration-2 stub; actual TOTP verification is deferred to iteration 3.
  */
 
 import { dbGet } from '../../../database/connection.js';
 import { apiLogger } from '../../../utils/logger.js';
 import { error, notFound, badRequest } from '../../../utils/response.js';
 
-const ADR_REGISTRY_TABLE_ID = 2197;
 const ACCEPTANCE_ALLOWED_STATES = ['ready_for_review', 'in_review'];
 
 export default function registerAcceptanceRoutes(router) {
@@ -23,12 +19,13 @@ export default function registerAcceptanceRoutes(router) {
       if (!Number.isFinite(docId)) return badRequest(res, 'Invalid docId');
 
       const doc = await dbGet(`
-        SELECT id, data
-        FROM table_rows
-        WHERE table_id = ? AND id = ?
-      `, [ADR_REGISTRY_TABLE_ID, docId]);
+        SELECT tr.id, tr.data
+        FROM table_rows tr
+        JOIN universal_tables ut ON ut.id = tr.table_id
+        WHERE ut.table_type = 'documents_registry' AND tr.id = ?
+      `, [docId]);
 
-      if (!doc) return notFound(res, 'ADR document');
+      if (!doc) return notFound(res, 'Document');
 
       const data = typeof doc.data === 'string' ? JSON.parse(doc.data) : (doc.data || {});
       const reviewStatus = data.review_status || null;

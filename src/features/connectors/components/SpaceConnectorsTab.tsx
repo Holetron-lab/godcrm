@@ -183,7 +183,7 @@ export function SpaceConnectorsTab({ spaceId, initialExpandedSlug = null }: Spac
         </button>
         {isExpanded && (
           isRemoteMcp(t.slug) ? (
-            <RemoteMcpForm spaceId={spaceId} selected={t}
+            <RemoteMcpForm spaceId={spaceId} selected={t} connectors={connectors}
               onCreated={() => { void handleApiKeyCreated(); setExpandedSlug(null); }} />
           ) : t.auth_kind === 'mcp' ? (
             listLoading ? <ListSkeleton /> : !listError && <McpConnectorForm
@@ -517,7 +517,8 @@ function ConnectorRow({
               <p>{t(isMidjourney && check.ok ? 'spaces.connectors.midjourney.checkOk' : `spaces.connectors.mcp.${check.ok ? 'checkOk' : 'checkFailed'}`)}
                 {check.latency_ms !== undefined && <> · {t('spaces.connectors.mcp.latency', { ms: check.latency_ms })}</>}
               </p>
-              {check.error_code && <p>{t(`spaces.connectors.mcp.errors.${check.error_code}`)}</p>}
+              {check.error_code && <p>{t(remoteMcp && ['google_scope_missing', 'connector_source_unavailable', 'approval_required', 'tool_definition_stale', 'tool_not_permitted'].includes(check.error_code)
+                ? `spaces.connectors.remote.errors.${check.error_code}` : `spaces.connectors.mcp.errors.${check.error_code}`)}</p>}
               {check.tool_count !== undefined && <p>{t('spaces.connectors.mcp.tools', { count: check.tool_count })}</p>}
               {check.server_name && <p className="break-words">{check.server_name} {check.server_version}</p>}
             </>}

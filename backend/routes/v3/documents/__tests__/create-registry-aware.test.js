@@ -19,14 +19,22 @@ const CUSTOM_REGISTRY_ID = 2365;    // public-space _registry
 const REGISTRY_FOLDER = 'databases/public-docs/';
 
 const mocks = vi.hoisted(() => ({
+  dbAll: vi.fn(),
   dbGet: vi.fn(),
   dbRun: vi.fn(),
+  trxRun: vi.fn(),
+  rollback: vi.fn(),
+  withTransactionAsync: vi.fn(),
   requireEditorAccess: vi.fn(),
   createTableColumns: vi.fn(),
 }));
 
+vi.mock('../../../../database/connection.js', () => ({
+  withTransactionAsync: mocks.withTransactionAsync,
+}));
+
 vi.mock('../_helpers.js', () => ({
-  dbAll: vi.fn(async () => []),
+  dbAll: mocks.dbAll,
   dbGet: mocks.dbGet,
   dbRun: mocks.dbRun,
   isPostgres: () => true,
@@ -59,26 +67,41 @@ function startApp() {
   });
 }
 
+const CANONICAL_COLUMNS = [
+  { column_name: 'name', type: 'text' },
+  { column_name: 'status', type: 'select' },
+  { column_name: 'order_index', type: 'number' },
+];
+
 describe('POST /projects/:projectId/documents — registry-aware create (#3)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireEditorAccess.mockResolvedValue(true);
     mocks.createTableColumns.mockResolvedValue(undefined);
-    // dbRun: registry-row insert → id 5001; doc_content table insert → id 7001; updates → noop
-    mocks.dbRun.mockImplementation(async (sql) => {
+    mocks.dbAll.mockResolvedValue(CANONICAL_COLUMNS);
+    const run = async (sql) => {
       if (/INSERT INTO table_rows/i.test(sql)) return { lastInsertRowid: 5001 };
       if (/INSERT INTO universal_tables/i.test(sql)) return { lastInsertRowid: 7001 };
       return {};
+    };
+    mocks.dbRun.mockImplementation(run);
+    mocks.trxRun.mockImplementation(run);
+    mocks.withTransactionAsync.mockImplementation(async (callback) => {
+      try {
+        return await callback({ run: mocks.trxRun, get: mocks.dbGet, all: mocks.dbAll });
+      } catch (err) {
+        mocks.rollback();
+        throw err;
+      }
     });
   });
 
   it('resolves the explicit registry and authorizes against its owner project', async () => {
     mocks.dbGet.mockImplementation(async (sql) => {
-      // explicit registry lookup by id
-      if (/project_id, folder_path FROM universal_tables WHERE id = \? AND name = '_registry'/i.test(sql))
+      if (/FROM universal_tables\s+WHERE id = \?/i.test(sql))
         return { id: CUSTOM_REGISTRY_ID, project_id: REGISTRY_OWNER_PROJECT, folder_path: REGISTRY_FOLDER };
       if (/name = '_atoms'/i.test(sql)) return { id: 4242 };
-      return null; // no existing slug, no status col, no bdd widget
+      return null;
     });
 
     const ctx = await startApp();
@@ -92,34 +115,133 @@ describe('POST /projects/:projectId/documents — registry-aware create (#3)', (
       const body = await res.json();
       expect(body.data.document_id).toBe(5001);
 
-      // authorized against the registry owner (999), NOT the URL project (11)
       expect(mocks.requireEditorAccess).toHaveBeenCalledTimes(1);
       const authProjectArg = mocks.requireEditorAccess.mock.calls[0][2];
       expect(authProjectArg).toBe(REGISTRY_OWNER_PROJECT);
       expect(String(authProjectArg)).not.toBe(URL_PROJECT_ID);
 
-      // the registry row + doc_content table were inserted under the owner project + its folder
-      const docTableInsert = mocks.dbRun.mock.calls.find(([sql]) => /document_content/i.test(sql));
+      const writes = [...mocks.dbRun.mock.calls, ...mocks.trxRun.mock.calls];
+      const docTableInsert = writes.find(([sql]) => /document_content/i.test(sql));
       expect(docTableInsert).toBeDefined();
       const params = docTableInsert[1];
-      expect(params[0]).toBe(REGISTRY_OWNER_PROJECT);     // project_id
-      expect(params).toContain(REGISTRY_FOLDER);          // folder_path from registry row
+      expect(params[0]).toBe(REGISTRY_OWNER_PROJECT);
+      expect(params).toContain(REGISTRY_FOLDER);
     } finally {
       await new Promise((r) => ctx.server.close(r));
     }
   });
 
-  it('400s when registry_table_id does not resolve to a registry', async () => {
-    mocks.dbGet.mockResolvedValue(null); // nothing resolves
+  it('creates exactly one readable document in a widget-bound title/order registry', async () => {
+    const legacyRegistryId = 101560;
+    mocks.dbGet.mockImplementation(async (sql) => {
+      if (/FROM universal_tables\s+WHERE id = \?/i.test(sql)) {
+        if (!/preset_name = 'documents'/i.test(sql)) return null;
+        return { id: legacyRegistryId, project_id: REGISTRY_OWNER_PROJECT, folder_path: null, name: 'documents', table_type: null };
+      }
+      if (/column_name = 'status'/i.test(sql)) {
+        return { config: JSON.stringify({ options: [{ value: 'draft' }, { value: 'published' }] }) };
+      }
+      return null;
+    });
+    mocks.dbAll.mockResolvedValue([
+      { column_name: 'title', type: 'text' },
+      { column_name: 'parent_id', type: 'relation' },
+      { column_name: 'icon', type: 'text' },
+      { column_name: 'status', type: 'select' },
+      { column_name: 'order', type: 'number' },
+    ]);
+
+    const ctx = await startApp();
+    try {
+      const res = await fetch(`${ctx.baseUrl}/api/v3/projects/0/documents`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Программа экскурсии', registry_table_id: legacyRegistryId }),
+      });
+      expect(res.status).toBe(201);
+      expect((await res.json()).data).toMatchObject({ document_id: 5001, table_id: 7001 });
+
+      const registryInserts = mocks.trxRun.mock.calls.filter(([sql]) => /INSERT INTO table_rows/i.test(sql));
+      const contentTables = mocks.trxRun.mock.calls.filter(([sql]) => /document_content/i.test(sql));
+      expect(registryInserts).toHaveLength(1);
+      expect(contentTables).toHaveLength(1);
+      expect(mocks.dbRun).not.toHaveBeenCalled();
+      expect(JSON.parse(registryInserts[0][1][2])).toMatchObject({
+        name: 'Программа экскурсии', title: 'Программа экскурсии', status: 'draft', order: 0, order_index: 0,
+      });
+      const registryUpdate = mocks.trxRun.mock.calls.find(([sql]) => /UPDATE table_rows SET data/i.test(sql));
+      expect(JSON.parse(registryUpdate[1][0]).table_id).toBe(7001);
+      expect(mocks.createTableColumns.mock.calls[0][4]).toBe(mocks.trxRun);
+    } finally {
+      await new Promise((r) => ctx.server.close(r));
+    }
+  });
+
+  it('400s a widget-bound registry without the required document columns', async () => {
+    mocks.dbGet.mockImplementation(async (sql) => {
+      if (/FROM universal_tables\s+WHERE id = \?/i.test(sql)) {
+        return /preset_name = 'documents'/i.test(sql)
+          ? { id: CUSTOM_REGISTRY_ID, project_id: REGISTRY_OWNER_PROJECT, folder_path: REGISTRY_FOLDER }
+          : null;
+      }
+      return null;
+    });
+    mocks.dbAll.mockResolvedValue([{ column_name: 'title', type: 'text' }]);
+
     const ctx = await startApp();
     try {
       const res = await fetch(`${ctx.baseUrl}/api/v3/projects/${URL_PROJECT_ID}/documents`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Orphan', registry_table_id: 123456 }),
+        body: JSON.stringify({ name: 'Broken schema', registry_table_id: CUSTOM_REGISTRY_ID }),
       });
       expect(res.status).toBe(400);
-      expect(mocks.requireEditorAccess).not.toHaveBeenCalled(); // rejected before auth/writes
+      expect((await res.json()).error.message).toBe('registry_table_id has an incompatible documents registry schema');
+      expect(mocks.withTransactionAsync).not.toHaveBeenCalled();
+      expect(mocks.trxRun).not.toHaveBeenCalled();
+    } finally {
+      await new Promise((r) => ctx.server.close(r));
+    }
+  });
+
+  it('400s a foreign registry without widget provenance and never writes', async () => {
+    mocks.dbGet.mockResolvedValue(null);
+    const ctx = await startApp();
+    try {
+      const res = await fetch(`${ctx.baseUrl}/api/v3/projects/${URL_PROJECT_ID}/documents`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Foreign', registry_table_id: 123456 }),
+      });
+      expect(res.status).toBe(400);
+      const lookup = mocks.dbGet.mock.calls.find(([sql]) => /FROM universal_tables\s+WHERE id = \?/i.test(sql));
+      expect(lookup[0]).toContain("preset_name = 'documents'");
+      expect(lookup[0]).toContain('registry_table_id');
+      expect(mocks.requireEditorAccess).not.toHaveBeenCalled();
+      expect(mocks.withTransactionAsync).not.toHaveBeenCalled();
+    } finally {
+      await new Promise((r) => ctx.server.close(r));
+    }
+  });
+
+  it('rolls back the registry row and content table when column creation fails', async () => {
+    mocks.dbGet.mockImplementation(async (sql) => {
+      if (/FROM universal_tables\s+WHERE id = \?/i.test(sql))
+        return { id: CUSTOM_REGISTRY_ID, project_id: REGISTRY_OWNER_PROJECT, folder_path: REGISTRY_FOLDER };
+      return null;
+    });
+    mocks.createTableColumns.mockRejectedValue(new Error('column insert failed'));
+
+    const ctx = await startApp();
+    try {
+      const res = await fetch(`${ctx.baseUrl}/api/v3/projects/${URL_PROJECT_ID}/documents`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Atomic Doc', registry_table_id: CUSTOM_REGISTRY_ID }),
+      });
+      expect(res.status).toBe(500);
+      expect(mocks.rollback).toHaveBeenCalledTimes(1);
+      expect(mocks.dbRun).not.toHaveBeenCalled();
     } finally {
       await new Promise((r) => ctx.server.close(r));
     }
@@ -139,7 +261,6 @@ describe('POST /projects/:projectId/documents — registry-aware create (#3)', (
         body: JSON.stringify({ name: 'Legacy Doc' }),
       });
       expect(res.status).toBe(201);
-      // legacy path authorizes against the URL project
       expect(mocks.requireEditorAccess.mock.calls[0][2]).toBe(URL_PROJECT_ID);
     } finally {
       await new Promise((r) => ctx.server.close(r));

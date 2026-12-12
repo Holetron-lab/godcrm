@@ -20,7 +20,7 @@ async function resolveBinding(claims) {
   const identity = await loadAgentIdentity(c.agent_id);
   if (identity?.status !== 'active') throw new OpsDenied('agent_inactive');
   const job = await dbGet(`SELECT j.id FROM agent_jobs j JOIN conversations c ON c.id = j.conversation_id
-    WHERE j.id = ? AND j.agent_row_id = ? AND c.space_id = ? AND j.status = 'running'`,
+    WHERE j.id = ? AND j.agent_row_id = ? AND c.space_id = ? AND j.status IN ('running','processing')`,
   [Number(c.dispatch_job_id), c.agent_id, c.space_id]);
   if (!job) throw new OpsDenied('job_inactive');
   const row = await dbGet(`SELECT * FROM ops_browser_grants WHERE job_id = ? AND agent_id = ? AND space_id = ?
@@ -56,7 +56,10 @@ export async function browserPreflight({ claims, body, signal }) {
   const capabilities = z.object({ pins: browserPinsSchema, capabilities: browserCapabilitiesSchema,
     candidate_sha: z.literal(grant.candidate_sha), database: z.literal('godcrm_test'),
   }).strict().safeParse(result);
-  if (!capabilities.success || canonicalJson(result.pins) !== canonicalJson(grant.pins)) throw new OpsDenied('capability_unavailable', 503);
+  if (!capabilities.success || canonicalJson(result.pins) !== canonicalJson(grant.pins)
+      || (request.data.suite_id === 'table-sorting-v1' && capabilities.success && capabilities.data.capabilities.table_sorting !== true)) {
+    throw new OpsDenied('capability_unavailable', 503);
+  }
   const current = await resolveBinding(claims);
   if (canonicalJson(current) !== canonicalJson(grant) || current.expires_at.getTime() !== grant.expires_at.getTime()) throw new OpsDenied('grant_changed');
   return { grant, installation, suite_id: request.data.suite_id, capabilities: capabilities.data.capabilities };
@@ -138,12 +141,12 @@ export async function runBrowserSuite({ claims, body, signal }) {
       op: 'run', run_id: id, worker_id, job_id: p.grant.job_id, agent_id: p.grant.agent_id,
       space_id: p.grant.space_id, role: p.grant.role, repo: p.grant.repo,
       candidate_sha: p.grant.candidate_sha, pins: p.grant.pins, suite_id: p.suite_id,
-      deadline_at: deadline, cleanup_ms: 10000, writes: false,
+      deadline_at: deadline, cleanup_ms: 10000, writes: p.suite_id === 'table-sorting-v1',
     }, { signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()) });
     const parsed = z.object({ run_id: z.literal(id), worker_id: z.literal(worker_id), report: browserReportSchema }).strict().safeParse(result);
     if (!parsed.success) throw new OpsDenied('invalid_worker_report', 503);
     report = parsed.data.report;
-    const required = { 'computed-contrast-v1': ['contrast'], 'axe-v1': ['axe'], 'trace-metrics-v1': ['lcp','inp','cls'], 'clipboard-v1': ['clipboard'] }[p.suite_id];
+    const required = { 'computed-contrast-v1': ['contrast'], 'axe-v1': ['axe'], 'trace-metrics-v1': ['lcp','inp','cls'], 'clipboard-v1': ['clipboard'], 'table-sorting-v1': ['sorting'] }[p.suite_id];
     if (report.passed && (report.checks.some(c => !c.passed) || required.some(kind => !report.checks.some(c => c.kind === kind)))) throw new OpsDenied('invalid_worker_report', 503);
     if (controller.signal.aborted) throw new OpsDenied('cancelled', 409);
     const current = await resolveBinding(claims);

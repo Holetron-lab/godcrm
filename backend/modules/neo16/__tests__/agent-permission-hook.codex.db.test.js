@@ -66,6 +66,14 @@ beforeAll(async () => {
   expect(db.db).toMatch(/_test$/);
   expect([null, '127.0.0.1', '::1']).toContain(db.host);
 
+  for (const agentId of [NPC_AGENT_ID, OTHER_AGENT_ID]) {
+    await dbRun(
+      `INSERT INTO users (email, password_hash, name, encryption_key_encrypted, email_verified, user_type, managed_by_agent_row_id)
+       VALUES (?, 'test-hash', ?, 'test-key', 1, 'agent', ?)`,
+      [`neo16-codex-${agentId}@test.godcrm.local`, `Neo16 Codex ${agentId}`, agentId],
+    );
+  }
+
   const ins = await dbRun(
     `INSERT INTO _command_policies (scope, space_id, agent_id, tool_id, pattern, match_type, action, reason)
      VALUES ('global', NULL, ?, NULL, '.', 'regex', 'deny', 'neo16 2c test: NPC agents call no tools')`,
@@ -88,6 +96,7 @@ afterAll(async () => {
   await resolver.shutdown();
   if (policyId) await dbRun('DELETE FROM _command_policies WHERE id = ?', [policyId]);
   await dbRun('DELETE FROM _command_audit WHERE agent_id IN (?, ?)', [NPC_AGENT_ID, OTHER_AGENT_ID]);
+  await dbRun("DELETE FROM users WHERE user_type = 'agent' AND managed_by_agent_row_id IN (?, ?)", [NPC_AGENT_ID, OTHER_AGENT_ID]);
   await destroyAdapter();
 }, SLOW);
 

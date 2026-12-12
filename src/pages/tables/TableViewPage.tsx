@@ -12,6 +12,7 @@ import { useProjectStore } from '@/features/projects/store/projectStore';
 import { useColumnConfig } from '@/features/tables/hooks/useColumnConfig';
 import { useQueryClient } from '@tanstack/react-query';
 import { setTableTitle } from '@/shared/utils/pageTitle';
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 
 // Helper to parse URL filters
 const parseUrlFilters = (searchParams: URLSearchParams) => {
@@ -112,13 +113,14 @@ const buildFilterUrl = (
 };
 
 const TableViewPage = () => {
+  const { t } = useLanguage();
   const { tableId: tableIdParam } = useParams();
   // Normalize tableId to string for comparison (URL params are always strings)
   const tableId = tableIdParam;
   const [searchParams, setSearchParams] = useSearchParams();
   const rawMode = searchParams.get('mode') === 'raw';
   const navigate = useNavigate();
-  const { loading } = useTablesBootstrap({ rawMode });
+  const { schemaLoading: loading, rowsLoading, error } = useTablesBootstrap({ rawMode });
   const selectTable = useTablesStore((state) => state.selectTable);
   const activeTableId = useTablesStore((state) => state.activeTableId);
   const tables = useTablesStore((state) => state.tables);
@@ -433,6 +435,14 @@ const TableViewPage = () => {
       <div className="flex-shrink-0">
         <SyncStatusBar table={currentTable} />
       </div>
+
+      {rowsLoading && <p role="status" className="px-4 py-2 text-sm text-[var(--text-secondary)]">{t('common.loading')}</p>}
+      {error && (
+        <div role="alert" className="flex items-center gap-3 px-4 py-2 text-sm text-[var(--text-primary)]">
+          <p>{t('tables.loadError')}</p>
+          <button type="button" className="underline" onClick={handleRefresh}>{t('common.refresh')}</button>
+        </div>
+      )}
 
       {/* Scrollable Table Area - container with horizontal scroll. Top border lives on TableFilters above. */}
       <div

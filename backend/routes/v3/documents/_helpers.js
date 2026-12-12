@@ -237,8 +237,9 @@ export async function ensureDocStatusesForProject(projectId, userId = null) {
 }
 
 /** Create columns for a table. Pass projectId when creating a registry so `status_id`
- *  resolves to that project's own `_doc_statuses` (creates one if missing). */
-export async function createTableColumns(tableId, columns, atomsTableId = null, projectId = null) {
+ *  resolves to that project's own `_doc_statuses` (creates one if missing).
+ *  A custom run keeps document-content column inserts in the caller's transaction. */
+export async function createTableColumns(tableId, columns, atomsTableId = null, projectId = null, run = dbRun) {
   let statusesTableId = null;
   for (const col of columns) {
     let config = col.config ? JSON.stringify(col.config) : null;
@@ -262,7 +263,7 @@ export async function createTableColumns(tableId, columns, atomsTableId = null, 
         config = JSON.stringify({ ...(col.config || {}), target_table_id: statusesTableId, display_column: 'label' });
       }
     }
-    await dbRun(
+    await run(
       `INSERT INTO table_columns (table_id, column_name, display_name, type, order_index, is_visible, config)
        VALUES (?, ?, ?, ?, ?, 1, ?)`,
       [tableId, col.column_name, col.display_name, col.type, col.order_index, config]

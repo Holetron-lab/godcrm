@@ -148,7 +148,9 @@ if (update) {
       2
     )}\n`
   );
-  console.log(`[baseline] recorded ${failures.length} known failures at ${commit} → ${path.relative(ROOT, BASELINE)}`);
+  await new Promise((resolve) => {
+    process.stdout.write(`[baseline] recorded ${failures.length} known failures at ${commit} → ${path.relative(ROOT, BASELINE)}\n`, resolve);
+  });
   process.exit(0);
 }
 
@@ -177,7 +179,9 @@ if (filtered) {
 }
 
 if (!regressions.length) {
-  console.log('[baseline] no regressions.');
+  await new Promise((resolve) => {
+    process.stdout.write('[baseline] no regressions.\n', resolve);
+  });
   process.exit(0);
 }
 

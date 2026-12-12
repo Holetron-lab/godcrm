@@ -319,12 +319,13 @@ describe.runIf(DOCKER)('local-qa in the isolated container', () => {
       image: NODE_IMAGE, modules: MODULES, suites: { build: { action: 'build', files: [] } }, revoked: false };
     const child = spawn('/usr/bin/python3', [path.join(EXEC_ROOT, 'ops-runner/broker-entry.py')],
       { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const closed = new Promise((r) => child.once('close', r));
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stdin.write(JSON.stringify({ request: { action: 'build', job_id: 'qa-3', candidate_sha: HEAD, suite_id: 'build' }, grant, context }) + '\n');
     await new Promise((r) => setTimeout(r, 6000));
     child.stdin.end(); // the broker is gone
-    await new Promise((r) => child.on('close', r));
+    await closed;
     const report = JSON.parse(out.trim());
     expect(report.exit_code).toBe(124);
     expect(containerExists(report.container)).toBe(false);

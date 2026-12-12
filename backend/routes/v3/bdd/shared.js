@@ -8,9 +8,14 @@
 
 import crypto from 'node:crypto';
 import rateLimit from 'express-rate-limit';
-import { dbGet, dbRun, sqlNow } from '../../../database/connection.js';
+import { dbRun, sqlNow } from '../../../database/connection.js';
 import { generateBaseId } from '../../../utils/baseId.js';
 import { apiLogger } from '../../../utils/logger.js';
+import {
+  findBddRow,
+  getBddTableId as resolveBddTableId,
+  resolveBddSpaceId,
+} from '../../../services/bdd/tableResolver.js';
 
 // ADR-0003 §C-4: TOTP attempt limiter at HTTP layer (3 per minute per IP).
 // Complements the per-criterion `failed_attempts` lockout (5 attempts → 1h).
@@ -26,54 +31,28 @@ export const totpLimiter = rateLimit({
   },
 });
 
-// Space where BDD tables live (see scripts/bootstrap-bdd-tables.js)
-export const BDD_SPACE_ID = 11;
-
-// In-memory cache of logical-table name -> table_id (populated on first use)
-const tableIdCache = new Map();
-
-/**
- * Resolve logical BDD table id by name, within space 11.
- * Returns null if the table has not been bootstrapped yet.
- */
-export async function getBddTableId(name) {
-  if (tableIdCache.has(name)) return tableIdCache.get(name);
-  const row = await dbGet(`
-    SELECT ut.id
-    FROM universal_tables ut
-    JOIN projects p ON ut.project_id = p.id
-    WHERE p.space_id = ? AND ut.name = ?
-    ORDER BY ut.id ASC
-    LIMIT 1
-  `, [BDD_SPACE_ID, name]);
-  if (row?.id) {
-    tableIdCache.set(name, row.id);
-    return row.id;
-  }
-  return null;
+export async function getBddTableId(name, spaceId) {
+  return resolveBddTableId(name, spaceId);
 }
 
-const BDD_CRITERIA_TABLE_CACHE = { id: null };
-export async function criteriaTableId() {
-  if (BDD_CRITERIA_TABLE_CACHE.id) return BDD_CRITERIA_TABLE_CACHE.id;
-  const id = await getBddTableId('bdd_criteria');
-  BDD_CRITERIA_TABLE_CACHE.id = id;
-  return id;
+export async function criteriaTableId(rowId) {
+  const criterion = await findBddRow('bdd_criteria', rowId);
+  return criterion?.table_id || null;
 }
 
 // ADR-0003 §C-4 — append-only audit log for TOTP-signed ownership acts
 // and state transitions. Table is created by scripts/bootstrap-bdd-tables.js.
-const BDD_AUDIT_TABLE_CACHE = { id: null };
-export async function auditLogTableId() {
-  if (BDD_AUDIT_TABLE_CACHE.id) return BDD_AUDIT_TABLE_CACHE.id;
-  const id = await getBddTableId('bdd_audit_log');
-  BDD_AUDIT_TABLE_CACHE.id = id;
-  return id;
+export async function auditLogTableId(spaceId) {
+  return getBddTableId('bdd_audit_log', spaceId);
 }
 
 export async function writeAuditLog(entry) {
   try {
-    const tid = await auditLogTableId();
+    const spaceId = await resolveBddSpaceId({
+      criterionId: entry.criterion_id,
+      documentId: entry.doc_id,
+    });
+    const tid = await auditLogTableId(spaceId);
     if (!tid) {
       apiLogger.warn({ entry }, 'bdd_audit_log missing — run scripts/bootstrap-bdd-tables.js');
       return;
@@ -205,13 +184,5 @@ export async function pgNotify(channel, payloadObj) {
  * Returns { id, base_id, data } with data parsed to object, or null.
  */
 export async function getCriterionRow(rowId) {
-  const tid = await criteriaTableId();
-  if (!tid) return null;
-  const row = await dbGet(
-    `SELECT id, base_id, data FROM table_rows WHERE table_id = ? AND id = ?`,
-    [tid, rowId]
-  );
-  if (!row) return null;
-  row.data = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
-  return row;
+  return findBddRow('bdd_criteria', rowId);
 }

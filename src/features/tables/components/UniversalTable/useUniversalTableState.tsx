@@ -36,6 +36,7 @@ import { addressSortKey } from '../cells/AddressCell';
 import type { UniversalTableProps } from './types';
 import { filterTableRows } from './filterTableRows';
 import { getDefaultTableSort } from '../../utils/defaultTableSort';
+import type { ColumnInspectorHandle } from './TableModals';
 
 type UniversalCellMeta = {
   render: (context: CellContext<RowModel, unknown>) => ReturnType<typeof renderCellValue>;
@@ -333,8 +334,7 @@ export const useUniversalTableState = ({
     }
   });
 
-  const [activeColumn, setActiveColumn] = useState<ColumnModel | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const columnInspectorRef = useRef<ColumnInspectorHandle>(null);
 
   const deleteColumnMutation = useMutation({
     mutationFn: async (columnId: string) => {
@@ -344,8 +344,7 @@ export const useUniversalTableState = ({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['columns', table?.id] });
-      setInspectorOpen(false);
-      setActiveColumn(null);
+      columnInspectorRef.current?.close();
       setTimeout(() => { showToast('Колонка успешно удалена', 'success'); }, 0);
     },
     onError: (error: Error) => {
@@ -389,8 +388,8 @@ export const useUniversalTableState = ({
     (columnId: string) => {
       const columnToEdit = columns.find((col: ColumnModel) => col.id === columnId) ?? null;
       if (isReadOnlyContext || !canEditColumnSettings) return;
-      setActiveColumn(columnToEdit);
-      setInspectorOpen(Boolean(columnToEdit));
+      if (columnToEdit) columnInspectorRef.current?.open(columnToEdit);
+      else columnInspectorRef.current?.close();
     },
     [columns, isReadOnlyContext, canEditColumnSettings]
   );
@@ -496,6 +495,7 @@ export const useUniversalTableState = ({
               rowId,
               rowData: rowDataWithId,
               rawMode,
+              readOnly: readOnly || isReadOnlyContext || isViewerRole || publicReadOnly,
               isInlineExpanded,
               onOpenNestedTable: handleOpenNestedTable,
               onToggleInlineExpand: (tblId, filterColumn, filterValue) =>
@@ -548,7 +548,7 @@ export const useUniversalTableState = ({
 
       return defs;
     },
-    [columns, columnVisibility, groupByColumn, scopedSearchColumnId, onSearchColumnsChange, onGroupByColumnChange, canManageColumns, handleColumnReorder, handleOpenColumnSettings, handleHideColumn, handleToggleColumnLock, handleDeleteColumn, rawMode, handleOpenNestedTable, expandedInlineTables, handleToggleInlineTable, rowMutation, rows, relations]
+    [columns, columnVisibility, groupByColumn, scopedSearchColumnId, onSearchColumnsChange, onGroupByColumnChange, canManageColumns, handleColumnReorder, handleOpenColumnSettings, handleHideColumn, handleToggleColumnLock, handleDeleteColumn, rawMode, readOnly, isReadOnlyContext, isViewerRole, publicReadOnly, handleOpenNestedTable, expandedInlineTables, handleToggleInlineTable, rowMutation, rows, relations]
   );
 
   const data = useMemo(() => [...rows], [rows, rowsVersion]);
@@ -704,10 +704,10 @@ export const useUniversalTableState = ({
         prevColumnSizing.current = { ...prevColumnSizing.current, [columnId]: width };
       }
       bumpSystemColumns();
-      setInspectorOpen(false); setActiveColumn(null);
+      columnInspectorRef.current?.close();
       return;
     }
-    settingsMutation.mutate({ columnId, payload }, { onSuccess: () => { setInspectorOpen(false); setActiveColumn(null); } });
+    settingsMutation.mutate({ columnId, payload }, { onSuccess: () => columnInspectorRef.current?.close() });
   };
 
   const handleLoadMore = () => {
@@ -766,7 +766,7 @@ export const useUniversalTableState = ({
     relatedRowModal, setRelatedRowModal,
     nestedTableModal, setNestedTableModal,
     expandedInlineTables,
-    activeColumn, inspectorOpen, setInspectorOpen, setActiveColumn,
+    columnInspectorRef,
     currentPage, rowsLimit, totalPages, totalRowsCount, totalRows,
     isLoadingMore, canLoadMore, canLoadPrevious, rowsAbove, rowsBelow,
     exportModalOpen, setExportModalOpen, importModalOpen, setImportModalOpen,

@@ -5,6 +5,10 @@ here). Infrastructure files are disjoint from that commit. Gate 1 remains OPEN.
 This source package does not authorize installation, activation, remote attestor
 installation, credentials, grants, migration, tool assignment or host-policy edits.
 
+Current infrastructure installation addendum: [INSTALL-205.md](INSTALL-205.md).
+It defines the .205:22 target, reaper confinement, separate QA identities and
+remaining administrator/transport gates.
+
 ## Architecture and trust
 
 `worker.py` accepts only the backend's signed four-operation Unix protocol.
@@ -29,7 +33,7 @@ A non-root Chromium container has network=none, cap-drop=ALL, no-new-privileges,
 read-only root, private IPC/PID namespaces, resource limits and memory-only profile.
 Only a per-run Unix egress socket and a per-run staging session are mounted. No
 Docker/control sockets, host clipboard, channel key, production session or source
-checkout is mounted. The host proxy has one constant IP (<DEV_IP>) and port
+checkout is mounted. The host proxy has one constant IP (<LEGACY_IP>) and port
 443, exact CONNECT authority dev.godcrm.ai, bounded ClientHello and exact SNI.
 No DNS resolution occurs; rebinding cannot select another address. ECH and unknown
 plaintext protocols fail closed. Browser uses full Chromium, TLS 1.2, certificate
@@ -43,8 +47,18 @@ namespace and Unix proxy. Playwright interception is NOT the security boundary.
 request is blocked by the real proxy. Loopback means container-private loopback;
 the only listener is the bounded proxy bridge, not the host network.
 
-Four fixed suites: computed solid-color contrast, full scoped axe (incomplete
-results fail), Playwright trace/CDP + LCP/INP/CLS, synthetic private clipboard.
+Five fixed suites: computed solid-color contrast, full scoped axe (incomplete
+results fail), Playwright trace/CDP + LCP/INP/CLS, synthetic private clipboard,
+and table sorting with a server-owned disposable fixture. Administrative
+qualification executes the four read-only suites in one internal
+`inspection-qualification-v1` browser run to avoid repeating navigation and page
+setup. That suite is excluded from signed agent IPC. Qualification projects its
+128 results into the same four typed artifacts and logical suite receipts without
+dropping the matrix, thresholds, incomplete-axe failures or cleanup checks. Only table-sorting-v1
+can write; its session and fixture configuration are separate from inspection
+suites. Save, API readback, reload, one failed PATCH and retry are exercised in
+RU/EN, light/dark and desktop/mobile. Fixture deletion is retried by the durable
+reaper after worker death, and an unconfirmed remote deletion never becomes PASS.
 Missing metrics/coverage never becomes zero/PASS. CLS zero is valid only when a
 layout-shift observer is successfully registered; INP missing entries fails.
 Raw Playwright trace is discarded, not exported. Typed sanitized action timings
@@ -92,14 +106,14 @@ actual Docker image ID per preflight/run. No mutable source is executable at run
 
 PREPARATION ONLY. Installation/activation remains BLOCKED_CHANNEL. GERATRON must
 name an independent administrator (principal), an authenticated execution channel,
-and authorize exact .128 and .72 operations. Those values are currently UNKNOWN;
+and authorize exact .128 and .205 operations. Those values are currently UNKNOWN;
 neither sysadmin's assignment nor deployment-executor's review appoints a writer.
 Deployment-executor reviews evidence and records a CRM decision; it writes neither
 `deployment.json` nor `acceptance.json`. No agent shell substitutes for this channel.
 
 | Record | Authorized writer/process | Readback requirement |
 | --- | --- | --- |
-| .72 `/opt/godcrm-staging-attestor/deployment.json` | GERATRON-designated staging deployment administrator, through the separately approved .72 deploy process; identity/channel UNKNOWN blocks installation | Same administrator reads exact bytes, mode/owner, SHA256 and the fresh forced-command receipt; compare final deployed SHA, complete file map, asset digest and actual godcrm_test |
+| .205 `/opt/godcrm-staging-attestor/deployment.json` | GERATRON-designated staging deployment administrator, through the separately approved .205 deploy process; identity/channel UNKNOWN blocks installation | Same administrator reads exact bytes, mode/owner, SHA256 and the fresh forced-command receipt; compare final deployed SHA, complete file map, asset digest and actual godcrm_test |
 | .128 `/etc/godcrm-staging-browser/administrator.json` | GERATRON-designated browser installation administrator; identity/channel UNKNOWN blocks installation | Root:root 0600, no symlinks; principal, channel, authorization_ref match owner decision |
 | .128 `/etc/godcrm-staging-browser/acceptance.json` | That named administrator invokes installed `publish_acceptance.py` after independent review | Exclusive write, fsync and byte/digest readback by program; administrator independently reads mode/owner/digest and verifies signature, pins, SHA and expiry |
 
@@ -115,20 +129,25 @@ Deployment-executor reviews evidence and records a CRM decision; it writes neith
    definitions. It does not start/enable units, create acceptance or issue grants.
    Existing installation requires an independent upgrade plan; never delete it to
    bypass the first-install guard.
-3. Separately authorized .72 installation provisions attestor, verified APP path,
+3. Separately authorized .205 installation provisions attestor, verified APP path,
    pinned Node dependencies/runtime-check, restricted forced-command SSH key and
    independently verified known_hosts. Changing attestor bytes requires new pins.
-   The named .72 deployment administrator derives deployment.json from final
+   The named .205 deployment administrator derives deployment.json from final
    authorized deployment evidence (candidate_sha, complete backend/dist/lock files
    map, asset relative path), not a user-provided bundle name. Back up existing
    bytes, exclusively write root-owned 0600 record, fsync and read it back. Verify
    actual file hashes and fresh nonce receipt/current_database()=godcrm_test.
 4. Named .128 administrator provisions root-owned 0600 `administrator.json` with
-   exactly `principal`, `channel`, `authorization_ref` (non-placeholder identifiers)
-   and a QA-only staging read-only session. Session JSON remains
+   exactly `principal`, `channel`, `authorization_ref` (non-placeholder identifiers).
+   `staging-session.json` remains the read-only inspection session:
    `{origin:"https://dev.godcrm.ai",database:"godcrm_test",expires_at:EPOCH_MS,read_only:true,storageState:...}`.
-   No production credentials or fixture writes. `.128/.72` administrator identities
-   may differ; record both named roles in the authorization evidence before writing.
+   The sorting suite additionally requires `staging-write-session.json` with
+   `read_only:false`, expiry at least 60s beyond the run deadline, and host-only
+   secure cookies for a dedicated non-admin QA user. That user must own only the
+   disposable QA fixture space/project and have no other space memberships.
+   `sorting-fixture.json` is root-owned 0600 and contains exactly `{"project_id":N}`
+   for that empty project. No production credentials are permitted. `.128/.205`
+   administrator identities may differ; record both named roles before writing.
 5. Start independent reaper and verify reconciliation. Start worker without
    acceptance to collect socket/permissions and signed BLOCKED preflight/run
    evidence. No browser grants or tool rollout are needed for this denial test;
@@ -150,8 +169,11 @@ Deployment-executor reviews evidence and records a CRM decision; it writes neith
    Effective-property spelling on the target systemd still requires installed
    validation; a mismatch is BLOCKED, never permission to weaken the comparison.
 8. Qualification measures installed pins/image, session, TLS, remote SHA/DB and
-   reaper; runs all four fixed suites via the SAME registration/execution/cleanup
-   implementation. One shared deadline <=300s, systemd cap 310s includes cleanup.
+   reaper; runs all five fixed suites via the SAME registration/execution/cleanup
+   implementation. Four read-only suites share one internal inspection run;
+   table sorting runs separately afterward. One shared deadline <=300s, systemd
+   cap 310s includes cleanup. The two sequential runs have distinct run IDs and
+   share the internal qualification job ID; active-run uniqueness still applies.
    It writes signed root-private `/var/lib/godcrm-staging-browser/qualification-evidence.json`
    with pins/SHA/kernel, unit policy/digest/invocation, timing, attestation, sanitized
    suite reports/artifacts and verified cleaned states. UUID use is durable even
@@ -162,22 +184,24 @@ Deployment-executor reviews evidence and records a CRM decision; it writes neith
    installed confinement. Include deadline, EOF/revocation, crash/boot reconciliation
    and cleanup <=10s. Broker death uses a disposable broker with godcrm_test, NEVER
    the running CRM/broker. Existing preparation Docker tests do not close these gates.
-   Record ten `capability-<name>.json` receipts in the state directory, root-owned
+   Record eleven `capability-<name>.json` receipts in the state directory, root-owned
    0600, each `{capability,pins,candidate_sha,kernel,performed_at,passed,method,observations}`.
    `method` and nonempty observations describe actual measured installed tests,
    with commands/versions/timings and artifact digests. No synthetic true records.
    Capabilities: sandbox, non_root, tls_verified, network_enforced, durable_reaper,
-   computed_styles, axe, trace_metrics, isolated_clipboard, sanitized_artifacts.
+   computed_styles, axe, trace_metrics, isolated_clipboard, sanitized_artifacts,
+   table_sorting. The last receipt must include real fixture deletion after a
+   terminated worker, not only an in-process finally.
 10. Deployment-executor reviews receipts; named administrator records its CRM
     decision reference in 0600 `acceptance-review.json`:
     `{writer,review_ref,qualification_sha256,expires_at,checks}`.
-    `checks` has exactly ten capability keys, each `{status:"PASS",evidence_sha256}`
+    `checks` has exactly eleven capability keys, each `{status:"PASS",evidence_sha256}`
     bound to the corresponding actual receipt bytes. Missing/failed/inconclusive
     evidence blocks publication. All proof timestamps must be <=1h old.
 11. Once qualification is inactive and reaper confirms no pending runs, administrator
     archives the request to the verified backup (removing the IPC interlock), then
     runs `/usr/bin/python3 -B /opt/godcrm-staging-browser/publish_acceptance.py`.
-    It verifies signed four-suite evidence, measured pins, all reviewed proof hashes,
+    It verifies signed five-suite evidence, measured pins, all reviewed proof hashes,
     candidate/kernel/freshness and named writer; exclusive creation refuses overwrite.
     Acceptance is HMAC signed with a SEPARATE acceptance key and bound to exact
     evidence/review bytes, final candidate, kernel and pins; expires <=1h. Signature
@@ -209,7 +233,7 @@ Before installation record four separately verified recovery baselines:
 - Backend and database: exact pre-release SHA, migration inventory, schema/data
   backup, proven restore to isolated godcrm_test and release/rollback owner. No
   runtime restart or migration is performed by this package; follow its own gates.
-- Attestor .72: dedicated helper/runtime dependencies, deployment.json, restricted
+- Attestor .205: dedicated helper/runtime dependencies, deployment.json, restricted
   SSH authorized_keys entry and known_hosts baseline, exact paths/modes/hashes.
   Confirm separately authorized restore; never overwrite unrelated SSH entries.
 - Session/credentials: verified encrypted or root-private backup/rotation plan for
@@ -228,7 +252,7 @@ remove foreign files/containers or stop CRM. First-install removal follows befor
 and measured installed digests, no symlink traversal. A partial install must be
 recovered, not retried by deleting directories to evade the first-install guard.
 
-Roll back backend/DB and .72 attestor/SSH via their separately authorized recovery
+Roll back backend/DB and .205 attestor/SSH via their separately authorized recovery
 plans; mismatched SHA must leave preflight BLOCKED. Confirm staging health, actual
 DB, restored manifests and blocked browser access. Installed rollback and recovery
 remain NOT TESTED until the independent administrator supplies restore evidence.
@@ -236,7 +260,9 @@ remain NOT TESTED until the independent administrator supplies restore evidence.
 ## Verification
 
 - `python3 -B -m unittest discover -s scripts/staging-browser -v`
-- `node --test scripts/staging-browser/inspection.test.mjs`
+- `node --test scripts/staging-browser/inspection.test.mjs scripts/staging-browser/sorting.test.mjs`
+- `node scripts/staging-browser/sorting-fixture.test.mjs` (real local Chromium UI
+  scenario with a mocked API; not installed staging acceptance).
 - `validate_container.py --image PIN --output EVIDENCE` (temporary container only)
 - `validate_invalid_tls.py --image PIN --output EVIDENCE` (test-only self-signed
   TLS upstream, actual Chromium certificate rejection, no trusted CA installation).

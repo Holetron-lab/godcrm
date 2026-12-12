@@ -12,7 +12,7 @@ vi.mock('../../../EffectiveRoleService.js', () => ({
   ACCESS_LEVEL_VALUES: { viewer: 1, editor: 2, admin: 3 },
 }));
 
-const { readConversationAttachment, resolveDocumentImportScope, requireDocumentEditor } = await import('../attachmentScope.js');
+const { assertJobScope, readConversationAttachment, resolveDocumentImportScope, requireDocumentEditor } = await import('../attachmentScope.js');
 
 beforeEach(() => {
   dbGet.mockReset();
@@ -47,5 +47,27 @@ describe('document attachment scope', () => {
     getEffectiveRole.mockResolvedValueOnce({ effectiveRole: 'viewer' }).mockResolvedValueOnce({ effectiveRole: 'editor' });
     await expect(requireDocumentEditor(42, 7)).rejects.toThrow('DOCUMENT_EDITOR_REQUIRED');
     await expect(requireDocumentEditor(42, 7)).resolves.toBeUndefined();
+  });
+
+  it('accepts a source conversation whose space differs from the target project space', async () => {
+    const job = { space_id: 7840, conversation_id: 3844, requested_by: 17 };
+    const scope = { spaceId: 7820, conversationId: 3844, userId: 17 };
+
+    await expect(assertJobScope(job, scope)).resolves.toBeUndefined();
+  });
+
+  it('preserves same-space job authorization', async () => {
+    const job = { space_id: 7820, conversation_id: 3844, requested_by: 17 };
+    const scope = { spaceId: 7820, conversationId: 3844, userId: 17 };
+
+    await expect(assertJobScope(job, scope)).resolves.toBeUndefined();
+  });
+
+  it('rejects a missing job, another source conversation and another requesting human', async () => {
+    const scope = { spaceId: 7820, conversationId: 3844, userId: 17 };
+
+    await expect(assertJobScope(null, scope)).rejects.toThrow('DOCUMENT_IMPORT_ACCESS_DENIED');
+    await expect(assertJobScope({ space_id: 7840, conversation_id: 9999, requested_by: 17 }, scope)).rejects.toThrow('DOCUMENT_IMPORT_ACCESS_DENIED');
+    await expect(assertJobScope({ space_id: 7840, conversation_id: 3844, requested_by: 18 }, scope)).rejects.toThrow('DOCUMENT_IMPORT_ACCESS_DENIED');
   });
 });

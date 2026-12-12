@@ -1,8 +1,11 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { CaptionedMedia } from '@/shared/components/CaptionedMedia';
+import { ContentCell } from '@/features/tables/components/cells/ContentCell';
+import { FileCell } from '@/features/tables/components/cells/FileCell';
+import { AudioCell } from '@/features/tables/components/cells/AudioCell';
 import { ArrowDown, ArrowUp, ArrowUpDown, Eye, EyeOff, Lock, LockOpen, MoreVertical, Table2 } from 'lucide-react';
 import { DropdownMenu } from '@/shared/components/ui/DropdownMenu';
 import { CellEditor } from '@/features/tables/components/UniversalTable/CellEditor';
+import { UserCell } from '@/features/users/components/UserField';
 import { getRowColorStyle } from '@/features/tables/utils/rowColorStyle';
 import { isWidgetColumnVisible } from './WidgetColumnVisibility';
 import type { WidgetConfig } from '../../types/widget.types';
@@ -27,7 +30,6 @@ import {
   JsonCell,
   JsonTableCell
 } from '../../../tables/components/cells';
-import { resolveAttachmentUrl } from '../../../tables/components/cells/attachmentValue';
 import { resolveLens } from '../../../tables/utils/resolveLens';
 import type { TicketRowData } from '../../hooks/useTicketData';
 import { canEditWidgetColumn } from '../../hooks/useWidgetTableControls';
@@ -109,17 +111,18 @@ const renderCell = (
   columns?: ColumnInfo[],
   canEditRollupSource?: (sourceKey: string) => boolean,
   onRollupSourceEdit?: (sourceKey: string, source: HTMLButtonElement) => void,
+  tableId?: number,
 ): ReactNode => {
   // ADR-0060 AC13: public viewer cannot resolve authenticated uploads,
   // so render a non-fetching placeholder instead of <img>/<a>.
-  if (publicReadOnly && (type === 'image' || type === 'file' || type === 'attachment' || type === 'content')) {
+  if (publicReadOnly && (type === 'image' || type === 'file' || type === 'attachment' || type === 'content' || type === 'audio')) {
     const variant = type === 'image' ? 'image' : type === 'file' ? 'file' : 'attachment';
     return <PublicAttachmentPlaceholder value={value} variant={variant} />;
   }
   // FIRST: Check if this column has relation config (regardless of type).
   // ADR-205 D4: the same `resolveLens` as the grid, fed by the widget's per-table map.
   const relatedTableId = config?.relatedTableId || config?.relation?.tableId;
-  if (relatedTableId && relationData) {
+  if (relatedTableId && relationData && type !== 'user' && type !== 'person') {
     if (value === null || value === undefined) {
       return <span className="text-[var(--text-tertiary)]">—</span>;
     }
@@ -128,7 +131,7 @@ const renderCell = (
       const relation = { enabled: true, tableId: String(relatedTableId), ...config?.relation };
       const lensed = resolveLens(value, relation, tableMap, 'auto');
       // Image lens: the related row holds the path suffix, the column's prefix builds the URL.
-      if (type !== 'image') {
+      if (!['image', 'content', 'file', 'audio'].includes(type)) {
         return (
           <div className="flex flex-wrap gap-1">
             {lensed.items.map((item, i) => (
@@ -153,6 +156,9 @@ const renderCell = (
 
   // Regular rendering by column type
   switch (type) {
+    case 'user':
+    case 'person':
+      return <UserCell config={config} value={value} tableId={tableId} rawMode={publicReadOnly} />;
     case 'textarea':
     case 'long_text':
     case 'richText':
@@ -186,19 +192,12 @@ const renderCell = (
       return config?.json?.cellView === 'table'
         ? <JsonTableCell value={value} config={config.json} />
         : <JsonCell value={value} config={config?.json} />;
-    case 'content': {
-      let items: unknown = value;
-      if (typeof items === 'string') {
-        try { items = JSON.parse(items); } catch { return <TextCell value={value} />; }
-      }
-      if (!Array.isArray(items)) return <TextCell value={value} />;
-      return <div className="flex flex-wrap gap-2">{items.map((item: unknown, index) => {
-        if (!item || typeof item !== 'object' || !('url' in item) || typeof item.url !== 'string' || !('kind' in item)) return null;
-        if (item.kind === 'image') return <span key={index}>{renderCell(item.url, 'image', config, rowData)}</span>;
-        if (item.kind === 'audio' || item.kind === 'video') return <CaptionedMedia key={index} kind={item.kind} src={resolveAttachmentUrl(item.url, config?.file, rowData)} preload="none" style={{ maxHeight: config?.image?.rowHeight || 180 }} />;
-        return null;
-      })}</div>;
-    }
+    case 'content':
+      return <ContentCell value={value} config={config} rowData={rowData} readOnly />;
+    case 'file':
+      return <FileCell value={value} config={config} rowData={rowData} readOnly />;
+    case 'audio':
+      return <AudioCell value={value} config={config?.audio} rowData={rowData} />;
     case 'image':
       return <ImageCell value={value} config={config} rowData={rowData} readOnly />;
     default:
@@ -237,6 +236,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
   const [sort, setSort] = useState<{ column: string; order: 'asc' | 'desc' } | null>(null);
   const [showHiddenTemporarily, setShowHiddenTemporarily] = useState(false);
   const [editing, setEditing] = useState<{ rowId: string; column: string; containerColumn?: string } | null>(null);
+  const [editingCellHeight, setEditingCellHeight] = useState<number | null>(null);
   const [draftValue, setDraftValue] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -260,6 +260,8 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
   const startEditing = (rowId: string, column: string, value: unknown, cell: HTMLTableCellElement, containerColumn?: string, sourceColumn?: string) => {
     editingCellRef.current = cell;
     editingSourceRef.current = sourceColumn ?? null;
+    const height = cell.parentElement?.clientHeight || cell.getBoundingClientRect().height;
+    setEditingCellHeight(height > 0 ? height : null);
     setEditing({ rowId, column, containerColumn });
     setDraftValue(value == null ? '' : String(value));
     setSaveError('');
@@ -267,6 +269,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
 
   const closeEditor = () => {
     setEditing(null);
+    setEditingCellHeight(null);
     setSaveError('');
   };
 
@@ -496,6 +499,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
                 const active = !isHidden && !publicReadOnly && widget.config?.actions?.edit !== false && widget.config?.editable_columns?.includes(col) && !!onCellUpdate && !!schemaColumn && canEditWidgetColumn(schemaColumn) && row.id != null;
                 const isEditing = !isHidden && editing?.rowId === String(row.id) && (editing.containerColumn ?? editing.column) === col && (editing.containerColumn ? true : active);
                 const editorColumn = isEditing ? tableColumns?.find(c => c.name === editing?.column) : schemaColumn;
+                const cellHeight = isEditing ? editingCellHeight ?? fixedRowHeight : fixedRowHeight;
                 const cellRowData = row.data || row;
                 const canEditRollupSource = (sourceName: string) => {
                   const sourceColumn = tableColumns?.find(c => c.name === sourceName);
@@ -548,10 +552,10 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
                       }}
                       style={{
                         ...(width ? { width: `${width}px`, minWidth: `${width}px` } : {}),
-                        minHeight: fixedRowHeight ? `${fixedRowHeight}px` : `${minRowHeight}px`,
-                        maxHeight: fixedRowHeight ? `${fixedRowHeight}px` : `${maxRowHeight}px`,
-                        height: fixedRowHeight ? `${fixedRowHeight}px` : undefined,
-                        overflowY: fixedRowHeight ? 'hidden' : 'auto',
+                        minHeight: cellHeight ? `${cellHeight}px` : `${minRowHeight}px`,
+                        maxHeight: cellHeight ? `${cellHeight}px` : `${maxRowHeight}px`,
+                        height: cellHeight ? `${cellHeight}px` : undefined,
+                        overflowY: cellHeight ? 'hidden' : 'auto',
                         ...(!isHidden && appearance?.columnColor ? { backgroundColor: `${appearance.columnColor}10` } : {}),
                         color: isHidden ? undefined : appearance?.textColor || 'var(--text-primary)',
                         fontFamily: isHidden ? undefined : appearance?.fontFamily,
@@ -565,7 +569,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
                     >
                       {isEditing && editorColumn ? (
                         <>
-                          <div className="relative min-h-8">
+                          <div className="relative" style={{ height: cellHeight ?? undefined, minHeight: cellHeight ?? 32 }}>
                             <CellEditor
                               column={editorColumn}
                               draftValue={draftValue}
@@ -574,7 +578,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
                               onCancelEdit={() => { if (!savingRef.current) closeEditor(); }}
                               rowData={cellRowData}
                               minRowHeight={minRowHeight}
-                              fixedRowHeight={fixedRowHeight}
+                              fixedRowHeight={cellHeight}
                             />
                           </div>
                           {saveError && <p role="alert" className="bg-[var(--bg-primary)] p-1 text-xs text-[var(--color-error)]">{saveError}</p>}
@@ -592,6 +596,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
                           const cell = source.closest('td');
                           if (cell) startRollupSourceEditing(sourceName, cell);
                         },
+                        widget.config?.table_id ?? undefined,
                       )}
                     </td>
                   </Fragment>

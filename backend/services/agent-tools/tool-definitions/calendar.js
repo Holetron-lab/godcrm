@@ -140,6 +140,24 @@ export const CALENDAR_TOOLS = [
     }
   },
 
+  // === Mail ===
+  {
+    type: 'function',
+    function: {
+      name: 'sync_mail',
+      description: 'Synchronize the current space mailbox through its IMAP connector. Uses the same idempotent runtime as the Mail UI and returns mapping entries with external_id (RFC Message-ID or IMAP fallback), internal_id and inserted. The space comes from the runtime and cannot be overridden.',
+      parameters: {
+        type: 'object',
+        properties: {
+          connector_id: { type: 'number', description: 'Optional IMAP connector ID in the current space. Defaults to the latest active connector.' },
+          folder: { type: 'string', enum: ['inbox', 'sent', 'drafts', 'archive', 'spam', 'trash'], description: 'Mail folder to synchronize. Default: inbox.' },
+          limit: { type: 'number', description: 'Maximum number of newest messages to fetch, 1–200. Default: 50.' }
+        },
+        required: []
+      }
+    }
+  },
+
   // === ADR-0003 §C-1 — BDD acceptance criteria ===
   {
     type: 'function',

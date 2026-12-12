@@ -9,10 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { apiLogger } from '../../../utils/logger.js';
+import { dbGet } from '../../../database/connection.js';
 import { prepareCodexWorkspace } from './codex-workspace.js';
 import { killProcessTree, trackChildProcess, untrackChildProcess } from './process-management.js';
 import { buildMcpGateEnv } from '../../connectors/mcpGate.js';
 import { buildOpsGateEnv } from '../../ops/opsGate.js';
+import { DEFAULT_RUN_TIMEOUT_MIN } from '../../agent-loop/run-timeout.js';
 
 // ADR-0053 Phase C3 — absolute path to the PreToolUse hook script.
 // Computed once at module load (cli-providers.js → ../../../../scripts/).
@@ -20,6 +22,31 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const AGENT_PERMISSION_HOOK = resolvePath(__dirname, '../../../../scripts/agent-permission-hook.js');
 // ADR-0181 — Stop hook that frees this loop's write-reservations at turn end.
 const AGENT_RESERVATION_RELEASE_HOOK = resolvePath(__dirname, '../../../../scripts/agent-reservation-release-hook.js');
+
+const gitIdentitySchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  email: z.string().trim().email().max(320),
+});
+
+async function buildGitIdentityEnv(agentId) {
+  if (agentId == null) return {};
+  const user = await dbGet(
+    `SELECT name, email FROM users
+     WHERE managed_by_agent_row_id = ? AND user_type = 'agent'
+     ORDER BY id LIMIT 1`,
+    [agentId]
+  );
+  const identity = gitIdentitySchema.safeParse(user);
+  if (!identity.success) {
+    throw new Error(`Git identity for agent ${agentId} requires a canonical agent user name and email`);
+  }
+  return {
+    GIT_AUTHOR_NAME: identity.data.name,
+    GIT_AUTHOR_EMAIL: identity.data.email,
+    GIT_COMMITTER_NAME: identity.data.name,
+    GIT_COMMITTER_EMAIL: identity.data.email,
+  };
+}
 
 /**
  * Optional per-run controls shared by the claude-code and codex adapters (additive; every
@@ -44,6 +71,25 @@ function bindAbort(signal, child) {
   const onAbort = () => killProcessTree(child.pid, child);
   signal.addEventListener('abort', onAbort, { once: true });
   child.on('close', () => signal.removeEventListener('abort', onAbort));
+}
+
+function createCliIdleTimeout({ child, provider, runTimeoutMs, onTimeout }) {
+  const timeoutMs = Number(runTimeoutMs) > 0 ? Number(runTimeoutMs) : DEFAULT_RUN_TIMEOUT_MIN * 60_000;
+  const timeoutMin = Math.max(1, Math.round(timeoutMs / 60_000));
+  let active = true;
+  const timeout = setTimeout(() => {
+    if (!active) return;
+    active = false;
+    apiLogger.warn(`${provider} CLI idle timeout reached (${timeoutMin} min), killing process tree`);
+    onTimeout(timeoutMin);
+  }, timeoutMs);
+  const clear = () => { active = false; clearTimeout(timeout); };
+  const refresh = () => { if (active) timeout.refresh(); };
+  child.stdout.on('data', refresh);
+  child.stderr.on('data', refresh);
+  child.once('close', clear);
+  child.once('error', clear);
+  return { clear };
 }
 
 /**
@@ -98,6 +144,7 @@ export async function executeClaudeCode(params) {
   // Ops profiles (diagnostics / local-qa): same contract — a token only while a
   // live grant exists for this agent in this space. See services/ops/opsGate.js.
   const opsGateEnv = await buildOpsGateEnv({ agentId, spaceId, jobId });
+  const gitIdentityEnv = await buildGitIdentityEnv(agentId);
 
   return new Promise((resolve, reject) => {
     // stream-json gives us tool_use/tool_result events in real-time.
@@ -218,7 +265,7 @@ export async function executeClaudeCode(params) {
     }
     if (jobId != null) childEnv.MCP_JOB_ID = String(jobId);
     if (permissionsFailClosed) childEnv.AGENT_PERMS_FAIL_CLOSED = '1';
-    Object.assign(childEnv, mcpGateEnv, opsGateEnv);
+    Object.assign(childEnv, mcpGateEnv, opsGateEnv, gitIdentityEnv);
 
     // Last check before the fork: an abort that raced the preparation above must not spawn.
     if (signal?.aborted) {
@@ -397,24 +444,20 @@ export async function executeClaudeCode(params) {
       });
     });
 
-    // Timeout: per-agent `run_timeout_min` resolved by the caller (Bug 1552/228714);
-    // 120 min when the caller passes nothing (main default since the sub-agent timeout bump).
-    const CLI_TIMEOUT_MS = Number(params.runTimeoutMs) > 0 ? Number(params.runTimeoutMs) : 120 * 60 * 1000;
-    const timeoutMin = Math.round(CLI_TIMEOUT_MS / 60000);
-    const timeout = setTimeout(() => {
-      apiLogger.warn(`Claude CLI timeout reached (${timeoutMin} min), killing process tree`);
-      killProcessTree(child.pid, child);
-      reject(new Error(`Claude CLI timeout (${timeoutMin} min)`));
-    }, CLI_TIMEOUT_MS);
-
-    child.on('close', () => clearTimeout(timeout));
+    const idleTimeout = createCliIdleTimeout({
+      child, provider: 'Claude', runTimeoutMs: params.runTimeoutMs,
+      onTimeout: timeoutMin => {
+        killProcessTree(child.pid, child);
+        reject(new Error(`Claude CLI idle timeout (${timeoutMin} min)`));
+      },
+    });
 
     // Install lifecycle/error handlers before writing: a broken CLI can close
     // its input before exitCode is visible, emitting EPIPE on the stream itself.
     const failStdin = (err) => {
       if (stdinFailed) return;
       stdinFailed = true;
-      clearTimeout(timeout);
+      idleTimeout.clear();
       dropSystemPromptFile();
       apiLogger.error({ err, pid: child.pid, jobId, exitCode: child.exitCode, signalCode: child.signalCode },
         'Failed to write Claude CLI stdin');
@@ -457,7 +500,7 @@ export async function executeClaudeCode(params) {
  * returned alongside as premiumRequestCost.
  */
 export async function executeCopilotCli(params) {
-  const { model, messages, systemPrompt, maxTokens, onEvent } = params;
+  const { model, messages, systemPrompt, maxTokens, onEvent, agentId } = params;
   const { spawn } = await import('child_process');
   const fs = await import('fs');
   const os = await import('os');
@@ -481,6 +524,8 @@ export async function executeCopilotCli(params) {
   if (systemPrompt) {
     fullPrompt = `<system_instructions>\n${systemPrompt}\n</system_instructions>\n\n${fullPrompt}`;
   }
+
+  const gitIdentityEnv = await buildGitIdentityEnv(agentId);
 
   return new Promise((resolve, reject) => {
     const usageFile = path.join(
@@ -521,6 +566,7 @@ export async function executeCopilotCli(params) {
     delete childEnv.GH_TOKEN;
     delete childEnv.GITHUB_TOKEN;
     delete childEnv.GH_ENTERPRISE_TOKEN;
+    Object.assign(childEnv, gitIdentityEnv);
 
     const child = spawn(copilotBin, copilotArgs, {
       cwd: process.cwd(),
@@ -604,18 +650,14 @@ export async function executeCopilotCli(params) {
       });
     });
 
-    // Timeout: per-agent `run_timeout_min` resolved by the caller (Bug 1552/228714);
-    // 120 min when the caller passes nothing (main default since the sub-agent timeout bump).
-    const CLI_TIMEOUT_MS = Number(params.runTimeoutMs) > 0 ? Number(params.runTimeoutMs) : 120 * 60 * 1000;
-    const timeoutMin = Math.round(CLI_TIMEOUT_MS / 60000);
-    const timeout = setTimeout(() => {
-      apiLogger.warn(`Copilot CLI timeout reached (${timeoutMin} min), killing process`);
-      killProcessTree(child.pid, child);
-      try { fs.unlinkSync(usageFile); } catch { /* ignore */ }
-      reject(new Error(`Copilot CLI timeout (${timeoutMin} min)`));
-    }, CLI_TIMEOUT_MS);
-
-    child.on('close', () => clearTimeout(timeout));
+    createCliIdleTimeout({
+      child, provider: 'Copilot', runTimeoutMs: params.runTimeoutMs,
+      onTimeout: timeoutMin => {
+        killProcessTree(child.pid, child);
+        try { fs.unlinkSync(usageFile); } catch { /* ignore */ }
+        reject(new Error(`Copilot CLI idle timeout (${timeoutMin} min)`));
+      },
+    });
   });
 }
 
@@ -626,11 +668,9 @@ export async function executeCopilotCli(params) {
  * ~/.codex/auth.json) — NOT an api.openai.com key, so this path never touches
  * the vault's openai_api_key and never bills the platform account.
  *
- * Model: with ChatGPT auth the backend accepts exactly one id — `gpt-6-astra`
- * (the config.toml default). Every explicit `gpt-5.x` / `gpt-6` / `*-codex` id
- * returns 400 "not supported when using Codex with a ChatGPT account", so an
- * unrecognised model id is dropped rather than forwarded: better the account's
- * only working model than a guaranteed 400. CODEX_CLI_MODEL overrides.
+ * Model: ChatGPT auth currently accepts `gpt-6-astra`, `gpt-6.1-sol`,
+ * `gpt-6.1-terra`, and `gpt-6-luna`. Unrecognised ids are dropped rather than
+ * forwarded so the CLI uses its configured default. CODEX_CLI_MODEL overrides.
  *
  * Events: `codex exec --json` emits its own JSONL vocabulary (thread.started /
  * item.started / item.completed / turn.completed). This adapter TRANSLATES it
@@ -661,11 +701,14 @@ export async function executeCopilotCli(params) {
 export async function executeCodexCli(params) {
   const { model, messages, systemPrompt, onEvent, onSpawn, agentId, spaceId, jobId, signal, permissionsFailClosed } = params;
   if (signal?.aborted) throw abortError(signal);
+  const agentPermsMode = (process.env.AGENT_PERMS || 'hook').toLowerCase();
+  if (permissionsFailClosed && agentPermsMode === 'bypass') throw bypassRefused();
   const { spawn } = await import('child_process');
   const fs = await import('fs');
   const os = await import('os');
   const path = await import('path');
 
+  const gitIdentityEnv = await buildGitIdentityEnv(agentId);
   const workspace = await prepareCodexWorkspace({ agentId, spaceId, jobId });
   const codexOpsGateEnv = await buildOpsGateEnv({ agentId, spaceId, jobId });
 
@@ -714,8 +757,6 @@ export async function executeCodexCli(params) {
     // TOML inline syntax (JSON's `"k": v` would not parse). Paths go through
     // JSON.stringify, which is a valid TOML basic string for our escaping needs.
     // AGENT_PERMS=bypass drops the hooks exactly like it does for claude.
-    const agentPermsMode = (process.env.AGENT_PERMS || 'hook').toLowerCase();
-    if (permissionsFailClosed && agentPermsMode === 'bypass') return reject(bypassRefused());
     if (agentPermsMode !== 'bypass') {
       const cmd = (script) => JSON.stringify(`node ${script}`);
       args.push(
@@ -726,7 +767,7 @@ export async function executeCodexCli(params) {
     }
 
     const codexModel = process.env.CODEX_CLI_MODEL
-      || (model && /^gpt-6-astra/i.test(model) ? model : null);
+      || (model && /^(?:gpt-6-astra|gpt-6\.1-sol|gpt-6\.1-terra|gpt-6-luna)$/i.test(model) ? model : null);
     if (codexModel) {
       args.push('-m', codexModel);
     }
@@ -765,6 +806,7 @@ export async function executeCodexCli(params) {
     // allow (Codex logs "PreToolUse Failed" on an explicit allow), JSON on deny.
     childEnv.AGENT_HOOK_DIALECT = 'codex';
     if (permissionsFailClosed) childEnv.AGENT_PERMS_FAIL_CLOSED = '1';
+    Object.assign(childEnv, gitIdentityEnv);
 
     // Last check before the fork: an abort that raced the preparation above must not spawn.
     if (signal?.aborted) return reject(abortError(signal));
@@ -920,9 +962,9 @@ export async function executeCodexCli(params) {
           completionTokens,
           totalTokens: promptTokens + completionTokens,
         },
-        // The CLI does not echo a resolved model id in --json, so this is the
-        // requested id (or the config default) — flagged as such, not a fact.
-        model: codexModel || 'gpt-6-astra',
+        // The CLI does not echo a resolved model id in --json. Without -m the
+        // config default is unknown here, so do not attribute the result to Astra.
+        model: codexModel || null,
         requestedModel: model || null,
         modelSource: 'requested',
         finishReason: 'end_turn',
@@ -931,17 +973,14 @@ export async function executeCodexCli(params) {
       });
     });
 
-    // Same rule as the Claude path (Bug 1552/228714): caller-resolved, 120 min default.
-    const CLI_TIMEOUT_MS = Number(params.runTimeoutMs) > 0 ? Number(params.runTimeoutMs) : 120 * 60 * 1000;
-    const timeoutMin = Math.round(CLI_TIMEOUT_MS / 60000);
-    const timeout = setTimeout(() => {
-      apiLogger.warn(`Codex CLI timeout reached (${timeoutMin} min), killing process tree`);
-      killProcessTree(child.pid, child);
-      try { fs.unlinkSync(lastMessageFile); } catch { /* ignore */ }
-      reject(new Error(`Codex CLI timeout (${timeoutMin} min)`));
-    }, CLI_TIMEOUT_MS);
-
-    child.on('close', () => clearTimeout(timeout));
+    createCliIdleTimeout({
+      child, provider: 'Codex', runTimeoutMs: params.runTimeoutMs,
+      onTimeout: timeoutMin => {
+        killProcessTree(child.pid, child);
+        try { fs.unlinkSync(lastMessageFile); } catch { /* ignore */ }
+        reject(new Error(`Codex CLI idle timeout (${timeoutMin} min)`));
+      },
+    });
   }).finally(async () => {
     if (workspace && workspaceCanRelease) await workspace.release().catch(err => {
       apiLogger.warn({ err: err.message, workspace: workspace.cwd }, 'Codex workspace retained; cleanup failed');
@@ -971,6 +1010,7 @@ export async function executeKimiCli(params) {
   // MCP-kind connectors + ops profiles — same gate contract as the other adapters.
   const mcpGateEnv = await buildMcpGateEnv({ agentId, spaceId, jobId });
   const opsGateEnv = await buildOpsGateEnv({ agentId, spaceId, jobId });
+  const gitIdentityEnv = await buildGitIdentityEnv(agentId);
 
   // Build prompt (same shape as the codex path: system instructions prefix +
   // flat conversation history + last user message).
@@ -1046,7 +1086,7 @@ export async function executeKimiCli(params) {
     }
     if (jobId != null) childEnv.MCP_JOB_ID = String(jobId);
     if (Number(maxTurns) > 0) childEnv.KIMI_LOOP_MAX_STEPS_PER_TURN = String(Number(maxTurns));
-    Object.assign(childEnv, mcpGateEnv, opsGateEnv);
+    Object.assign(childEnv, mcpGateEnv, opsGateEnv, gitIdentityEnv);
 
     // Last check before the fork: an abort that raced the preparation above must not spawn.
     if (signal?.aborted) return reject(abortError(signal));
@@ -1179,15 +1219,12 @@ export async function executeKimiCli(params) {
       });
     });
 
-    // Same rule as the other CLI paths (Bug 1552/228714): caller-resolved, 120 min default.
-    const CLI_TIMEOUT_MS = Number(params.runTimeoutMs) > 0 ? Number(params.runTimeoutMs) : 120 * 60 * 1000;
-    const timeoutMin = Math.round(CLI_TIMEOUT_MS / 60000);
-    const timeout = setTimeout(() => {
-      apiLogger.warn(`Kimi CLI timeout reached (${timeoutMin} min), killing process tree`);
-      killProcessTree(child.pid, child);
-      reject(new Error(`Kimi CLI timeout (${timeoutMin} min)`));
-    }, CLI_TIMEOUT_MS);
-
-    child.on('close', () => clearTimeout(timeout));
+    createCliIdleTimeout({
+      child, provider: 'Kimi', runTimeoutMs: params.runTimeoutMs,
+      onTimeout: timeoutMin => {
+        killProcessTree(child.pid, child);
+        reject(new Error(`Kimi CLI idle timeout (${timeoutMin} min)`));
+      },
+    });
   });
 }

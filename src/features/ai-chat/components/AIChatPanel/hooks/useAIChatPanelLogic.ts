@@ -132,6 +132,7 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   const [inboxSearch, setInboxSearch] = useState('');
   const [inboxAgentFilter, setInboxAgentFilter] = useState<string>('');
   const [inboxTypeFilter, setInboxTypeFilter] = useState<'all' | 'ai' | 'group' | 'direct' | 'service'>('all');
+  const [inboxSpaceOnly, setInboxSpaceOnly] = useState(false);
   const [inboxDateFrom, setInboxDateFrom] = useState<string>('');
   const [inboxDateTo, setInboxDateTo] = useState<string>('');
   const [showInboxFilters, setShowInboxFilters] = useState(false);
@@ -159,12 +160,13 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   const forceNewChatRef = useRef(false);
 
   const dataQueries = useDataQueries({
+    panelVisible: isOpen || Boolean(opts?.fillContainer),
     activePanel, effectiveSpaceId, showAllContacts, tasksSource, tasksSearch,
     filesSource, showFilePicker, chatOperatorId,
     currentAgentOperatorId: currentAgent?.operator_id,
     currentAgentProviderId: currentAgent?.provider_id,
     contextSpaceId, inboxSearch, inboxAgentFilter, inboxUserFilter, inboxParticipantMode, inboxDateFrom, inboxDateTo,
-    inboxSortBy, inboxSortDir, inboxUnreadOnly,
+    inboxSortBy, inboxSortDir, inboxUnreadOnly, inboxSpaceOnly,
     isWideMode,
   });
   const {
@@ -632,7 +634,7 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     inboxConversations: inboxConversations as any, isLoadingInbox, totalUnreadCount, refetchInbox,
     fetchNextInboxPage, hasNextInboxPage: hasNextInboxPage ?? false, isFetchingNextInboxPage,
     inboxSearch, setInboxSearch, inboxAgentFilter, setInboxAgentFilter,
-    inboxTypeFilter, setInboxTypeFilter,
+    inboxTypeFilter, setInboxTypeFilter, inboxSpaceOnly, setInboxSpaceOnly,
     inboxDateFrom, setInboxDateFrom, inboxDateTo, setInboxDateTo,
     showInboxFilters, setShowInboxFilters,
     inboxSortBy, setInboxSortBy, inboxSortDir, setInboxSortDir,

@@ -12,9 +12,12 @@
     "schema_table": "text=Tickets",
     "schema_column": "[data-id=\"table-1708\"] button[aria-label=\"Open column settings: Phase\"]",
     "space_settings": "button[title=\"Space settings\"], button[title=\"Настройки пространства\"]",
-    "access_tab": "button:has-text(Access), button:has-text(Доступ)",
-    "access_expand": "button[aria-expanded=false]",
-    "space_menu": "[data-testid=\"space-item\"]:has([data-testid=\"space-toggle-11\"]) button[title=\"Space menu\"], [data-testid=\"space-item\"]:has([data-testid=\"space-toggle-11\"]) button[title=\"Меню пространства\"]"
+    "access_tab": "button:has-text(\"Access\"), button:has-text(\"Доступ\")",
+    "access_expand": "[role=dialog] button[aria-expanded=false][title=\"Access map\"], [role=dialog] button[aria-expanded=false][title=\"Карта доступов\"]",
+    "navigation_toggle": "[data-testid=\"navigation-menu-toggle\"]",
+    "space_menu": "[data-testid=\"space-item\"]:has([data-testid=\"space-toggle-11\"]) button[title=\"Space menu\"], [data-testid=\"space-item\"]:has([data-testid=\"space-toggle-11\"]) button[title=\"Меню пространства\"]",
+    "actions_menu": "button[title=\"Actions\"]",
+    "edit_table": "button:has-text(\"Edit table\"), button:has-text(\"Редактировать таблицу\")"
   },
   "budgets": {
     "lcp": 2500,

@@ -79,6 +79,19 @@ describe('get_document_content — format: "markdown"', () => {
   });
 });
 
+describe('get_document_content — localized atoms', () => {
+  it('renders Russian content without requiring a content_en duplicate', async () => {
+    dbAll.mockResolvedValue([
+      { id: 1, data: { level: 'h1', content_ru: 'Русский заголовок', order: 10 } },
+      { id: 2, data: { level: 'text', content_ru: 'Русский текст', order: 20 } },
+    ]);
+
+    const out = await call({ format: 'markdown' });
+
+    expect(out.markdown).toBe('# Русский заголовок\n\nРусский текст');
+  });
+});
+
 describe('get_document_content — offset / max_chars', () => {
   it('returns the first chunk and where to resume', async () => {
     const out = await call({ format: 'markdown', max_chars: 40 });

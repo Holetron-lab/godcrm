@@ -52,9 +52,11 @@ export const SchemaEditorPage = () => {
   const { spaceId } = useParams<{ spaceId: string }>();
   // `?focus=<tableId>` centers that node once the schema is on the canvas (deep links, QA runs).
   const [searchParams] = useSearchParams();
-  const focusParam = searchParams.get('focus');
+  // Development opens on Tickets; explicit table deep links still take precedence.
+  const focusParam = searchParams.get('focus') ?? (spaceId === '11' ? '1708' : null);
   const focusedParamRef = useRef<string | null>(null);
   const {
+    spaceId: loadedSpaceId,
     nodes: storeNodes,
     edges: storeEdges,
     pendingConnections,
@@ -138,6 +140,16 @@ export const SchemaEditorPage = () => {
     });
   }, [storeNodes, tableVisibility, projectVisibility, folderVisibility, tableFolderMap, showWidgets]);
 
+  const focusTargetExists = visibleNodes.some(node => node.id === `table-${focusParam}`);
+  // Fit the deep-linked table on the first measurement, before the whole schema settles.
+  // Keep the options stable: React Flow syncs changed props into its queued fitView.
+  const initialFitViewOptions = useMemo(() => ({
+    padding: 0.2,
+    ...(focusTargetExists
+      ? { nodes: [{ id: `table-${focusParam}` }], minZoom: 0.1, maxZoom: 1.1 }
+      : {}),
+  }), [focusParam, focusTargetExists]);
+
   // React Flow state
   const [nodes, setLocalNodes, onNodesChange] = useNodesState(visibleNodes as any[]);
   const [edges, setLocalEdges, onEdgesChange] = useEdgesState(storeEdges as any[]);
@@ -157,6 +169,14 @@ export const SchemaEditorPage = () => {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   // Load schema on mount
+  useEffect(() => {
+    // The Development entry opens Tickets directly; the full tree stays available on demand.
+    if (spaceId === '11' && !searchParams.has('focus')) {
+      const state = useSchemaEditorStore.getState();
+      if (state.showTablesList) state.toggleTablesList();
+    }
+  }, [spaceId, searchParams]);
+
   useEffect(() => {
     if (spaceId) {
       loadSchema(parseInt(spaceId));
@@ -189,8 +209,12 @@ export const SchemaEditorPage = () => {
 
   // Sync visible nodes to local state
   useEffect(() => {
+    // Let the entry table mount its editors in the first render, before viewport measurement.
+    if (focusTargetExists && focusedParamRef.current !== focusParam) {
+      setSelectedTables([Number(focusParam)]);
+    }
     setLocalNodes(visibleNodes as any[]);
-  }, [visibleNodes, setLocalNodes]);
+  }, [visibleNodes, setLocalNodes, focusParam, focusTargetExists, setSelectedTables]);
 
   useEffect(() => {
     selectionSyncRef.current = true;
@@ -358,26 +382,33 @@ export const SchemaEditorPage = () => {
 
   const focusTable = useCallback(
     (tableId: number) => {
-      const targetNode = nodes.find((node) => node.id === `table-${tableId}`);
+      const targetNode = reactFlowInstance.getNode(`table-${tableId}`);
       if (!targetNode) return;
-      const nodeWidth = targetNode.width || 320;
-      const nodeHeight = targetNode.height || 220;
-      const centerX = targetNode.position.x + nodeWidth / 2;
-      const centerY = targetNode.position.y + nodeHeight / 2;
-      reactFlowInstance.setCenter(centerX, centerY, { duration: 300, zoom: 1.1 });
+      reactFlowInstance.fitView({
+        nodes: [targetNode], padding: 0.2, minZoom: 0.1, maxZoom: 1.1,
+      });
       setSelectedTables([tableId]);
     },
-    [nodes, reactFlowInstance, setSelectedTables]
+    [reactFlowInstance, setSelectedTables]
   );
+
+  const focusNodeExists = nodes.some((node) => node.id === `table-${focusParam}`);
 
   useEffect(() => {
     if (!focusParam || focusedParamRef.current === focusParam) return;
-    // The initial fitView runs once every node is measured; only then can setCenter win.
-    if (!nodesInitialized || !nodes.some((node) => node.id === `table-${focusParam}`)) return;
-    focusedParamRef.current = focusParam;
-    const timer = window.setTimeout(() => focusTable(Number(focusParam)), 300);
+    // Let the initial fitView finish before fitting the deep-linked table.
+    if (!nodesInitialized || !focusNodeExists) return;
+    const timer = window.setTimeout(() => {
+      // Node measurements can cancel this timer; mark the focus only after it runs.
+      focusedParamRef.current = focusParam;
+      // The tree overlays the canvas; leave the deep-linked table visible on mobile.
+      if (showTablesList && flowWrapperRef.current && flowWrapperRef.current.clientWidth < 600) {
+        toggleTablesList();
+      }
+      focusTable(Number(focusParam));
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [focusParam, nodes, nodesInitialized, focusTable]);
+  }, [focusParam, focusNodeExists, nodesInitialized, focusTable, showTablesList, toggleTablesList]);
 
   const moveTableToCenter = useCallback(
     (tableId: number) => {
@@ -448,7 +479,7 @@ export const SchemaEditorPage = () => {
         {/* Main content with left panel and canvas */}
         <div className="flex-1 flex overflow-hidden relative">
           {/* Left Navigation Panel - resizable */}
-          {showTablesList && (
+          {showTablesList && loadedSpaceId === Number(spaceId) && (
             <NavTreePanel onClose={toggleTablesList} />
           )}
 
@@ -478,7 +509,7 @@ export const SchemaEditorPage = () => {
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               fitView
-              fitViewOptions={{ padding: 0.2 }}
+              fitViewOptions={initialFitViewOptions}
               style={rfStyle}
               connectionLineStyle={{ stroke: '#22c55e', strokeWidth: 2 }}
               defaultEdgeOptions={{

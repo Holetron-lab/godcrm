@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { WIDGET_STRIP_RISE } from '../nodes/TableWidgetStrips';
-import { useViewport } from '@xyflow/react';
+import { useStore, useViewport } from '@xyflow/react';
 import type { SchemaNode, TableNode } from '../../types/schema-editor.types';
 import { useSchemaEditorStore } from '../../store/schemaEditorStore';
 
@@ -58,6 +58,8 @@ const generateBoundaryPath = (b: TableBoundary, style: PathStyle): string => {
 
 export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = false }: ProjectBoundariesProps) => {
   const { x, y, zoom } = useViewport();
+  const viewportWidth = useStore(state => state.width);
+  const viewportHeight = useStore(state => state.height);
   const edgeShape = useSchemaEditorStore(state => state.edgeShape);
   const toggleProjectExpanded = useSchemaEditorStore(state => state.toggleProjectExpanded);
   
@@ -129,6 +131,7 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
       name: string;
       icon: string;
       boundaries: TableBoundary[];
+      visibleBoundaries: TableBoundary[];
     }> = new Map();
     
     tableBoundaries.forEach(b => {
@@ -137,14 +140,24 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
           color: b.color, 
           name: b.projectName,
           icon: b.projectIcon,
-          boundaries: [] 
+          boundaries: [],
+          visibleBoundaries: [],
         });
       }
       groups.get(b.projectId)!.boundaries.push(b);
+      // Cull decoration only; nodes keep their measurements, editors and event handlers.
+      // Include labels wider than their card and a small overscan for boundary strokes.
+      const labelWidth = `${b.projectIcon} ${b.projectName} • #${b.projectId}`.length * 6 + 16;
+      const left = Math.min(b.x, b.centerX - labelWidth / 2);
+      const right = Math.max(b.x + b.width, b.centerX + labelWidth / 2);
+      if (!viewportWidth || !viewportHeight || (
+        right * zoom + x >= -32 && left * zoom + x <= viewportWidth + 32 &&
+        (b.y + b.height) * zoom + y >= -32 && b.y * zoom + y <= viewportHeight + 32
+      )) groups.get(b.projectId)!.visibleBoundaries.push(b);
     });
     
     return groups;
-  }, [tableBoundaries]);
+  }, [tableBoundaries, x, y, zoom, viewportWidth, viewportHeight]);
 
   // Generate connection lines between tables of same project
   const generateConnectionLines = (boundaries: TableBoundary[], color: string) => {
@@ -211,7 +224,7 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
               <defs>
                 {/* Clip path for unified fill */}
                 <clipPath id={clipId}>
-                  {group.boundaries.map(b => (
+                  {group.visibleBoundaries.map(b => (
                     <path key={`clip-${b.id}`} d={generateBoundaryPath(b, pathStyle)} />
                   ))}
                 </clipPath>
@@ -219,7 +232,7 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
                 {/* Mask for stroke - shows only outer edges */}
                 <mask id={maskId}>
                   <rect x="-100000" y="-100000" width="200000" height="200000" fill="white" />
-                  {group.boundaries.map(b => {
+                  {group.visibleBoundaries.map(b => {
                     const inset = 1.5;
                     const insetB = { ...b, x: b.x + inset, y: b.y + inset, width: b.width - inset * 2, height: b.height - inset * 2 };
                     return <path key={`mask-${b.id}`} d={generateBoundaryPath(insetB, pathStyle)} fill="black" />;
@@ -240,7 +253,7 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
               
               {/* Unified stroke */}
               <g mask={`url(#${maskId})`}>
-                {group.boundaries.map(b => (
+                {group.visibleBoundaries.map(b => (
                   <path
                     key={`stroke-${b.id}`}
                     d={generateBoundaryPath(b, pathStyle)}
@@ -273,7 +286,7 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
         <g transform={`translate(${x}, ${y}) scale(${zoom})`}>
           {Array.from(projectGroups.entries()).map(([projectId, group]) => (
             <g key={`labels-${projectId}`}>
-              {group.boundaries.map(b => {
+              {group.visibleBoundaries.map(b => {
                 const labelText = `${group.icon} ${group.name} • #${projectId}`;
                 const labelWidth = labelText.length * 6 + 16;
                 return (

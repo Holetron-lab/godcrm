@@ -10,32 +10,8 @@ import {
 } from './chatShared.js';
 import { resolveAgentSenderId } from './chatAgentHelpers.js';
 import { getAgentTableIds } from '../../../services/agentTableResolver.js';
+import { normalizeAgentConfig } from '../../../services/chat/agent-execution-shared/helpers.js';
 import { _triggerAutoSummary, _handleDelegation, _handleTicketStatusDirective, callAgentAI } from './chatAgentDelegation.js';
-
-/**
- * Normalize agent config: resolve column-ID keys to column-name keys.
- * Some table rows store values under numeric column IDs (e.g. "15592": 10000)
- * instead of named keys ("max_iterations": 10000). This normalizes them.
- */
-function normalizeAgentConfig(config) {
-  if (!config || typeof config !== 'object') return config;
-  // Known column-ID → column-name mappings for Agents table (1784)
-  const COL_MAP = {
-    '13288': 'color',
-    '13289': 'operator_id',
-    '13290': 'model',
-    '15592': 'max_iterations',
-    '18764': 'response_mode',
-  };
-  const out = { ...config };
-  for (const [colId, colName] of Object.entries(COL_MAP)) {
-    if (colId in out && !(colName in out)) {
-      out[colName] = out[colId];
-    }
-    delete out[colId];
-  }
-  return out;
-}
 
 // Helper: clear processing state on conversation
 async function _clearProcessingState(conversationId) {

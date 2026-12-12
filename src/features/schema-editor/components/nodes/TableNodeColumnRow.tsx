@@ -112,6 +112,7 @@ export const ColumnRow = memo(
     const [isExpanded, setIsExpanded] = useState(false);
     const [previewIndex, setPreviewIndex] = useState(0);
     const [copied, setCopied] = useState(false);
+    const [typePickerActive, setTypePickerActive] = useState(false);
     const { attributes, listeners, setActivatorNodeRef, setNodeRef, transform, transition, isDragging } =
       useSortable({ id: column.id, disabled: !canReorder });
 
@@ -275,6 +276,8 @@ export const ColumnRow = memo(
 
           <select
             value={type}
+            onFocus={() => setTypePickerActive(true)}
+            onPointerDown={() => setTypePickerActive(true)}
             onChange={(event) => onChangeType?.(column, event.target.value)}
             disabled={!onChangeType}
             aria-label={`Column type: ${label}`}
@@ -282,7 +285,7 @@ export const ColumnRow = memo(
             className="nodrag relative max-w-24 appearance-none text-[10px] font-mono text-[var(--text-tertiary)] bg-transparent uppercase cursor-pointer hover:text-[var(--accent-primary)] px-1 py-0.5 rounded"
           >
             {!Object.keys(COLUMN_TYPE_METADATA).includes(type) && <option value={type}>{type}</option>}
-            {Object.entries(COLUMN_TYPE_METADATA).map(([typeKey, meta]) => (
+            {Object.entries(COLUMN_TYPE_METADATA).filter(([typeKey]) => typePickerActive || typeKey === type).map(([typeKey, meta]) => (
               <option key={typeKey} value={typeKey}>{meta.labelEn}</option>
             ))}
           </select>

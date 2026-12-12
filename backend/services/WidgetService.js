@@ -242,9 +242,9 @@ export async function getEffectiveWidgetConfig(widgetId, atomId) {
  */
 export async function getWidgetById(widgetId, { trx = null } = {}) {
   const get = trx ? (sql, params) => trx.get(sql, params) : dbGet;
-  // Join with dashboard and project to get project_id and space_id
+  // Join with dashboard and project to resolve the widget's owning hierarchy.
   const widget = await get(`
-    SELECT w.*, d.project_id, p.space_id,
+    SELECT w.*, d.project_id, COALESCE(p.space_id, d.space_id) as space_id,
       CASE WHEN m.id IS NOT NULL THEN true ELSE false END as is_module,
       m.id as module_id,
       m.sidebar_order,

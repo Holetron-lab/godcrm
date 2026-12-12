@@ -4,9 +4,11 @@ import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ExpandableCard } from './KanbanCard';
 import type { ExpandableCardProps } from './kanban-types';
+import { useSpacesStore } from '@/features/spaces/store/spacesStore';
 const users = vi.hoisted(() => ({ data: [{ id: 7, name: 'Алиса' }], isLoading: false, isError: false, refetch: vi.fn() }));
-vi.mock('@/features/users/hooks/useWorkspaceUsers', () => ({ useWorkspaceUsers: () => users }));
-afterEach(() => { cleanup(); users.isLoading = false; users.isError = false; });
+const useWorkspaceUsersSpy = vi.hoisted(() => vi.fn());
+vi.mock('@/features/users/hooks/useWorkspaceUsers', () => ({ useWorkspaceUsers: (...args: unknown[]) => { useWorkspaceUsersSpy(...args); return users; } }));
+afterEach(() => { cleanup(); users.isLoading = false; users.isError = false; useWorkspaceUsersSpy.mockClear(); useSpacesStore.setState({ activeSpaceId: null }); });
 const translations = { openFull: 'Открыть', comments: 'Комментарии', chat: 'Чат', attachToMessage: 'Прикрепить', description: 'Описание', save: 'Сохранить', cancel: 'Отмена', noDescription: 'Нет описания', moreFields: 'Ещё', open: 'Открыть' };
 function mount(overrides: Partial<ExpandableCardProps> = {}) {
   const edit = vi.fn();
@@ -21,6 +23,15 @@ it('reads and edits the mapped column instead of the legacy field', () => {
   fireEvent.click(screen.getByTitle('Редактировать'));
   fireEvent.click(screen.getByRole('button', { name: 'Убрать Алиса' }));
   expect(edit).toHaveBeenCalledWith('people', null);
+});
+it('loads assignees from the users table of the widget space', () => {
+  mount({ spaceId: 37 });
+  expect(useWorkspaceUsersSpy).toHaveBeenCalledWith(true, 37);
+});
+it('falls back to the active space when dashboard widgets omit space_id', () => {
+  useSpacesStore.setState({ activeSpaceId: 38 });
+  mount();
+  expect(useWorkspaceUsersSpy).toHaveBeenCalledWith(true, 38);
 });
 it('adds a system user to a newly created person column', () => {
   const edit = mount({ item: { id: 42, data: { title: 'Задача' } } });

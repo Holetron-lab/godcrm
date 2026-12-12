@@ -1,0 +1,13 @@
+{
+  "purchase_orders": {
+    "id": "purchase_orders",
+    "name": "Расчёт закупки",
+    "description": "Рекомендации заказа Holetron и NeoMetal из sixtynine.ru: ручные количества, общие отметки и Excel.",
+    "emoji": "🛒",
+    "color": "#d97706",
+    "category": "productivity",
+    "defaultSize": { "w": 12, "h": 10 },
+    "deprecated": false,
+    "tables": []
+  }
+}

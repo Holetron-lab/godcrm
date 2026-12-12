@@ -2,14 +2,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { HeaderBreadcrumbs } from '../HeaderBreadcrumbs';
+import { HeaderBreadcrumbs, type HeaderBreadcrumbsProps } from '../HeaderBreadcrumbs';
 import { usePageCrumbStore } from '../pageCrumbStore';
 
 const labels: Record<string, string> = { 'moduleCatalog.title': 'Module catalog' };
-const open = (pathname: string) => render(
+const open = (pathname: string, currentTable: HeaderBreadcrumbsProps['currentTable'] = null) => render(
   <MemoryRouter>
     <HeaderBreadcrumbs t={key => labels[key] ?? ''} pathname={pathname} currentSpace={{ id: 11, name: 'Dev', icon: '🧪' }}
-      displayProject={{ id: 5, name: 'Sales', icon: '📂' }} currentTable={null} currentWidgetId={null} currentWidget={null} />
+      displayProject={{ id: 5, name: 'Sales', icon: '📂' }} currentTable={currentTable} currentWidgetId={null} currentWidget={null} />
   </MemoryRouter>,
 );
 // The name of every crumb sits in the innermost truncating span.
@@ -31,5 +31,13 @@ describe('module catalog crumbs', () => {
     expect(crumbs()).toEqual(['Dev', 'Sales', 'Module catalog', 'Kanban']);
     expect(screen.getByRole('link', { name: /Module catalog/ })).toHaveAttribute('href', '/projects/5/modules');
     expect(screen.getByText('📋')).toBeInTheDocument();
+  });
+});
+
+describe('table crumbs', () => {
+  it('shows the display name instead of the technical key', () => {
+    open('/tables/23', { id: '23', name: 'sixtynine_content_types', displayName: 'SIXTYNINE · Типы контента' });
+    expect(crumbs()).toEqual(['Dev', 'Sales', 'SIXTYNINE · Типы контента']);
+    expect(screen.queryByText('sixtynine_content_types')).not.toBeInTheDocument();
   });
 });

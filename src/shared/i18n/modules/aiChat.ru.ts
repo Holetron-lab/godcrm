@@ -213,6 +213,7 @@ export const aiChatRU = {
   "byLastMessage": "По последнему сообщению",
   "unreadOnly": "Только непрочитанные",
   "chatType": "Тип чата",
+  "currentSpaceOnly": "Только текущее пространство",
   "aIChats": "AI чаты",
   "groupChats": "Групповые",
   "directChats": "Личные",

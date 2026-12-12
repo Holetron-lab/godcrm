@@ -4,7 +4,10 @@ import { ProjectBoundaries } from '../components/layers/ProjectBoundaries';
 import { useSchemaEditorStore } from '../store/schemaEditorStore';
 import type { TableNode } from '../types/schema-editor.types';
 
-vi.mock('@xyflow/react', () => ({ useViewport: () => ({ x: 0, y: 0, zoom: 1 }) }));
+vi.mock('@xyflow/react', () => ({
+  useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+  useStore: (selector: (state: { width: number; height: number }) => number) => selector({ width: 1100, height: 800 }),
+}));
 afterEach(cleanup);
 
 it('keeps the project label and outline above every visible widget strip, including after hiding them', () => {

@@ -35,6 +35,18 @@ describe('usersApi', () => {
       expect(result).toEqual(mockUsers);
     });
 
+    it('should fetch users from the selected space users table', async () => {
+      const mockUsers: WorkspaceUser[] = [
+        { id: 37, name: 'Space User', email: 'user@example.com', role: 'member', created_at: '2026-01-01' },
+      ];
+      mockApiClient.request.mockResolvedValue({ data: { users: mockUsers } });
+
+      const result = await usersApi.list(37);
+
+      expect(mockApiClient.request).toHaveBeenCalledWith('/access/space/37/available-users');
+      expect(result).toEqual(mockUsers);
+    });
+
     it('should return array with user properties', async () => {
       const mockUsers: WorkspaceUser[] = [
         { id: 1, name: 'Test User', email: 'test@example.com', role: 'member', created_at: '2026-01-01' },

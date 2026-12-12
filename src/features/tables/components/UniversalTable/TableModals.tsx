@@ -1,3 +1,4 @@
+import { useImperativeHandle, useState, type RefObject } from 'react';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { logger } from '@/shared/utils/logger';
 import { showToast } from '@/shared/hooks/useToast';
@@ -22,18 +23,21 @@ import type { ColumnModel, RowModel, ColumnConfig } from '../../types/table.type
 import type { ColumnSizingState } from '@tanstack/react-table';
 import type { UseMutationResult } from '@tanstack/react-query';
 
+export interface ColumnInspectorHandle {
+  open: (column: ColumnModel) => void;
+  close: () => void;
+}
+
 export interface TableModalsProps {
   table: any;
   columns: any[];
   rows: any[];
   allRows: any[];
   // Column settings drawer
-  activeColumn: ColumnModel | null;
-  inspectorOpen: boolean;
+  columnInspectorRef: RefObject<ColumnInspectorHandle>;
   columnSizing: ColumnSizingState;
   settingsMutation: { isPending: boolean };
   deleteColumnMutation: { isPending: boolean; mutate: (columnId: string) => void };
-  onInspectorOpenChange: (open: boolean) => void;
   onSaveColumnSettings: (columnId: string, payload: Partial<ColumnModel>) => void;
   isExternalTable: boolean;
   spaceId?: number;
@@ -93,12 +97,10 @@ export const TableModals = ({
   columns,
   rows,
   allRows,
-  activeColumn,
-  inspectorOpen,
+  columnInspectorRef,
   columnSizing,
   settingsMutation,
   deleteColumnMutation,
-  onInspectorOpenChange,
   onSaveColumnSettings,
   isExternalTable,
   spaceId,
@@ -142,14 +144,20 @@ export const TableModals = ({
 }: TableModalsProps) => {
   const { t } = useLanguage();
   const queryClient = useQueryClient();
+  // Opening the inspector must not rerender every cell in the sibling grid.
+  const [activeColumn, setActiveColumn] = useState<ColumnModel | null>(null);
+  useImperativeHandle(columnInspectorRef, () => ({
+    open: setActiveColumn,
+    close: () => setActiveColumn(null),
+  }), []);
 
   return (
     <>
       <ColumnSettingsDrawer
         column={activeColumn}
         currentWidth={activeColumn ? getEffectiveColumnSize(activeColumn, columnSizing[activeColumn.id] ?? activeColumn.width) : undefined}
-        open={inspectorOpen}
-        onOpenChange={onInspectorOpenChange}
+        open={activeColumn !== null}
+        onOpenChange={(open) => { if (!open) setActiveColumn(null); }}
         onSave={onSaveColumnSettings}
         onDelete={(columnId) => deleteColumnMutation.mutate(columnId)}
         saving={settingsMutation.isPending}

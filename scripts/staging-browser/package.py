@@ -10,10 +10,10 @@ from core import canonical, digest, match
 HERE = Path(__file__).resolve().parent
 BASE = 'sha256:7412f6aca276d30c9ddb21e1d1718632269cf0ebc287c4d82993f0f1405bdaee'
 FILES = ['acceptance.py','qualify.py','publish_acceptance.py',
-         'godcrm-staging-browser-qualify.service','core.py','ledger.py','egress.py','runtime.py','worker.py','reaper.py',
-         'suites.mjs','visual.mjs','metrics.mjs','registry.json','seccomp.json','dependencies.json',
+         'godcrm-staging-browser-qualify.service','core.py','ledger.py','egress.py','fixtures.py','runtime.py','worker.py','reaper.py',
+         'suites.mjs','sorting.mjs','visual.mjs','metrics.mjs','registry.json','seccomp.json','dependencies.json',
          'Dockerfile','package-lock.json','godcrm-staging-browser.service',
-         'godcrm-staging-browser-reaper.service','remote_attest.py','runtime-check.mjs']
+         'godcrm-staging-browser-reaper.service','ssh_config.example','remote_attest.py','runtime-check.mjs']
 
 
 def prepare(destination, repo):
@@ -55,8 +55,8 @@ def seal(context, image, destination):
     groups = {
         'executor': [name for name in FILES if name.endswith(('.py','.mjs','.service'))],
         'dependencies': ['dependencies.json','package-lock.json','Dockerfile'],
-        'seccomp': ['seccomp.json'], 'egress': ['egress.py','godcrm-staging-browser.service','godcrm-staging-browser-qualify.service'],
-        'suites': ['suites.mjs','visual.mjs','metrics.mjs','registry.json']}
+        'seccomp': ['seccomp.json'], 'egress': ['egress.py','ssh_config.example','godcrm-staging-browser.service','godcrm-staging-browser-qualify.service','godcrm-staging-browser-reaper.service'],
+        'suites': ['suites.mjs','sorting.mjs','visual.mjs','metrics.mjs','registry.json']}
     manifest = {'files': paths, 'image': image, 'groups': groups}
     pins = {group: digest(canonical({name: paths[name] for name in names})) for group, names in groups.items()}
     pins.update(image=image, installation=digest(canonical(manifest)))

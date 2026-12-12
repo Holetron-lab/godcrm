@@ -127,7 +127,7 @@ export const HeaderBreadcrumbs = ({
     if (currentTable && !currentWidgetId && !projectSubPageMatch) {
       items.push({
         icon: '📋',
-        name: currentTable.name
+        name: currentTable.displayName || currentTable.name
       });
     }
 

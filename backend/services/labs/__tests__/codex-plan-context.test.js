@@ -2,8 +2,10 @@
 import { expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-const h = vi.hoisted(() => ({ spawn:vi.fn() }));
+const h = vi.hoisted(() => ({ spawn:vi.fn(), dbGet:vi.fn() }));
 vi.mock('child_process', () => ({spawn:h.spawn}));
+vi.mock('../../../database/connection.js', () => ({ dbGet:h.dbGet }));
+h.dbGet.mockResolvedValue({ name:'Test Agent', email:'test-agent@agents.godcrm.local' });
 import { executeCodexCli } from '../ai-execution/cli-providers.js';
 it('leaves the managed MCP space to the CLI launcher', () => {
   const config = JSON.parse(readFileSync(new URL('../../../../.mcp.json', import.meta.url), 'utf8'));

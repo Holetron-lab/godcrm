@@ -1,6 +1,6 @@
 import type { CheckboxClickInfo, CheckboxUser } from '@/shared/components/MarkdownPreview';
 import type { ChatMessage } from '../../../types';
-import type { ApprovalStatus } from '../ToolApprovalBubble';
+import type { ApprovalStatus, GoogleElicitationForm } from '../ToolApprovalBubble';
 import type { PlanTask } from '../PlanWidget';
 
 // ---------------------------------------------------------------------------
@@ -35,6 +35,8 @@ export interface ToolApprovalStep {
   timeoutSeconds: number;
   approvedBy?: string;
   approvedAt?: string;
+  googleWrite?: boolean;
+  googleElicitation?: GoogleElicitationForm;
 }
 
 export interface PlanStep {

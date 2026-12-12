@@ -64,16 +64,15 @@ cmd_new() {
   # that inherits somebody else's uncommitted WIP is not isolation.
   git -C "$REPO" worktree add "$path" -b "$branch" "$base"
 
-  # node_modules is git-ignored, so a fresh worktree has none and every test or
-  # build in it fails on a missing dependency. Share the edit tree's copy
-  # rather than installing a second one per task.
-  ln -sfn "$REPO/node_modules" "$path/node_modules"
+  # Install the locked dependency set inside this worktree. Sharing the edit
+  # tree's node_modules can silently test a different dependency version.
+  npm --prefix "$path" ci --include=dev --no-audit --no-fund
 
   cat <<EOF
 
 worktree  $path
 branch    $branch  (from $base)
-deps      node_modules -> $REPO/node_modules
+deps      $path/node_modules (npm ci --include=dev)
 
 Impact analysis from here (MCP, not the CLI):
   detect_changes({ repo: "$INDEX_NAME", scope: "all", worktree: "$path" })
@@ -200,7 +199,6 @@ cmd_rm() {
   local path="/root/wt-${task}-${AGENT}"
 
   if [ -d "$path" ]; then
-    rm -f "$path/node_modules" # the symlink, never the shared directory
     git -C "$REPO" worktree remove "$path" ||
       die "worktree has uncommitted changes — commit, or: git -C $REPO worktree remove --force $path"
     echo "removed $path (branch feat/${task} kept)"

@@ -10,8 +10,7 @@ import { useSpaces } from '@/features/spaces/store/spacesStore';
 import { useSpacesOrder } from '@/features/spaces/hooks/useSpacesOrder';
 import { useTablesStore } from '@/features/tables/store/tablesStore';
 import { useWidgetsStore } from '@/features/widgets/store/widgetsStore';
-import { getWidgetById } from '@/features/widgets/api/widgetsApi';
-import type { Widget } from '@/features/widgets/types/widget.types';
+import { useWidget } from '@/features/widgets/hooks/useWidgets';
 import { useDataSource } from '@/features/data-sources/hooks/useDataSources';
 import { apiClient } from '@/shared/utils/apiClient';
 import { ToastContainer } from '@/shared/components/ui/Toast';
@@ -94,6 +93,14 @@ const LayoutContent = ({
       return orderA - orderB;
     });
   }, [spaces, getSpaceOrder]);
+
+  const sortedProjects = useMemo(() => {
+    return [...projects].sort((a, b) => {
+      const orderA = a.order_index ?? (a.type === 'system_data' ? 999 : 50);
+      const orderB = b.order_index ?? (b.type === 'system_data' ? 999 : 50);
+      return orderA - orderB || a.id - b.id;
+    });
+  }, [projects]);
 
   const [expandedSpaces, setExpandedSpaces] = useState<Set<number>>(new Set());
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set());
@@ -291,7 +298,6 @@ const LayoutContent = ({
 
   // Determine current widget from URL
   const widgets = useWidgetsStore((state) => state.widgets);
-  const [loadedWidget, setLoadedWidget] = useState<Widget | null>(null);
   const currentWidgetId = useMemo(() => {
     const widgetMatch = location.pathname.match(/^\/widgets\/(\d+)/);
     if (widgetMatch) {
@@ -299,34 +305,9 @@ const LayoutContent = ({
     }
     return null;
   }, [location.pathname]);
-
-  // Load widget data if not in store
-  useEffect(() => {
-    if (!currentWidgetId) {
-      if (loadedWidget !== null) {
-        setLoadedWidget(null);
-      }
-      return;
-    }
-
-    const storeWidget = widgets.find(w => String(w.id) === currentWidgetId);
-    if (storeWidget) {
-      if (!loadedWidget || String(loadedWidget.id) !== currentWidgetId) {
-        setLoadedWidget(storeWidget);
-      }
-      return;
-    }
-
-    if (loadedWidget && String(loadedWidget.id) === currentWidgetId) {
-      return;
-    }
-
-    getWidgetById(Number(currentWidgetId))
-      .then(widget => {
-        setLoadedWidget(widget);
-      })
-      .catch(err => logger.error('[Layout] Failed to load widget:', err));
-  }, [currentWidgetId, widgets, loadedWidget]);
+  const storeWidget = widgets.find(w => String(w.id) === currentWidgetId);
+  const { data: fetchedWidget } = useWidget(Number(currentWidgetId));
+  const currentWidget = fetchedWidget || storeWidget || null;
 
   // Determine current space from URL, widget, or current project
   const currentSpace = useMemo(() => {
@@ -337,11 +318,9 @@ const LayoutContent = ({
     }
 
     const widgetMatch = location.pathname.match(/^\/widgets\/(\d+)/);
-    if (widgetMatch && loadedWidget) {
-      const widgetSpaceId = (loadedWidget as any).space_id;
-      if (widgetSpaceId) {
-        return spaces.find(s => s.id === widgetSpaceId) || null;
-      }
+    if (widgetMatch) {
+      if (!currentWidget?.space_id) return null;
+      return spaces.find(s => s.id === currentWidget.space_id) || null;
     }
 
     if (currentProject?.space_id) {
@@ -353,7 +332,7 @@ const LayoutContent = ({
     }
 
     return null;
-  }, [location.pathname, currentProject, spaces, loadedWidget]);
+  }, [location.pathname, currentProject, spaces, currentWidget]);
 
   // Space for edit modal
   const spaceForEdit = useMemo(() => {
@@ -412,20 +391,15 @@ const LayoutContent = ({
     return storeTable || loadedTable;
   }, [currentTableId, tables, loadedTable]);
 
-  // Get current widget (from store or loaded)
-  const currentWidget = loadedWidget;
-
   // Get project to display in breadcrumb
   const displayProject = useMemo(() => {
     const widgetMatch = location.pathname.match(/^\/widgets\/(\d+)/);
-    if (widgetMatch && loadedWidget) {
-      const widgetProjectId = (loadedWidget as any).project_id;
-      if (widgetProjectId) {
-        return projects.find(p => p.id === widgetProjectId) || null;
-      }
+    if (widgetMatch) {
+      if (!currentWidget?.project_id) return null;
+      return projects.find(p => p.id === currentWidget.project_id) || null;
     }
     return currentProject;
-  }, [location.pathname, loadedWidget, projects, currentProject]);
+  }, [location.pathname, currentWidget, projects, currentProject]);
 
   // Get data source info for external tables
   useDataSource(currentTable?.data_source_id || '');
@@ -497,13 +471,9 @@ const LayoutContent = ({
 
     const widgetMatch = location.pathname.match(/^\/widgets\/(\d+)/);
     if (widgetMatch) {
-      // The widget arrives async (getWidgetById above). Until it matches the URL
-      // there is nothing to derive the target from — leave the tree as it is,
-      // otherwise it collapses on every widget click and re-expands a moment
-      // later, unmounting and refetching the project subtree.
-      if (!loadedWidget || String(loadedWidget.id) !== widgetMatch[1]) return;
+      if (!currentWidget || String(currentWidget.id) !== widgetMatch[1]) return;
 
-      const widgetProjectId = (loadedWidget as any).project_id;
+      const widgetProjectId = currentWidget.project_id;
       if (widgetProjectId) {
         const project = projects.find(p => p.id === widgetProjectId);
         if (project?.space_id) {
@@ -512,19 +482,18 @@ const LayoutContent = ({
         }
       }
 
-      if (!targetProjectIdToExpand) {
-        const widget = widgets.find(w => String(w.id) === widgetMatch[1]);
-        if (widget?.config?.table_id) {
-          const linkedTable = tables.find(t => String(t.id) === String(widget.config.table_id));
-          if (linkedTable?.projectId) {
-            const project = projects.find(p => p.id === linkedTable.projectId);
-            if (project?.space_id) {
-              targetSpaceIdToExpand = project.space_id;
-              targetProjectIdToExpand = linkedTable.projectId;
-            }
+      if (!targetProjectIdToExpand && currentWidget.config?.table_id) {
+        const linkedTable = tables.find(t => String(t.id) === String(currentWidget.config?.table_id));
+        if (linkedTable?.projectId) {
+          const project = projects.find(p => p.id === linkedTable.projectId);
+          if (project?.space_id) {
+            targetSpaceIdToExpand = project.space_id;
+            targetProjectIdToExpand = linkedTable.projectId;
           }
         }
       }
+
+      if (!targetProjectIdToExpand) return;
     }
 
     if (targetSpaceIdToExpand !== null) {
@@ -538,7 +507,7 @@ const LayoutContent = ({
     } else {
       setExpandedProjects(new Set());
     }
-  }, [location.pathname, spaces, projects, tables, widgets, loadedWidget]);
+  }, [location.pathname, spaces, projects, tables, currentWidget]);
 
   return (
     <AIChatProvider spaceId={currentSpace?.id}>
@@ -551,6 +520,10 @@ const LayoutContent = ({
         {/* Hamburger Menu Button */}
         <button
           type="button"
+          data-testid="navigation-menu-toggle"
+          aria-label={t('common.navigation')}
+          aria-expanded={isSidebarOpen}
+          aria-controls="app-sidebar"
           onClick={() => {
             if (isMobile) {
               setIsSidebarOpen(!isSidebarOpen);
@@ -690,7 +663,7 @@ const LayoutContent = ({
         {/* Sidebar */}
         <Sidebar
           spaces={sortedSpaces}
-          projects={projects}
+          projects={sortedProjects}
           currentProject={currentProject}
           currentSpace={currentSpace}
           expandedSpaces={expandedSpaces}

@@ -254,6 +254,33 @@ describe('WidgetService - TDD', () => {
       expect(widget.config).toEqual({ table_id: 5, filters: [{ column: 'status', value: 'active' }] });
       expect(widget.position).toEqual({ x: 0, y: 0, w: 6, h: 4 });
     });
+
+    test('should inherit space from a space-owned dashboard without a project', async () => {
+      const result = await dbRun(
+        'INSERT INTO dashboards (space_id, name, is_default) VALUES (?, ?, ?)',
+        [spaceId, 'Space Dashboard', toBool(false)]
+      );
+      const spaceDashboardId = result.lastInsertRowid;
+
+      try {
+        const created = await createWidget({
+          dashboard_id: spaceDashboardId,
+          widget_type: 'preset',
+          preset_name: 'documents',
+          title: 'Space Documents',
+          config: {},
+          position: { x: 0, y: 0, w: 6, h: 4 }
+        });
+
+        const widget = await getWidgetById(created.id);
+
+        expect(widget.project_id).toBeNull();
+        expect(widget.space_id).toBe(spaceId);
+      } finally {
+        await dbRun('DELETE FROM widgets WHERE dashboard_id = ?', [spaceDashboardId]);
+        await dbRun('DELETE FROM dashboards WHERE id = ?', [spaceDashboardId]);
+      }
+    });
   });
 
   // ============================================================

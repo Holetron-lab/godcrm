@@ -243,7 +243,8 @@ export type ModuleAccessLevel = 'admin' | 'member' | 'viewer';
 export interface Widget {
   id: number;
   dashboard_id: number;
-  // Derived join fields from getWidgetById (dashboards.project_id / projects.space_id).
+  // Derived join fields from getWidgetById (dashboards.project_id and the
+  // owning projects.space_id or dashboards.space_id).
   // Present when a widget is fetched by id; null for dashboard-less widgets.
   project_id?: number | null;
   space_id?: number | null;

@@ -146,8 +146,10 @@ if [ "$TARGET" = "dev" ] || [ "$TARGET" = "both" ]; then
   bash "$PROJ/scripts/staging-sync.sh" "$PROJ" "$DEV_HOST:$PROJ/"
 
   echo "[DEV] Building on DEV..."
+  # npm ci installs exactly the synced lockfile and never rewrites it.
+  # Serialize remote install/build with G9; a busy lock fails before npm or PM2.
   # SSH starts a fresh shell: local pipefail does not protect remote pipelines.
-  ssh "$DEV_HOST" "bash -o pipefail -c 'npm --prefix $PROJ install --no-audit 2>&1 | tail -1 && npm --prefix $PROJ run build 2>&1 | tail -3'"
+  ssh "$DEV_HOST" "flock -n -E 75 /tmp/godcrm-test.lock -c 'bash -o pipefail -c \"npm --prefix $PROJ ci --no-audit --no-fund 2>&1 | tail -1 && npm --prefix $PROJ run build 2>&1 | tail -3\"'"
 
   # Maintenance APPLY (dev-operation.sh apply) syncs and builds with the app
   # stopped and the DB fenced; ACTIVATE starts it later, after the identity check.

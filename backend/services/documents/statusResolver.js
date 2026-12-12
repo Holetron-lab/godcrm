@@ -5,55 +5,65 @@
 
 import { dbAll, dbGet } from '../../database/connection.js';
 
-const BDD_SPACE_ID = 11;
-let statusTableIdCache = null;
+const DEFAULT_SPACE_ID = 11;
+const statusTableIds = new Map();
 const slugToId = new Map();
 const idToSlug = new Map();
-let loadedAt = 0;
+const loadedAt = new Map();
 const TTL_MS = 5 * 60_000;
 
-async function ensureStatusTableId() {
-  if (statusTableIdCache) return statusTableIdCache;
+function scopeId(spaceId) {
+  const id = Number(spaceId);
+  return Number.isSafeInteger(id) && id > 0 ? id : DEFAULT_SPACE_ID;
+}
+
+async function ensureStatusTableId(spaceId = DEFAULT_SPACE_ID) {
+  const scope = scopeId(spaceId);
+  if (statusTableIds.has(scope)) return statusTableIds.get(scope);
   const row = await dbGet(`
     SELECT ut.id FROM universal_tables ut
     JOIN projects p ON p.id = ut.project_id
     WHERE p.space_id = ? AND ut.name = '_doc_statuses' LIMIT 1
-  `, [BDD_SPACE_ID]);
-  statusTableIdCache = row?.id || null;
-  return statusTableIdCache;
+  `, [scope]);
+  const id = row?.id || null;
+  if (id) statusTableIds.set(scope, id);
+  return id;
 }
 
-async function refresh(force = false) {
-  if (!force && Date.now() - loadedAt < TTL_MS && slugToId.size > 0) return;
-  const tid = await ensureStatusTableId();
+async function refresh(spaceId = DEFAULT_SPACE_ID, force = false) {
+  const scope = scopeId(spaceId);
+  if (!force && Date.now() - (loadedAt.get(scope) || 0) < TTL_MS && slugToId.has(scope)) return;
+  const tid = await ensureStatusTableId(scope);
   if (!tid) return;
   const rows = await dbAll(`SELECT id, data FROM table_rows WHERE table_id = ?`, [tid]);
-  slugToId.clear();
-  idToSlug.clear();
+  const bySlug = new Map();
+  const byId = new Map();
   for (const r of rows) {
     const data = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
     if (data.slug) {
-      slugToId.set(String(data.slug), r.id);
-      idToSlug.set(r.id, String(data.slug));
+      bySlug.set(String(data.slug), r.id);
+      byId.set(r.id, String(data.slug));
     }
   }
-  loadedAt = Date.now();
+  slugToId.set(scope, bySlug);
+  idToSlug.set(scope, byId);
+  loadedAt.set(scope, Date.now());
 }
 
-export async function getStatusesTableId() {
-  return ensureStatusTableId();
+export async function getStatusesTableId(spaceId = DEFAULT_SPACE_ID) {
+  return ensureStatusTableId(spaceId);
 }
 
-export async function resolveStatusId(slug) {
+export async function resolveStatusId(slug, spaceId = DEFAULT_SPACE_ID) {
   if (!slug) return null;
-  await refresh();
-  return slugToId.get(String(slug)) || null;
+  await refresh(spaceId);
+  return slugToId.get(scopeId(spaceId))?.get(String(slug)) || null;
 }
 
-export async function resolveStatusSlug(id) {
+export async function resolveStatusSlug(id, spaceId = DEFAULT_SPACE_ID) {
   if (!id) return null;
-  await refresh();
-  return idToSlug.get(Number(id)) || null;
+  await refresh(spaceId);
+  return idToSlug.get(scopeId(spaceId))?.get(Number(id)) || null;
 }
 
 export async function hasStatusIdColumn(registryTableId) {
@@ -65,7 +75,8 @@ export async function hasStatusIdColumn(registryTableId) {
 }
 
 export function invalidateStatusCache() {
+  statusTableIds.clear();
   slugToId.clear();
   idToSlug.clear();
-  loadedAt = 0;
+  loadedAt.clear();
 }

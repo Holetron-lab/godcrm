@@ -1,5 +1,6 @@
 // Registry barrel — assembled from per-namespace modules in ./modules/*.
 // See ADR-184 (doc 206545). Do NOT add strings here: edit the namespace module.
+import { purchaseOrders } from './modules/purchaseOrders';
 import { headerActions } from './modules/headerActions';
 import { statusBar } from './modules/statusBar';
 import { projectTablesNav } from './modules/projectTablesNav';
@@ -51,6 +52,7 @@ import { moduleCatalog } from './modules/moduleCatalog';
 
 export const translations = {
   en: {
+    purchaseOrders: purchaseOrders.en,
     headerActions: headerActions.en,
     statusBar: statusBar.en,
     projectTablesNav: projectTablesNav.en,
@@ -101,6 +103,7 @@ export const translations = {
     moduleCatalog: moduleCatalog.en,
   },
   ru: {
+    purchaseOrders: purchaseOrders.ru,
     headerActions: headerActions.ru,
     statusBar: statusBar.ru,
     projectTablesNav: projectTablesNav.ru,

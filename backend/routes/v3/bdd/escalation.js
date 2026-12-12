@@ -25,7 +25,6 @@ import { success, error, notFound, badRequest } from '../../../utils/response.js
 import { maybeTransitionDocumentStatus } from '../../../services/bdd/releaseGate.js';
 import {
   getBddTableId,
-  criteriaTableId,
   getCriterionRow,
   patchLogicalRow,
   pgNotify,
@@ -35,7 +34,7 @@ import {
 async function resolveDocOwnerId(crit) {
   const specId = crit.data?.spec_id;
   if (!specId) return null;
-  const specsTableId = await getBddTableId('bdd_specs');
+  const specsTableId = await getBddTableId('bdd_specs', crit.space_id);
   if (!specsTableId) return null;
   const spec = await dbGet(
     `SELECT data, created_by FROM table_rows WHERE table_id = ? AND id = ?`,
@@ -67,7 +66,7 @@ export default function registerEscalationRoutes(router) {
       const crit = await getCriterionRow(critId);
       if (!crit) return notFound(res, 'bdd_criteria row');
 
-      const tid = await criteriaTableId();
+      const tid = crit.table_id;
       const fromStatus = crit.data?.status || null;
       const userId = req.user?.id ?? null;
       const nowIso = new Date().toISOString();
@@ -137,7 +136,7 @@ export default function registerEscalationRoutes(router) {
         });
       }
 
-      const tid = await criteriaTableId();
+      const tid = crit.table_id;
       const fromStatus = crit.data?.status || null;
       const nowIso = new Date().toISOString();
 

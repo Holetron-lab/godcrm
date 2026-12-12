@@ -29,6 +29,11 @@ import { success, created, notFound, badRequest, forbidden, error } from '../../
  *         type:
  *           type: string
  *           enum: [project, system_data, ai_agents, personal, team]
+ *         order_index:
+ *           type: integer
+ *           nullable: true
+ *           minimum: 1
+ *           maximum: 999
  *         created_at:
  *           type: string
  *           format: date-time
@@ -195,10 +200,10 @@ router.post('/', async (req, res) => {
     // (there is no `lastID`), so the follow-up SELECT by id found nothing and
     // the 201 carried no project. RETURNING * gives the row in the same call.
     const [newProject] = await dbAll(
-      `INSERT INTO projects (space_id, owner_id, name, description, icon, type, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `INSERT INTO projects (space_id, owner_id, name, description, icon, type, order_index, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        RETURNING *`,
-      [finalSpaceId, userId, name.trim(), description?.trim() || null, icon || logo || '📁', projectType]
+      [finalSpaceId, userId, name.trim(), description?.trim() || null, icon || logo || '📁', projectType, projectType === 'system_data' ? 999 : 50]
     );
 
     created(res, newProject);
@@ -245,7 +250,7 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, description, icon, access_control, theme_primary, theme_secondary, theme_tertiary, is_public } = req.body;
+    const { name, description, icon, access_control, theme_primary, theme_secondary, theme_tertiary, is_public, order_index } = req.body;
     const userId = req.user.id;
     const userRole = req.user.role;
 
@@ -259,6 +264,10 @@ router.put('/:id', async (req, res) => {
     // Only owner or admin can update
     if (project.owner_id !== userId && userRole !== 'admin' && userRole !== 'owner') {
       return forbidden(res, 'You do not have permission to update this project');
+    }
+
+    if (order_index !== undefined && (!Number.isInteger(order_index) || order_index < 1 || order_index > 999)) {
+      return badRequest(res, 'order_index must be an integer from 1 to 999');
     }
 
     // Build update query
@@ -297,6 +306,10 @@ router.put('/:id', async (req, res) => {
       updates.push('is_public = ?');
       params.push(Boolean(is_public));
     }
+    if (order_index !== undefined) {
+      updates.push('order_index = ?');
+      params.push(order_index);
+    }
 
     updates.push('updated_at = CURRENT_TIMESTAMP');
     params.push(id);
@@ -320,7 +333,7 @@ router.put('/:id', async (req, res) => {
  *   delete:
  *     tags: [Projects]
  *     summary: Delete project
- *     description: Delete an empty project (only owner or admin). Remove tables and dashboards first. Cannot delete system projects.
+ *     description: Delete a project with its tables and dashboards (only owner or admin). Cannot delete system projects.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -336,8 +349,6 @@ router.put('/:id', async (req, res) => {
  *         description: Forbidden
  *       404:
  *         description: Project not found
- *       409:
- *         description: Project still contains tables or dashboards (PROJECT_NOT_EMPTY)
  */
 router.delete('/:id', async (req, res) => {
   try {
@@ -369,7 +380,6 @@ router.delete('/:id', async (req, res) => {
 
     success(res, { message: 'Project deleted successfully' });
   } catch (err) {
-    if (err.code === 'PROJECT_NOT_EMPTY') return error(res, err.code, err.message, 409);
     apiLogger.error('Error deleting project:', err);
     error(res, 'DELETE_ERROR', err.message, 500);
   }

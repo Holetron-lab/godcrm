@@ -1,4 +1,6 @@
 import { logger } from '@/shared/utils/logger';
+import { UserCell } from '@/features/users/components/UserField';
+import { ContentCell } from '../cells/ContentCell';
 import { canonicalizeColumnType } from '../../../../../shared/column-types.js';
 import { parseRelationValues, resolveLens } from '../../utils/resolveLens';
 import type { RenderCellOptions } from './types';
@@ -37,7 +39,7 @@ export const parseMultiSelectValue = (value: unknown): string[] => parseRelation
 /** Multi-value cells always split lists (their historical behaviour); single-value cells keep one key. */
 const MULTI_VALUE_TYPES = new Set(['multi-select', 'relation']);
 
-export const renderCellValue = ({ column, columns, value, rowId, rowData, rawMode, isInlineExpanded, onOpenNestedTable, onToggleInlineExpand, onNavigateToRow, onAutomationTrigger, rowMutation, rows, tableId, relations }: RenderCellOptions & { rowMutation: any, rows: Array<{ id: string; data: Record<string, unknown> }>, tableId?: number | string }) => {
+export const renderCellValue = ({ column, columns, value, rowId, rowData, rawMode, readOnly, isInlineExpanded, onOpenNestedTable, onToggleInlineExpand, onNavigateToRow, onAutomationTrigger, rowMutation, rows, tableId, relations }: RenderCellOptions & { rowMutation: any, rows: Array<{ id: string; data: Record<string, unknown> }>, tableId?: number | string }) => {
   const relation = column.config?.relation;
 
   // Debug: log column type for relation columns
@@ -55,6 +57,8 @@ export const renderCellValue = ({ column, columns, value, rowId, rowData, rawMod
   const lensedValue = lensed.mapped && !rawMode ? lensed.value : value;
 
   switch (normalizedType) {
+    case 'user':
+      return <UserCell config={column.config} value={value} tableId={tableId ?? column.tableId} rawMode={rawMode} />;
     case 'text':
       // Text column - show text, optionally with label from related table
       return <TextCell value={value} rawMode={rawMode} cellFormat={column.config?.cellFormat} textConfig={column.config?.text} relation={relation} lensed={lensed} rowData={rowData} onValueChange={
@@ -115,12 +119,19 @@ export const renderCellValue = ({ column, columns, value, rowId, rowData, rawMod
 
     case 'file': {
       const row = rows.find(row => row.id === rowId);
-      return <FileCell value={lensedValue} rawMode={rawMode} config={column.config} rowData={rowData} readOnly={column.isReadonly || lensed.mapped}
+      return <FileCell value={lensedValue} rawMode={rawMode} config={column.config} rowData={rowData} readOnly={readOnly || column.isReadonly || lensed.mapped}
         tableId={tableId === undefined ? undefined : Number(tableId)} rowId={rowId} columnId={column.id}
         onUpdate={row ? (newValue) => {
           rowMutation.mutate({ rowId: row.id, columnId: column.id, value: newValue, data: { ...row.data, [column.id]: newValue } });
         } : undefined}
       />;
+    }
+
+    case 'content': {
+      const row = rows.find(row => row.id === rowId);
+      return <ContentCell value={lensedValue} rawMode={rawMode} config={column.config} rowData={rowData}
+        readOnly={readOnly || column.isReadonly || lensed.mapped} tableId={tableId === undefined ? undefined : Number(tableId)} rowId={rowId} columnId={column.id}
+        onUpdate={row ? (newValue) => rowMutation.mutateAsync({ rowId: row.id, columnId: column.id, value: newValue, data: { ...row.data, [column.id]: newValue } }) : undefined} />;
     }
 
     case 'image':

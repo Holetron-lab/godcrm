@@ -55,7 +55,7 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
     apiLogger.debug({ tableId, data }, 'POST row request');
 
     const table = await dbGet(`
-      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id
+      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id, name
       FROM universal_tables
       WHERE id = ?
     `, [tableId]);
@@ -317,7 +317,7 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
 
     // ADR-0002 §8 Phase 3 (G6) — recompute Tickets.criteria_progress when a
     // new bdd_criteria row was just inserted with a ticket_id. Fire-and-forget.
-    if (Number(tableId) === 7256) {
+    if (table.name === 'bdd_criteria') {
       Promise.resolve().then(() => onBddCriterionChange(null, validatedData)).catch(() => {});
     }
 

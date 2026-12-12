@@ -46,6 +46,13 @@ async function cleanupTestData() {
       await dbRun(`DELETE FROM universal_tables WHERE id = $1`, [tid]);
       await dbRun(`DELETE FROM projects WHERE id = $1`, [tid]);
     }
+    const spaceIds = ALL_SPACE_IDS.join(',');
+    await dbRun(`DELETE FROM table_rows WHERE table_id IN (SELECT ut.id FROM universal_tables ut JOIN projects p ON p.id = ut.project_id WHERE p.space_id IN (${spaceIds}))`);
+    await dbRun(`DELETE FROM table_columns WHERE table_id IN (SELECT ut.id FROM universal_tables ut JOIN projects p ON p.id = ut.project_id WHERE p.space_id IN (${spaceIds}))`);
+    await dbRun(`DELETE FROM widgets WHERE dashboard_id IN (SELECT d.id FROM dashboards d JOIN projects p ON p.id = d.project_id WHERE p.space_id IN (${spaceIds}))`);
+    await dbRun(`DELETE FROM universal_tables WHERE project_id IN (SELECT id FROM projects WHERE space_id IN (${spaceIds}))`);
+    await dbRun(`DELETE FROM dashboards WHERE project_id IN (SELECT id FROM projects WHERE space_id IN (${spaceIds}))`);
+    await dbRun(`DELETE FROM projects WHERE space_id IN (${spaceIds})`);
     for (const sid of ALL_SPACE_IDS) {
       await dbRun(`DELETE FROM dashboards WHERE space_id = $1`, [sid]);
     }

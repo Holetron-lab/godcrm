@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // ─── Mocks (hoisted) ────────────────────────────────────────────
 const {
   mockDbAll, mockIsPostgres, mockSaveStepMessage,
-  mockSetConversationProcessing, mockGetStalledJobs, mockFailJob,
+  mockSetConversationProcessing, mockGetStalledJobs, mockFailJob, mockGetActiveProcessPids,
 } = vi.hoisted(() => ({
   mockDbAll: vi.fn(() => Promise.resolve([])),
   mockIsPostgres: vi.fn(() => true),
@@ -22,6 +22,7 @@ const {
   mockSetConversationProcessing: vi.fn(() => Promise.resolve()),
   mockGetStalledJobs: vi.fn(() => Promise.resolve([])),
   mockFailJob: vi.fn(() => Promise.resolve()),
+  mockGetActiveProcessPids: vi.fn(() => []),
 }));
 
 vi.mock('../../database/connection.js', () => ({
@@ -34,6 +35,7 @@ vi.mock('../../utils/logger.js', () => ({
 vi.mock('../AgentLoopService.js', () => ({ saveStepMessage: mockSaveStepMessage }));
 vi.mock('../agent-job/query.js', () => ({ getStalledJobs: mockGetStalledJobs }));
 vi.mock('../agent-job/shared.js', () => ({ failJob: mockFailJob }));
+vi.mock('../labs/ai-execution/process-management.js', () => ({ getActiveProcessPids: mockGetActiveProcessPids }));
 
 // Only setConversationProcessing is mocked; isSyncActive uses the REAL registry.
 vi.mock('../chat/agent-execution-shared.js', async () => {
@@ -57,6 +59,7 @@ describe('watchdog orphan-reaper × live sync agent', () => {
     markSyncInactive(ORPHAN_CONV.id);
     mockGetStalledJobs.mockResolvedValue([]);          // no stalled jobs
     mockDbAll.mockResolvedValue([ORPHAN_CONV]);        // orphan query returns our conv
+    mockGetActiveProcessPids.mockReturnValue([]);
   });
 
   it('does NOT reap a conversation held by a live sync agent', async () => {
@@ -82,6 +85,38 @@ describe('watchdog orphan-reaper × live sync agent', () => {
     expect(mockSaveStepMessage).toHaveBeenCalledWith(9001, expect.objectContaining({
       role: 'system', senderType: 'system', content: expect.stringContaining('превысил лимит времени'),
     }));
+  });
+
+  it('leaves a live tracked CLI process to its own inactivity timeout', async () => {
+    mockDbAll.mockResolvedValue([]);
+    mockGetStalledJobs.mockResolvedValue([{ id: 99, conversation_id: 9001, agent_name: 'Frontend Developer', worker_pid: 12345 }]);
+    mockGetActiveProcessPids.mockReturnValue([12345]);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      await _watchdogTick();
+      expect(kill).toHaveBeenCalledWith(12345, 0);
+      expect(kill).not.toHaveBeenCalledWith(12345, 'SIGTERM');
+      expect(mockFailJob).not.toHaveBeenCalled();
+      expect(mockSetConversationProcessing).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('still reaps an expired job whose PID is not tracked by this runtime', async () => {
+    vi.useFakeTimers();
+    mockDbAll.mockResolvedValue([]);
+    mockGetStalledJobs.mockResolvedValue([{ id: 99, conversation_id: 9001, agent_name: 'Frontend Developer', worker_pid: 54321 }]);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      await _watchdogTick();
+      expect(kill).toHaveBeenCalledWith(54321, 'SIGTERM');
+      expect(mockFailJob).toHaveBeenCalledWith(99, 'Job timed out (watchdog cleanup)');
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      kill.mockRestore();
+    }
   });
 
   it('DOES reap a genuinely orphaned conversation (no live sync agent)', async () => {

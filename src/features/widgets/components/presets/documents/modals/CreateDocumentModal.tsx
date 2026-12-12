@@ -20,6 +20,7 @@ export function CreateDocumentModal() {
   const [icon, setIcon] = useState('📄');
   const [projectId, setProjectId] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   // Fetch projects from ADR Projects table (1699)
   const [projects, setProjects] = useState<Array<{ id: number; data: { title?: string; name?: string } }>>([]);
@@ -49,12 +50,14 @@ export function CreateDocumentModal() {
       setCategory('');
       setIcon('📄');
       setProjectId(null);
+      setCreateError(null);
     }
   }, [ctx.showCreateDocumentModal]);
 
   const handleCreate = async () => {
     if (!name.trim()) return;
 
+    setCreateError(null);
     setIsSaving(true);
     try {
       const result = await ctx.createDocument({
@@ -69,9 +72,12 @@ export function CreateDocumentModal() {
         ctx.setShowCreateDocumentModal(false);
         ctx.setSelectedDocumentId(result.data.document_id);
         ctx.refresh();
+      } else {
+        setCreateError(t('documents.createFailed'));
       }
     } catch (error) {
       logger.error('Failed to create document:', error);
+      setCreateError(error instanceof Error && error.message.trim() ? error.message : t('documents.createFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -105,6 +111,11 @@ export function CreateDocumentModal() {
     >
       {/* Body */}
       <div className="space-y-4">
+        {createError && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400 break-words">
+            {createError}
+          </p>
+        )}
         {/* Icon picker (simple) */}
         <fieldset>
           <legend className="block text-sm font-medium mb-1.5">{t('documents.createModal.icon')}</legend>

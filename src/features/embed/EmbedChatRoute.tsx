@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/features/auth/store/authStore';
-import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useSpacesQuery } from '@/features/spaces/hooks/useSpacesQuery';
 import { useSpacesStore, useSpaces, useActiveSpaceId } from '@/features/spaces/store/spacesStore';
 import { AIChatProvider, AIChatPanel, useAIChat } from '@/features/ai-chat';
 import { showToast } from '@/shared/hooks/useToast';
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { EmbedHeader } from './EmbedHeader';
 import { getTicketEmbedConfig, isTicketEmbedRequest } from './ticketEmbedConfig';
 import { useEmbedTicketAuth } from './useEmbedTicketAuth';
@@ -76,8 +76,8 @@ export function EmbedChatRoute() {
 }
 
 function TicketEmbedChatRoute() {
-  const location = useLocation();
   const { t } = useLanguage();
+  const location = useLocation();
   const auth = useEmbedTicketAuth(getTicketEmbedConfig(location.search, location.pathname));
   const mode = useMemo(
     () => (new URLSearchParams(location.search).get('mode') === 'split' ? 'split' : 'overlay'),
@@ -90,13 +90,13 @@ function TicketEmbedChatRoute() {
         <div className="flex flex-col items-center gap-4">
           <p role="alert" className="text-sm text-[var(--text-secondary)]">{auth.error}</p>
           <button type="button" onClick={auth.retry} className="rounded-md border border-[var(--border-primary)] px-3 py-2 text-sm">
-            {t('common.retryConnection')}
+            {t('aiChat.embed.retryConnection')}
           </button>
         </div>
       </div>
     );
   }
-  if (auth.status !== 'ready' || !auth.session) return <EmbedNotice>{t('common.loadingChat')}</EmbedNotice>;
+  if (auth.status !== 'ready' || !auth.session) return <EmbedNotice>{t('aiChat.embed.loading')}</EmbedNotice>;
   return <TicketEmbedWorkspace spaceId={auth.session.spaceId} mode={mode} />;
 }
 
@@ -105,21 +105,22 @@ function TicketEmbedWorkspace({ spaceId, mode }: { spaceId: number; mode: 'overl
   const { isLoading: spacesLoading, isError: spacesError } = useSpacesQuery();
   const spaces = useSpaces();
   const setActiveSpaceId = useSpacesStore((s) => s.setActiveSpaceId);
+  const [selectedSpaceId, setSelectedSpaceId] = useState(spaceId);
   const boundSpace = spaces.find((space) => space.id === spaceId);
 
   useEffect(() => {
-    if (boundSpace) setActiveSpaceId(spaceId);
-  }, [boundSpace, spaceId, setActiveSpaceId]);
+    if (boundSpace) setActiveSpaceId(selectedSpaceId);
+  }, [boundSpace, selectedSpaceId, setActiveSpaceId]);
 
-  if (spacesLoading) return <EmbedNotice>{t('common.loadingChat')}</EmbedNotice>;
+  if (spacesLoading) return <EmbedNotice>{t('aiChat.embed.loading')}</EmbedNotice>;
   if (spacesError || !boundSpace) {
-    return <EmbedNotice>{t('common.ticketSpaceAccessDenied')}</EmbedNotice>;
+    return <EmbedNotice>{t('aiChat.embed.boundSpaceDenied')}</EmbedNotice>;
   }
 
   return (
     <div className="h-screen w-screen overflow-hidden pt-14 bg-[var(--bg-primary)] text-[var(--text-primary)]">
-      <EmbedHeader spaces={[boundSpace]} activeSpaceId={spaceId} onSelectSpace={() => {}} mode={mode} />
-      <AIChatProvider spaceId={spaceId}>
+      <EmbedHeader spaces={spaces} activeSpaceId={selectedSpaceId} onSelectSpace={setSelectedSpaceId} mode={mode} />
+      <AIChatProvider key={selectedSpaceId} spaceId={selectedSpaceId}>
         <EmbedChatSurface />
       </AIChatProvider>
     </div>
@@ -127,6 +128,7 @@ function TicketEmbedWorkspace({ spaceId, mode }: { spaceId: number; mode: 'overl
 }
 
 function CookieEmbedChatRoute() {
+  const { t } = useLanguage();
   const location = useLocation();
   const { user, initialized } = useAuthStore((s) => ({ user: s.user, initialized: s.initialized }));
 
@@ -165,19 +167,19 @@ function CookieEmbedChatRoute() {
     } else if (requestedSpace != null) {
       const fallback = spaces[0];
       setActiveSpaceId(fallback.id);
-      showToast(`Спейс недоступен — открыт «${fallback.name}»`, 'info');
+      showToast(t('aiChat.embed.spaceFallback', { id: requestedSpace, name: fallback.name }), 'info');
     } else if (!accessible(activeSpaceId)) {
       setActiveSpaceId(spaces[0].id);
     }
     // else: persisted activeSpaceId is valid — keep it.
-  }, [spacesLoading, spaces, requestedSpace, activeSpaceId, setActiveSpaceId]);
+  }, [spacesLoading, spaces, requestedSpace, activeSpaceId, setActiveSpaceId, t]);
 
   // Same-origin SSO: no session on the embed origin → hop to login, come back.
   if (initialized && !user) {
     return <Navigate to="/auth/login" replace state={{ from: location.pathname + location.search }} />;
   }
-  if (!initialized || spacesLoading) return <EmbedNotice>Loading GOD CRM chat…</EmbedNotice>;
-  if (spacesError) return <EmbedNotice>Couldn’t load your spaces. Check your connection and reload.</EmbedNotice>;
+  if (!initialized || spacesLoading) return <EmbedNotice>{t('aiChat.embed.loading')}</EmbedNotice>;
+  if (spacesError) return <EmbedNotice>{t('aiChat.embed.spacesLoadFailed')}</EmbedNotice>;
 
   const effectiveSpaceId: number | undefined =
     activeSpaceId != null && spaces.some((s) => s.id === activeSpaceId) ? activeSpaceId : undefined;

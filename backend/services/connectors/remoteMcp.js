@@ -69,9 +69,14 @@ export async function remoteMcpFetch(url, init = {}) {
   return new Response(Readable.toWeb(response.data.pipe(limit)), { status: response.status, headers: response.headers });
 }
 
-export async function runRemoteMcp(settings, { name, args, fetch = remoteMcpFetch } = {}) {
+export async function runRemoteMcp(settings, {
+  name, args, requestState, inputResponses, google = false, fetch = remoteMcpFetch,
+} = {}) {
   const { url, bearer_token } = remoteMcpSchema.parse(settings);
-  const client = new Client({ name: 'godcrm-connector', version: '1' });
+  const client = new Client(
+    { name: 'godcrm-connector', version: '1' },
+    google ? { capabilities: { elicitation: { form: {} } } } : undefined,
+  );
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   const transport = new StreamableHTTPClientTransport(new URL(url), {
@@ -80,13 +85,25 @@ export async function runRemoteMcp(settings, { name, args, fetch = remoteMcpFetc
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
   const options = { timeout: 15_000, signal: controller.signal };
+  const googleMeta = {
+    'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientInfo': { name: 'godcrm-connector', version: '1' },
+    'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } },
+  };
   try {
     await client.connect(transport, options);
-    if (name) return await client.callTool({ name, arguments: args }, undefined, options);
+    if (google) transport.setProtocolVersion('2026-07-28');
+    if (name) return await client.callTool({
+      name, arguments: args,
+      ...(requestState !== undefined ? { requestState } : {}),
+      ...(inputResponses !== undefined ? { inputResponses } : {}),
+      ...(google ? { _meta: googleMeta } : {}),
+    }, undefined, options);
     const tools = [];
     let cursor;
     do {
-      const page = await client.listTools(cursor ? { cursor } : {}, options);
+      const params = { ...(cursor ? { cursor } : {}), ...(google ? { _meta: googleMeta } : {}) };
+      const page = await client.listTools(params, options);
       tools.push(...page.tools);
       cursor = page.nextCursor;
       if (tools.length > 500 || (cursor && !page.tools.length)) throw new Error('MCP tool list limit exceeded');

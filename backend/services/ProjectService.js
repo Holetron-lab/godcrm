@@ -252,7 +252,7 @@ export async function updateProject(projectId, updates) {
 }
 
 /**
- * Delete an empty project; retain nonempty parents even when cascade FKs are absent.
+ * Delete a project and its workspace children atomically, even when cascade FKs are absent.
  * @param {number} projectId - Project ID
  * @returns {Promise<void>}
  */
@@ -261,17 +261,15 @@ export async function deleteProject(projectId) {
     const project = await trx.get('SELECT id FROM projects WHERE id = ? FOR UPDATE', [projectId]);
     if (!project) throw new Error('Project not found');
 
-    const deleted = await trx.get(`
-      DELETE FROM projects p WHERE p.id = ?
-        AND NOT EXISTS (SELECT 1 FROM universal_tables t WHERE t.project_id = p.id)
-        AND NOT EXISTS (SELECT 1 FROM dashboards d WHERE d.project_id = p.id)
-      RETURNING p.id
-    `, [projectId]);
-    if (!deleted) {
-      throw Object.assign(new Error('Remove tables and dashboards before deleting this project'), {
-        code: 'PROJECT_NOT_EMPTY'
-      });
-    }
+    await trx.run('DELETE FROM table_rows WHERE table_id IN (SELECT id FROM universal_tables WHERE project_id = ?)', [projectId]);
+    await trx.run('DELETE FROM table_columns WHERE table_id IN (SELECT id FROM universal_tables WHERE project_id = ?)', [projectId]);
+    await trx.run(`
+      DELETE FROM widgets WHERE dashboard_id IN (SELECT id FROM dashboards WHERE project_id = ?)
+        OR (owner_kind = 'dashboard' AND owner_id IN (SELECT id FROM dashboards WHERE project_id = ?))
+    `, [projectId, projectId]);
+    await trx.run('DELETE FROM dashboards WHERE project_id = ?', [projectId]);
+    await trx.run('DELETE FROM universal_tables WHERE project_id = ?', [projectId]);
+    await trx.run('DELETE FROM projects WHERE id = ?', [projectId]);
   });
 }
 

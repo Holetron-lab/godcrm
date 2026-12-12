@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-const h = vi.hoisted(() => ({ spawn: vi.fn(), prepare: vi.fn() }));
+const h = vi.hoisted(() => ({ spawn: vi.fn(), prepare: vi.fn(), dbGet: vi.fn() }));
 vi.mock('child_process', () => ({ spawn: h.spawn }));
+vi.mock('../../../database/connection.js', () => ({ dbGet: h.dbGet }));
 vi.mock('../ai-execution/codex-workspace.js', () => ({ prepareCodexWorkspace: h.prepare }));
+h.dbGet.mockResolvedValue({ name: 'Test Agent', email: 'test-agent@agents.godcrm.local' });
 import { executeCodexCli } from '../ai-execution/cli-providers.js';
 afterEach(() => { vi.clearAllMocks(); });
 const params = { messages: [{ role: 'user', content: 'fix code' }], agentId: 31114, spaceId: 11, jobId: 101 };

@@ -62,6 +62,14 @@ describe('aggregateMustCriteria', () => {
     expect(r).toEqual({ must_total: 2, must_verified: 2, blockers: [] });
   });
 
+  it('reads criteria by logical name across spaces instead of fixed table 7256', async () => {
+    dbAllMock.mockResolvedValueOnce([]);
+    await aggregateMustCriteria(42);
+    expect(dbAllMock.mock.calls[0][0]).toContain("ut.name = 'bdd_criteria'");
+    expect(dbAllMock.mock.calls[0][0]).not.toContain('table_id = $1');
+    expect(dbAllMock.mock.calls[0][1]).toEqual(['42']);
+  });
+
   it('lists unverified Must rows as blockers', async () => {
     dbAllMock.mockResolvedValueOnce([
       { id: 10, data: { ticket_id: 42, priority: 'must', status: 'verified', code: 'A1', title: 'one' } },

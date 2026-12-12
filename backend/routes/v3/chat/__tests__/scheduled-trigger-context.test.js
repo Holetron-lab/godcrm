@@ -42,6 +42,15 @@ describe('ADR-208 D7 — triggering message context', () => {
     expect(createAndDispatchJob).toHaveBeenCalledWith(expect.objectContaining({ triggerMessageId: 123456 }));
   });
 
+  it('normalizes numeric Agents table keys before preflight provider resolution', async () => {
+    const { sharedResolveAgentProvider } = await import('../chatShared.js');
+    await executeAgentResponse(42, {
+      ...agent,
+      _agentConfig: { '13289': 31089, '13290': 13290 },
+    }, 7, { message_content: 'run' });
+    expect(sharedResolveAgentProvider).toHaveBeenCalledWith({ operator_id: 31089, model: 13290 });
+  });
+
   it('passes the triggering message id to the synchronous agent loop', async () => {
     provider.isCliAgent = false;
     await triggerAgentResponse(42, 'run', agent, 7, { statusMessageId: 10, trigger_message_id: 123456 });

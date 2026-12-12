@@ -2,11 +2,13 @@ import { useLanguage } from '@/shared/i18n/LanguageContext';
 /** InboxPanelContent — ADR-119 extracted from usePanelContent.tsx */
 import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Search, Loader2, Users, User, Bot, Inbox, Filter, Pencil, Link2, Trash2, MessageSquare, Mail, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Star, Bell, Settings } from 'lucide-react';
+import { X, Search, Loader2, Users, User, Bot, Inbox, Filter, Pencil, Link2, Trash2, MessageSquare, Mail, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Star, Bell, Settings, Building2, ContactRound } from 'lucide-react';
 import { ConversationDescription } from './ConversationDescription';
 import { PerChatSettingsInline, type PerChatSettingsTab } from '../../../ChatNotifications/PerChatSettingsInline';
 import { cn } from '@/shared/utils/cn';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import { useSpacesStore } from '@/features/spaces/store/spacesStore';
+import { apiClient } from '@/shared/utils/apiClient';
 import type { PanelContentDeps } from './PanelContentTypes';
 
 /** Determine chat type from conversation data */
@@ -62,9 +64,11 @@ function ParticipantFilter({ selected, onChange, options, mode, onModeChange }: 
 
   return (
     <div className="space-y-1.5">
-      {/* Row 1: "Участники" label + any/all toggle */}
+      {/* Row 1: participants icon + any/all toggle */}
       <div className="flex items-center justify-between">
-        <label className="text-[10px] text-[var(--text-tertiary)]">{t('aiChat.ui.participants')}</label>
+        <span role="img" aria-label={t('aiChat.ui.participants')} title={t('aiChat.ui.participants')} className="inline-flex text-[var(--text-tertiary)]">
+          <ContactRound className="w-3 h-3" aria-hidden="true" />
+        </span>
         {selected.length >= 2 && (
           <div className="flex items-center gap-1">
             <button onClick={() => onModeChange('any')}
@@ -232,10 +236,24 @@ export function InboxPanelContent(d: PanelContentDeps) {
   const { t, language } = useLanguage();
   const safeAgents = d.safeAgents;
   const currentUserId = useAuthStore.getState().user?.id;
+  const spaces = useSpacesStore(state => state.spaces);
+  const currentSpace = useSpacesStore(state => state.currentSpace);
+  const spaceNames = useMemo(() => {
+    const names = new Map<number, string>();
+    for (const space of spaces) names.set(space.id, space.name);
+    if (currentSpace) names.set(currentSpace.id, currentSpace.name);
+    return names;
+  }, [spaces, currentSpace]);
 
-  const favoriteKey = `chat-conversation-favorites:${currentUserId}:${d.effectiveSpaceId}`;
+  const spaceId = d.effectiveSpaceId;
+  const favoriteKey = `chat-conversation-favorites:${currentUserId}:${spaceId}`;
+  const favoriteKeyRef = useRef(favoriteKey);
+  favoriteKeyRef.current = favoriteKey;
   const [favoriteChats, setFavoriteChats] = useState<number[]>(() => readChatFavorites(favoriteKey));
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [areFavoritesLoading, setAreFavoritesLoading] = useState(spaceId !== undefined);
+  const [isSavingFavorite, setIsSavingFavorite] = useState(false);
+  const [favoriteSaveError, setFavoriteSaveError] = useState(false);
   const [expandedChat, setExpandedChat] = useState<{ id: number; tab: PerChatSettingsTab } | null>(null);
   const [hasUnsavedDescription, setHasUnsavedDescription] = useState(false);
   const showChatSettings = (next: { id: number; tab: PerChatSettingsTab } | null) => {
@@ -245,11 +263,67 @@ export function InboxPanelContent(d: PanelContentDeps) {
     }
     setExpandedChat(next);
   };
-  useEffect(() => { setFavoriteChats(readChatFavorites(favoriteKey)); }, [favoriteKey]);
-  const toggleFavoriteChat = (id: number) => {
-    const next = favoriteChats.includes(id) ? favoriteChats.filter(value => value !== id) : [...favoriteChats, id];
+  useEffect(() => {
+    let cancelled = false;
+    const localFavorites = readChatFavorites(favoriteKey);
+    setFavoriteChats(localFavorites);
+    setFavoriteSaveError(false);
+    setIsSavingFavorite(false);
+    setAreFavoritesLoading(spaceId !== undefined);
+    if (spaceId === undefined) return () => { cancelled = true; };
+
+    let hasLocalFavorites = false;
+    try { hasLocalFavorites = localStorage.getItem(favoriteKey) !== null; } catch { /* Storage can be unavailable. */ }
+    const loadFavorites = async () => {
+      try {
+        const response = await apiClient.get<{ data: { conversation_ids: number[] } }>(`/chat/favorites?space_id=${spaceId}`);
+        const serverFavorites = response.data.conversation_ids;
+        const next = hasLocalFavorites ? [...new Set([...serverFavorites, ...localFavorites])] : serverFavorites;
+        if (hasLocalFavorites) {
+          await Promise.all(localFavorites.filter(id => !serverFavorites.includes(id)).map(id =>
+            apiClient.put(`/chat/conversations/${id}/favorite`, { is_favorite: true })
+          ));
+        }
+        if (cancelled) return;
+        setFavoriteChats(next);
+        if (hasLocalFavorites) {
+          try { localStorage.removeItem(favoriteKey); } catch { /* The server copy is already saved. */ }
+        }
+      } catch {
+        // The local copy remains active when the server is unavailable.
+      } finally {
+        if (!cancelled) setAreFavoritesLoading(false);
+      }
+    };
+    void loadFavorites();
+    return () => { cancelled = true; };
+  }, [favoriteKey, spaceId]);
+
+  const toggleFavoriteChat = async (id: number) => {
+    if (areFavoritesLoading || isSavingFavorite) return;
+    const previous = favoriteChats;
+    const isFavorite = !previous.includes(id);
+    const next = isFavorite ? [...previous, id] : previous.filter(value => value !== id);
     setFavoriteChats(next);
-    try { localStorage.setItem(favoriteKey, JSON.stringify(next)); } catch { /* Session favorites remain usable when storage is unavailable. */ }
+    setFavoriteSaveError(false);
+    if (spaceId === undefined) {
+      try { localStorage.setItem(favoriteKey, JSON.stringify(next)); } catch { /* Session favorites remain usable when storage is unavailable. */ }
+      return;
+    }
+
+    setIsSavingFavorite(true);
+    try {
+      await apiClient.put(`/chat/conversations/${id}/favorite`, { is_favorite: isFavorite });
+      if (favoriteKeyRef.current !== favoriteKey) return;
+      try { localStorage.removeItem(favoriteKey); } catch { /* The server copy is already saved. */ }
+    } catch {
+      if (favoriteKeyRef.current !== favoriteKey) return;
+      setFavoriteChats(previous);
+      setFavoriteSaveError(true);
+      try { localStorage.setItem(favoriteKey, JSON.stringify(previous)); } catch { /* The rolled-back state remains usable in this session. */ }
+    } finally {
+      if (favoriteKeyRef.current === favoriteKey) setIsSavingFavorite(false);
+    }
   };
 
   // Build agent name→icon map for resolving agent avatars in inbox items
@@ -297,6 +371,19 @@ export function InboxPanelContent(d: PanelContentDeps) {
       <div className="px-3 py-2 border-b border-[var(--border-secondary)] bg-[var(--bg-tertiary)]">
         <div className="flex items-center gap-1.5">
           <button type="button" aria-label={t('aiChat.ui.favoritesOnly')} aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(v => !v)} className="p-1 rounded text-[var(--text-secondary)] focus-visible:ring-2"><Star className={cn('w-3.5 h-3.5', favoritesOnly && 'fill-current text-yellow-400')} /></button>
+          <button
+            type="button"
+            aria-label={t('aiChat.ui.currentSpaceOnly')}
+            aria-pressed={d.inboxSpaceOnly}
+            disabled={!d.effectiveSpaceId}
+            onClick={() => d.setInboxSpaceOnly(!d.inboxSpaceOnly)}
+            className={cn("p-1 rounded transition-colors focus-visible:ring-2 disabled:opacity-40 disabled:cursor-not-allowed",
+              d.inboxSpaceOnly ? "bg-[var(--color-primary-500)]/20 text-[var(--color-primary-500)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+            )}
+            title={t('aiChat.ui.currentSpaceOnly')}
+          >
+            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
           <div className="relative flex-1 min-w-0">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-tertiary)]" />
             <input type="text" value={d.inboxSearch} onChange={(e) => d.setInboxSearch(e.target.value)} placeholder={t('aiChat.ui.searchChats')}
@@ -326,6 +413,7 @@ export function InboxPanelContent(d: PanelContentDeps) {
             <Filter className="w-3.5 h-3.5" />
           </button>
         </div>
+        {favoriteSaveError && <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">{t('aiChat.ui.couldNotSave')}</p>}
       </div>
 
       {/* Filters panel (type + participants + date) */}
@@ -368,7 +456,7 @@ export function InboxPanelContent(d: PanelContentDeps) {
             </div>
           </div>
           {(d.hasActiveInboxFilters || d.inboxTypeFilter !== 'all') && (
-            <button onClick={() => { d.setInboxSearch(''); d.setInboxAgentFilter(''); d.setInboxUserFilter([]); d.setInboxDateFrom(''); d.setInboxDateTo(''); d.setInboxTypeFilter('all'); }}
+            <button onClick={() => { d.setInboxSearch(''); d.setInboxAgentFilter(''); d.setInboxUserFilter([]); d.setInboxDateFrom(''); d.setInboxDateTo(''); d.setInboxTypeFilter('all'); d.setInboxSpaceOnly(false); }}
               className="text-[10px] text-[var(--color-primary-500)] hover:underline">{t('aiChat.ui.resetFilters')}</button>
           )}
         </div>
@@ -401,6 +489,9 @@ export function InboxPanelContent(d: PanelContentDeps) {
             const avatarColor = chatColor(conv.settings);
             const totalMessages = (conv as any).participant_msg_counts?.reduce((sum: number, mc: any) => sum + mc.count, 0) || 0;
             const hasUnread = conv.unread_count > 0;
+            const spaceName = conv.space_id != null
+              ? conv.space_name || spaceNames.get(Number(conv.space_id)) || `#${conv.space_id}`
+              : null;
 
             const openConversation = () => {
                   if (otherParticipants.length === 1) {
@@ -502,9 +593,17 @@ export function InboxPanelContent(d: PanelContentDeps) {
                     <span className={cn("px-1 py-px rounded text-[9px] font-medium", colors.bg, colors.text)}>
                       {chatType === 'ai' ? 'AI' : chatType === 'group' ? t('aiChat.ui.group') : t('aiChat.ui.direct')}
                     </span>
+                    {spaceName && <span className="max-w-24 truncate" title={spaceName}>{spaceName}</span>}
+                    <span
+                      role="img"
+                      aria-label={t('aiChat.ui.participantCount', { count: conv.participants?.length || 0 })}
+                      title={t('aiChat.ui.participantCount', { count: conv.participants?.length || 0 })}
+                      className="inline-flex items-center gap-0.5 flex-shrink-0"
+                    >
+                      <ContactRound className="w-3 h-3" aria-hidden="true" />
+                      <span aria-hidden="true">{conv.participants?.length || 0}</span>
+                    </span>
                     <span className="truncate">
-                      {t('aiChat.ui.participantCount', { count: conv.participants?.length || 0 })}
-                      {' \u00b7 '}
                       {new Date(conv.updated_at).toLocaleDateString(language, { day: 'numeric', month: 'short' })}
                     </span>
                     <span className="flex-1" />
@@ -514,7 +613,7 @@ export function InboxPanelContent(d: PanelContentDeps) {
                         {hasUnread ? `${conv.unread_count}/` : ''}{totalMessages}
                       </span>
                     )}
-                    <button type="button" aria-label={favoriteChats.includes(conv.id) ? t('aiChat.ui.removeFromFavorites') : t('aiChat.ui.addToFavorites')} aria-pressed={favoriteChats.includes(conv.id)} onClick={() => toggleFavoriteChat(conv.id)} className="p-1 rounded focus-visible:ring-2"><Star className={cn('w-3 h-3', favoriteChats.includes(conv.id) && 'fill-current text-yellow-400')} /></button>
+                    <button type="button" aria-label={favoriteChats.includes(conv.id) ? t('aiChat.ui.removeFromFavorites') : t('aiChat.ui.addToFavorites')} aria-pressed={favoriteChats.includes(conv.id)} disabled={areFavoritesLoading || isSavingFavorite} onClick={() => void toggleFavoriteChat(conv.id)} className="p-1 rounded focus-visible:ring-2 disabled:opacity-40"><Star className={cn('w-3 h-3', favoriteChats.includes(conv.id) && 'fill-current text-yellow-400')} /></button>
                     <button type="button" aria-label={t('statusBar.notifications')} aria-expanded={expandedChat?.id === conv.id && expandedChat.tab === 'notifications'} onClick={() => showChatSettings(expandedChat?.id === conv.id && expandedChat.tab === 'notifications' ? null : { id: conv.id, tab: 'notifications' })} className="p-1 rounded focus-visible:ring-2"><Bell className="w-3 h-3" /></button>
                     <button type="button" aria-label={t('aiChat.ui.chatSettings')} aria-expanded={expandedChat?.id === conv.id && expandedChat.tab === 'participants'} onClick={() => showChatSettings(expandedChat?.id === conv.id && expandedChat.tab === 'participants' ? null : { id: conv.id, tab: 'participants' })} className="p-1 rounded focus-visible:ring-2"><Settings className="w-3 h-3" /></button>
                     <button onClick={(e) => { e.stopPropagation(); if (confirm(t('aiChat.ui.deleteChat'))) { d.deleteConversation(conv.id); setTimeout(() => d.refetchInbox(), 500); } }}

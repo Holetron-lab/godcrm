@@ -71,7 +71,7 @@ export const EditSpaceModal = ({ open, onOpenChange, onDeleteClick, space }: Edi
     reset: resetSpaceManager
   } = useSpaceManagerStore();
 
-  const { tree, isLoading: isTreeLoading, filterTree, invalidate: invalidateTree } = useSpaceTree(space.id);
+  const { tree, isLoading: isTreeLoading, filterTree, invalidate: invalidateTree } = useSpaceTree(open ? space.id : null);
 
   // Filter tree by search
   const filteredTree = useMemo(() => {
@@ -141,7 +141,6 @@ export const EditSpaceModal = ({ open, onOpenChange, onDeleteClick, space }: Edi
   };
 
   const handleDeleteClick = () => {
-    onOpenChange(false);
     onDeleteClick?.();
   };
 
@@ -171,7 +170,7 @@ export const EditSpaceModal = ({ open, onOpenChange, onDeleteClick, space }: Edi
             <button
               type="button"
               onClick={handleDeleteClick}
-              className="h-9 px-4 text-sm font-medium text-red-400 border border-red-500/30 rounded-lg hover:bg-red-500/10 hover:border-red-500/50 transition-colors"
+              className="h-9 px-4 text-sm font-medium text-red-700 dark:text-red-400 border border-red-500/30 rounded-lg hover:bg-red-500/10 hover:border-red-500/50 transition-colors"
             >
               {t('spaces.delete.deleteButton')}
             </button>
@@ -212,7 +211,7 @@ export const EditSpaceModal = ({ open, onOpenChange, onDeleteClick, space }: Edi
               className={`flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                 activeTab === tab.id
                   ? 'bg-[var(--bg-primary)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {tab.icon}

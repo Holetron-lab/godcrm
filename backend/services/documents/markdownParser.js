@@ -36,19 +36,12 @@ export function parseMarkdownV4(markdown) {
   let currentContent = [];
   let inSection = false;
   let orderIndex = 0;
-  let skippedFirstH1 = false;
 
   const finalize = () => {
     if (!inSection) return;
     const trimmed = currentContent.join('\n').trim();
 
-    if (currentLevel === 'h1' && !skippedFirstH1) {
-      skippedFirstH1 = true;
-      currentTitle = ''; currentContent = []; inSection = false;
-      return;
-    }
-
-    if (currentLevel === 'h2' || currentLevel === 'h3') {
+    if (['h1', 'h2', 'h3'].includes(currentLevel)) {
       if (currentTitle) {
         orderIndex += 10;
         sections.push({

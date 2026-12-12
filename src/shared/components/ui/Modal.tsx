@@ -64,7 +64,7 @@ export const Modal = ({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/50" />
         <Dialog.Content
           onOpenAutoFocus={() => {
             if (restoreFocus) openerRef.current = opener instanceof HTMLElement ? opener : null;
@@ -106,11 +106,7 @@ export const Modal = ({
             ) : (
               <Dialog.Title className="sr-only">Modal</Dialog.Title>
             )}
-            {description ? (
-              <Dialog.Description className="text-sm text-[var(--text-secondary)]">
-                {description}
-              </Dialog.Description>
-            ) : (
+            {!description && (
               <Dialog.Description className="sr-only">Workspace modal content</Dialog.Description>
             )}
           </div>
@@ -118,12 +114,18 @@ export const Modal = ({
           
           {/* Scrollable content */}
           <div className={cn(
-            "mt-4 overflow-y-auto pr-2 text-[var(--text-primary)]",
+            "overflow-y-auto pr-2 text-[var(--text-primary)]",
+            description && !header ? "mt-2" : "mt-4",
             fixedHeight 
               ? "flex-1 min-h-0"  // Takes remaining space
               : "max-h-[70vh]",    // Original behavior
             contentClassName
           )}>
+            {description && !header && (
+              <Dialog.Description className="mb-4 bg-[var(--bg-primary)] text-sm text-[var(--text-secondary)]">
+                {description}
+              </Dialog.Description>
+            )}
             {children}
           </div>
           
@@ -153,7 +155,7 @@ export const Modal = ({
           <Dialog.Close asChild>
             <button
               aria-label="Close"
-              className="absolute right-4 top-4 rounded-full p-2 text-[var(--text-tertiary)] transition hover:bg-[var(--bg-secondary)]"
+              className="absolute right-4 top-4 rounded-full p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-secondary)]"
             >
               ×
             </button>

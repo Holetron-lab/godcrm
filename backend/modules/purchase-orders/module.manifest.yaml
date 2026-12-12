@@ -1,0 +1,21 @@
+id: purchase-orders
+name: Purchase Orders — sixtynine.ru
+version: 0.1.0
+edition: internal
+
+backend:
+  routes:
+    - { mount: /api/v3, router: backend/modules/purchase-orders/routes.js, auth: true }
+  migrations: backend/modules/purchase-orders/migrations
+  services:
+    - backend/modules/purchase-orders/
+
+frontend:
+  feature_dir: src/features/purchase-orders/
+  preset_key: purchase_orders
+  preset_entry: src/features/purchase-orders/PurchaseOrdersWidget.module.tsx
+  preset_fragment: src/features/purchase-orders/presets.fragment.json
+
+owns_dirs:
+  - backend/modules/purchase-orders/
+  - src/features/purchase-orders/

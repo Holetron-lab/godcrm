@@ -3,6 +3,13 @@ import { aiChatRU } from './aiChat.ru';
 
 export const aiChat = {
   en: {
+    embed: {
+      retryConnection: "Retry connection",
+      loading: "Loading GOD CRM chat…",
+      boundSpaceDenied: "Your ticket session does not have access to its bound space.",
+      spacesLoadFailed: "Couldn’t load your spaces. Check your connection and reload.",
+      spaceFallback: "Space #{id} is not available; opened «{name}»",
+    },
     ui: aiChatEN,
     contacts: {
       favoritesTitle: 'Favorites',
@@ -18,6 +25,13 @@ export const aiChat = {
     },
   },
   ru: {
+    embed: {
+      retryConnection: "Повторить подключение",
+      loading: "Загружаем чат GOD CRM…",
+      boundSpaceDenied: "У вашей сессии по тикету нет доступа к привязанному пространству.",
+      spacesLoadFailed: "Не удалось загрузить пространства. Проверьте соединение и обновите страницу.",
+      spaceFallback: "Пространство #{id} недоступно; открыто «{name}»",
+    },
     ui: aiChatRU,
     contacts: {
       favoritesTitle: 'Избранные',

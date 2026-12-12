@@ -96,9 +96,15 @@ same lock used by other executors, for example:
 flock -n /tmp/godcrm-test.lock npm run test:baseline -- --maxWorkers=1
 ```
 
-`-n` refuses immediately (exit 1) when another executor holds the lock instead
-of queueing behind it. `--maxWorkers=1` is the G9 gate configuration
-(ADR-203-A1): the baseline is recorded serial, and `test-baseline.mjs` exits 2
-on a `workers` mismatch — any other worker count is not a gate verdict.
-The lock is cooperative: coordinate with existing runs that did not acquire it.
-A filtered Vitest run may omit this wrapper; it is not aggregate acceptance.
+`-n` refuses immediately when another executor holds the lock instead of
+queueing behind it. `dev-test.sh` holds the same lock for dependency installation,
+the isolated database check and the serial test run, with exit 75 for lock
+contention. It refuses either memory phase below 4096 MiB of Linux
+`MemAvailable`, also with exit 75, and records that status in the run's
+`exit-code`; retry only after the active run finishes or memory recovers.
+
+`--maxWorkers=1` is the G9 gate configuration (ADR-203-A1): the baseline is
+recorded serial, and `test-baseline.mjs` exits 2 on a `workers` mismatch — any
+other worker count is not a gate verdict. The lock is cooperative: coordinate
+with existing runs that did not acquire it. A filtered Vitest run may omit this
+wrapper; it is not aggregate acceptance.

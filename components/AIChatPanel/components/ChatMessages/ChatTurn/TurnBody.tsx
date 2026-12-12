@@ -14,7 +14,7 @@ import { ChatAttachmentRenderer } from '../ChatAttachmentRenderer';
 import { HighlightedText } from '../../../../HighlightedText';
 import type { ApprovalStatus } from '../ToolApprovalBubble';
 import type { PlanTask } from '../PlanWidget';
-import type { Step, TurnBodyProps } from './types';
+import type { Step, TurnBodyProps, ToolApprovalStep } from './types';
 import { parseToolName, parseToolArgs, parseToolResult, formatResult } from './helpers';
 import { ToolStepsAccordion } from './ToolStepsAccordion';
 
@@ -233,11 +233,13 @@ export const TurnBody: React.FC<TurnBodyProps> = ({
         kind: 'tool_approval' as const,
         toolName: (toolObj as Record<string, unknown>).tool as string || 'unknown',
         args: ((toolObj as Record<string, unknown>).args as Record<string, unknown>) || {},
-        messageId: Number(msg.id),
+        messageId: Number((toolObj as Record<string, unknown>).messageId || msg.id),
         approvalStatus: (metadata.approval_status as ApprovalStatus) || 'pending',
         timeoutSeconds: (metadata.timeout_seconds as number) || 300,
         approvedBy: metadata.approved_by,
         approvedAt: metadata.approved_at,
+        googleWrite: (toolObj as Record<string, unknown>).googleWrite === true,
+        googleElicitation: (toolObj as Record<string, unknown>).googleElicitation as ToolApprovalStep['googleElicitation'],
       });
     } else if (ct === 'text' || !ct) {
       finalText = msg;

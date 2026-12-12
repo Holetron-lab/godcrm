@@ -322,7 +322,7 @@ interface OptionItemProps {
 
 const OptionItem = ({ draft, setDraft, t, option, optionIndex, options }: OptionItemProps) => {
   return (
-    <div className="border border-[var(--border-primary)] rounded-lg p-3">
+    <div className="border border-[var(--border-primary)] bg-[var(--bg-primary)] rounded-lg p-3">
       <div className="flex gap-2 items-end">
         <div className="grid min-w-0 flex-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] [&>div>div]:h-10">
           <Input
@@ -376,7 +376,7 @@ const OptionItem = ({ draft, setDraft, t, option, optionIndex, options }: Option
         <Button
           type="button"
           variant="ghost"
-          className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 mb-1 px-2"
+          className="text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20 mb-1 px-2"
           onClick={() =>
             setDraft({
               ...draft,
@@ -471,7 +471,7 @@ const OptionItem = ({ draft, setDraft, t, option, optionIndex, options }: Option
               <Button
                 type="button"
                 variant="ghost"
-                className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 mb-1 px-2"
+                className="text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20 mb-1 px-2"
                 onClick={() =>
                   setDraft({
                     ...draft,

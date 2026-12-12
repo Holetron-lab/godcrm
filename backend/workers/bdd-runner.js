@@ -28,10 +28,10 @@ import { execFile } from 'node:child_process';
 import jwt from 'jsonwebtoken';
 import pg from 'pg';
 
-import { dbGet, dbAll, dbRun, sqlNow, getAdapter } from '../database/connection.js';
-import { generateBaseId } from '../utils/baseId.js';
+import { dbRun, sqlNow, getAdapter } from '../database/connection.js';
 import { logger } from '../utils/logger.js';
 import { gateBash, gateSql, gateMcp } from './bdd-gates.js';
+import { findBddRow, getBddTableIds } from '../services/bdd/tableResolver.js';
 
 const log = logger.child({ worker: 'bdd-runner' });
 
@@ -42,7 +42,6 @@ const INTERNAL_USER_ID = parseInt(process.env.BDD_WORKER_USER_ID || '1', 10);
 const POLL_INTERVAL_MS = parseInt(process.env.BDD_WORKER_POLL_MS || '15000', 10);
 const EXEC_TIMEOUT_MS = parseInt(process.env.BDD_WORKER_EXEC_MS || '30000', 10);
 const TAIL_BYTES = 4096;
-const BDD_SPACE_ID = 11;
 
 // ADR-156 Appendix C §2.1 — per-runner gates live in ./bdd-gates.js. The old
 // single-binary prefix allowlist is superseded but preserved here as a last-
@@ -51,27 +50,6 @@ const BDD_SPACE_ID = 11;
 const LEGACY_COMMAND_ALLOWLIST = /^(npm|npx|curl|pytest|mcp|claude)( |$)/;
 
 const execFileP = promisify(execFile);
-
-// ---------------------------------------------------------------------------
-// Table-id resolution (same approach as backend/routes/v3/bdd.js)
-// ---------------------------------------------------------------------------
-const tableIdCache = new Map();
-async function getBddTableId(name) {
-  if (tableIdCache.has(name)) return tableIdCache.get(name);
-  const row = await dbGet(`
-    SELECT ut.id
-    FROM universal_tables ut
-    JOIN projects p ON ut.project_id = p.id
-    WHERE p.space_id = ? AND ut.name = ?
-    ORDER BY ut.id ASC
-    LIMIT 1
-  `, [BDD_SPACE_ID, name]);
-  if (row?.id) {
-    tableIdCache.set(name, row.id);
-    return row.id;
-  }
-  return null;
-}
 
 // ---------------------------------------------------------------------------
 // JWT for self-POST
@@ -452,10 +430,10 @@ async function executeSandboxed(test) {
  * 'running' and return the row. Returns null if nothing to do.
  */
 async function claimOneQueuedRun() {
-  const runsTableId = await getBddTableId('bdd_test_runs');
-  if (!runsTableId) return null;
+  const runsTableIds = await getBddTableIds('bdd_test_runs');
+  if (!runsTableIds.length) return null;
 
-  // UPDATE ... RETURNING the first queued row.
+  // UPDATE ... RETURNING the first queued row across every space substrate.
   const adapter = await getAdapter();
   const res = await adapter.query(`
     UPDATE table_rows
@@ -463,13 +441,13 @@ async function claimOneQueuedRun() {
         updated_at = NOW()
     WHERE id = (
       SELECT id FROM table_rows
-      WHERE table_id = $1 AND data->>'status' = 'queued'
+      WHERE table_id = ANY($1::bigint[]) AND data->>'status' = 'queued'
       ORDER BY id ASC
       LIMIT 1
       FOR UPDATE SKIP LOCKED
     )
-    RETURNING id, base_id, data
-  `, [runsTableId]);
+    RETURNING id, base_id, table_id, data
+  `, [runsTableIds]);
   if (!res.rows || res.rows.length === 0) return null;
   const row = res.rows[0];
   row.data = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
@@ -477,13 +455,9 @@ async function claimOneQueuedRun() {
 }
 
 async function getTestCommand(testRowId) {
-  const testsTableId = await getBddTableId('bdd_tests');
-  if (!testsTableId) return null;
-  const row = await dbGet(`
-    SELECT id, data FROM table_rows WHERE table_id = ? AND id = ?
-  `, [testsTableId, testRowId]);
+  const row = await findBddRow('bdd_tests', testRowId);
   if (!row) return null;
-  const data = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
+  const data = row.data;
   if (data.disabled === true || data.disabled === 'true') return null;
   // ADR-156 Appendix C §1.4: runner kind drives which security gate we apply.
   // Legacy rows (pre-iteration-2) may have a `kind` value like 'curl' instead
@@ -543,8 +517,6 @@ async function postRunResult(testRowId, result, triggered_by_id) {
  * the criterion state-machine in routes/v3/bdd.js fires.
  */
 async function finaliseQueuedRunRow(runRow, testRowId, result) {
-  const runsTableId = await getBddTableId('bdd_test_runs');
-  if (!runsTableId) return;
   const patch = {
     status: result.status,
     exit_code: result.exit_code,
@@ -560,8 +532,8 @@ async function finaliseQueuedRunRow(runRow, testRowId, result) {
     UPDATE table_rows
     SET data = COALESCE(data,'{}'::jsonb) || ?::jsonb,
         updated_at = ${sqlNow()}
-    WHERE id = ?
-  `, [JSON.stringify(patch), runRow.id]);
+    WHERE table_id = ? AND id = ?
+  `, [JSON.stringify(patch), runRow.table_id, runRow.id]);
 }
 
 let pollInFlight = false;

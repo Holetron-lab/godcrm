@@ -10,12 +10,14 @@ describe('TurnHeader avatar', () => {
   it.each(['/uploads/avatars/agent.jpg', 'https://example.test/agent.png'])(
     'renders an image icon %s without exposing its URL as text', (agentIcon) => {
       const { container } = render(<TurnHeader {...props} agentIcon={agentIcon} />);
-      expect(screen.getByRole('img', { name: props.senderName })).toHaveAttribute('src', agentIcon);
+      const image = screen.getByRole('img', { name: props.senderName });
+      expect(image).toHaveAttribute('src', agentIcon);
       expect(container).not.toHaveTextContent(agentIcon);
-      fireEvent.error(screen.getByRole('img'));
-      expect(screen.queryByRole('img')).not.toBeInTheDocument();
+      fireEvent.error(image);
+      expect(image).not.toBeInTheDocument();
+      expect(container.querySelector('img')).not.toBeInTheDocument();
       expect(container).not.toHaveTextContent(agentIcon);
-      expect(screen.getByLabelText(props.senderName)).toHaveTextContent('F');
+      expect(screen.getByRole('img', { name: props.senderName })).toHaveTextContent('F');
     },
   );
 

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dbGet = vi.fn();
 const dbRun = vi.fn();
@@ -28,12 +28,36 @@ const { DocumentConversionService } = await import('../DocumentConversionService
 const sourceFile = { id: 'file_source', url: '/uploads/spaces/11/file_source.pdf', mime_type: 'application/pdf' };
 
 beforeEach(() => {
+  vi.stubEnv('DOCLING_IMPORT_ENABLED', 'true');
   dbGet.mockReset();
   dbRun.mockReset().mockResolvedValue({ changes: 1 });
   readFileById.mockReset().mockResolvedValue({ file: sourceFile, bytes: Buffer.from('%PDF-1.7') });
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe('DocumentConversionService processing', () => {
+  it('creates a cross-space job with target storage and source conversation identity', async () => {
+    dbGet
+      .mockResolvedValueOnce({ id: 4439, config: { project_id: 8463, registry_table_id: 101401 } })
+      .mockResolvedValueOnce({ project_id: 8463, folder_path: 'databases/documents/' })
+      .mockResolvedValueOnce({ id: 8463, space_id: 7840 })
+      .mockResolvedValueOnce({ count: 0 });
+    const saveFile = vi.fn().mockResolvedValue({ id: 'file-target' });
+    const service = new DocumentConversionService({ saveFile });
+
+    const job = await service.createJob({
+      bytes: Buffer.from('# Controlled fixture'), name: 'controlled.md', widgetId: 4439,
+      requestedBy: 17, conversationId: 3844,
+    });
+
+    expect(saveFile).toHaveBeenCalledWith(expect.objectContaining({ spaceId: 7840, projectId: 8463, userId: 17 }));
+    const insert = dbRun.mock.calls.find(([sql]) => sql.includes('INSERT INTO document_conversion_jobs'));
+    expect(insert[1].slice(0, 7)).toEqual([job.id, 7840, 8463, 4439, 17, 3844, 'file-target']);
+  });
+
   it('persists direct UTF-8 text without Docling', async () => {
     const docling = { submit: vi.fn(), poll: vi.fn(), result: vi.fn() };
     const service = new DocumentConversionService({ doclingClient: docling });

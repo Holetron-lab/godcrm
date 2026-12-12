@@ -70,7 +70,7 @@ export async function readConversationAttachment(value, scope) {
 }
 
 export async function assertJobScope(job, scope) {
-  if (!job || Number(job.space_id) !== scope.spaceId || Number(job.conversation_id) !== scope.conversationId || Number(job.requested_by) !== scope.userId) {
+  if (!job || Number(job.conversation_id) !== scope.conversationId || Number(job.requested_by) !== scope.userId) {
     throw new Error('DOCUMENT_IMPORT_ACCESS_DENIED');
   }
 }

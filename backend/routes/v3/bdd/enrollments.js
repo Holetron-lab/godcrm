@@ -15,7 +15,6 @@ import QRCode from 'qrcode';
 import { apiLogger } from '../../../utils/logger.js';
 import { success, error, notFound, badRequest } from '../../../utils/response.js';
 import {
-  criteriaTableId,
   getCriterionRow,
   patchLogicalRow,
   encryptSecret,
@@ -37,7 +36,7 @@ export default function registerEnrollmentRoutes(router) {
         issuer: 'GodCRM-BDD',
       });
 
-      const tid = await criteriaTableId();
+      const tid = crit.table_id;
       const totpPatch = {
         ...(crit.data?.totp || {}),
         pending_secret: secret.base32,
@@ -100,7 +99,7 @@ export default function registerEnrollmentRoutes(router) {
       const recoveryCode = crypto.randomBytes(10).toString('hex').toUpperCase().slice(0, 16);
       const recoveryHash = crypto.createHash('sha256').update(recoveryCode).digest('hex');
 
-      const tid = await criteriaTableId();
+      const tid = crit.table_id;
       // ADR-156 iter-5 Task 1: write encrypted secret_enc AND plaintext
       // active_secret during transition. Migration script will drop plaintext
       // once all rows have secret_enc.

@@ -20,18 +20,17 @@ try {
       const opener = kind === 'space-card' ? page.getByRole('button', { name: 'Actions Example' }) : page.getByTitle('Actions', { exact: true });
       await openFixture({ server, page, entry: `${entry}?kind=${kind}&theme=${theme}`, ready: opener, timeout: 60_000 });
       const entity = kind === 'project' ? 'project' : 'space';
-      const message = entity === 'project' ? 'Remove tables and dashboards before deleting this project' : 'Remove projects and dashboards before deleting this space';
-      let requests = 0;
+      const payloads = [];
       // Fulfil locally: no real API or DB writes. Still exercise apiClient and the real mutation hooks.
       await page.route(`**/api/v3/${entity}s/42`, async route => {
         assert.equal(route.request().method(), 'DELETE');
-        requests++;
-        await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: `${entity.toUpperCase()}_NOT_EMPTY`, message } }) });
+        payloads.push(route.request().postDataJSON());
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
       });
       const unexpectedErrors = [];
       page.on('pageerror', error => unexpectedErrors.push(error.message));
       page.on('console', event => {
-        if (event.type() === 'error' && !event.text().includes('409 (Conflict)') && !event.text().includes(`Failed to delete ${entity}:`)) unexpectedErrors.push(event.text());
+        if (event.type() === 'error') unexpectedErrors.push(event.text());
       });
       const selectDelete = async () => {
         await opener.focus();
@@ -44,30 +43,41 @@ try {
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       const input = page.getByRole('textbox', { name: /To confirm deletion, type delete below/ });
-      await input.fill('delete');
-      await page.getByRole('button', { name: /Delete Forever/ }).click();
-      await expect(page.getByRole('alert')).toHaveText(message);
-      assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true);
-      await expect(page.getByLabel('Location')).toHaveText('/original');
-      assert.equal(requests, 1);
-      await page.keyboard.press('Shift+Tab');
-      assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true);
+      await expect(dialog).not.toContainText('Only empty');
       await page.addScriptTag({ content: await readFile(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8') });
       const violations = await page.evaluate(async () => (await window.axe.run('[role="dialog"]', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })).violations);
       await writeFile(join(artifacts, `${kind}-${width}-${theme}-axe.json`), JSON.stringify(violations, null, 2));
       await page.screenshot({ path: join(artifacts, `${kind}-${width}-${theme}.png`), fullPage: true });
       assert.deepEqual(violations.map(({ id }) => id), []);
-      await page.keyboard.press('Escape');
+      await input.fill('delete');
+      await page.getByRole('button', { name: /Delete Forever/ }).click();
       await expect(dialog).toHaveCount(0);
+      await expect(page.getByLabel('Location')).toHaveText(entity === 'project' ? '/spaces/7/dashboard' : '/spaces');
+      assert.equal(payloads.length, 1);
+      if (entity === 'space') assert.deepEqual(payloads[0], { conversationAction: 'detach' });
       await expect(opener).toBeFocused();
       await selectDelete();
       await expect(input).toHaveValue('');
       await expect(page.getByRole('alert')).toHaveCount(0);
+      if (entity === 'space') {
+        await page.getByRole('radio', { name: 'Move chats to another space' }).check();
+        await page.getByRole('combobox', { name: 'Destination space' }).click();
+        await page.getByRole('option', { name: 'Archive' }).click();
+        await input.fill('delete');
+        await page.getByRole('button', { name: /Delete Forever/ }).click();
+        await expect(dialog).toHaveCount(0);
+        assert.deepEqual(payloads[1], { conversationAction: 'move', targetSpaceId: 7 });
+        await expect(opener).toBeFocused();
+        await selectDelete();
+        await expect(input).toHaveValue('');
+        await expect(page.getByRole('radio', { name: 'Leave chats without a space' })).toBeChecked();
+      }
+      assert.equal(payloads.length, entity === 'space' ? 2 : 1);
       await page.getByRole('button', { name: 'Cancel' }).click();
       await expect(opener).toBeFocused();
       assert.deepEqual(unexpectedErrors, []);
       await page.close();
-      process.stdout.write(`${kind} ${width} ${theme}: refusal, focus, axe PASS\n`);
+      process.stdout.write(`${kind} ${width} ${theme}: success, focus, axe PASS\n`);
     }
   }
 } finally { await browser?.close(); await server.close(); process.stdout.write(`Artifacts: ${artifacts}\n`); }

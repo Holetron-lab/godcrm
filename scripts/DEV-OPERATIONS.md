@@ -22,6 +22,55 @@ No per-step manual approval is part of this wrapper. Host sandbox grants remain
 external. OPS diagnostics/local-qa tokens do not authorize deployment and are not
 used or minted here. Production commands are outside this entry point.
 
+## Database profiles and smoke isolation
+
+The canonical public staging runtime is **PM2 `godcrm`, port `5000`, database
+`godcrm_test` on loopback**. Port `5001` belongs to the Docker gateway and is not
+an alternative CRM runtime. `dev-operation.sh`, the staging executor and the
+browser attestor all keep this requirement; `dev-test.sh` additionally pins G9 to
+the separate PostgreSQL cluster at `127.0.0.1:5434/godcrm_test`.
+
+There is no mode in which the public `dev.godcrm.ai` / `devcrm.hltrn.cc` runtime
+may point at `godcrm_prod`. For connector checks that need real production data,
+use the separate on-demand profile instead of switching the public runtime:
+
+| Profile | PM2 / endpoint | Database | Purpose |
+|---|---|---|---|
+| Copy (always available) | `godcrm`, public `:5000` | local `godcrm_test`; G9 uses `:5434` | deploy, smoke, automated tests |
+| Connector read-only (on demand) | `godcrm-connector-ro`, `127.0.0.1:5002` | master A `godcrm_prod` through `127.0.0.1:55432` | explicit connector checks only |
+
+The second profile has no nginx route and is not persisted with `pm2 save`. Its
+SSH process `godcrm-connector-ro-tunnel` uses host-key checking, a pinned remote
+machine ID and `ExitOnForwardFailure`. The application must bind to loopback,
+run with `NODE_ENV=test`, disable agent/calendar/schedule/mail/dispatcher/audit
+workers and use a nonexistent OPS executor root. The manager checks both the
+current and next-start environments and refuses partial or unsafe states.
+
+Most importantly, the database login must be the separately provisioned
+**`godcrm_dev_ro`** role, never `godcrm`. Preflight requires all of:
+`current_database()=godcrm_prod`, `current_user=godcrm_dev_ro`, non-superuser,
+`transaction_read_only=on`, and role-level
+`default_transaction_read_only=on`. Provisioning that role, its SELECT-only
+grants, password and production crypto keys is a separate owner-approved
+production/secret operation; this script neither creates the role nor copies
+secrets. Without those prerequisites the profile remains disabled.
+
+On staging, the owner-approved secret channel creates a root-owned `0600`
+`/root/godcrm-connector-ro/.env` from `scripts/connector-ro.env.example`. Then:
+
+```
+bash /root/production/business-crm/scripts/dev-connector-ro.sh start
+bash /root/production/business-crm/scripts/dev-connector-ro.sh status
+bash /root/production/business-crm/scripts/dev-connector-ro.sh stop
+```
+
+To use the loopback UI from an operator workstation, forward it explicitly:
+`ssh -L 5002:127.0.0.1:5002 dev72`, then open `http://127.0.0.1:5002`.
+Do not run generic release smoke against this profile. Public browser smoke keeps
+its existing `godcrm_test` attestation, while the read-only role is defense in
+depth against a mistakenly issued write. Stop the connector profile after the
+checks; no automatic fallback or public-runtime switch is provided.
+
 ## Staging maintenance contract (`scripts/staging-lease.sh`)
 
 Every staging entry point on .128 — `make dev` / `make sync-db` / `make restart`
@@ -71,7 +120,7 @@ infrastructure runbook (writer exclusion, fence, backup, restore hook — infra-
 |---|---|---|---|---|
 | PRECHECK | `EXPECTED_SHA=<sha> bash scripts/dev-operation.sh precheck` (works before `enter` or as holder) | gate free or held by this holder; app online; `godcrm_test` current + next-start (`RUNTIME_CHECK_MODE=online`); committed clean `main` == `EXPECTED_SHA`; refresh inactive | read-only: machine identity, PM2 names/states (never the env), `cron.service` / `cleanup-orphaned-nodes.timer` state, pending delta (`staging-sync.sh --dry-run`, content lines only) | nothing changed |
 | CAPTURE | infra: `enter` → heartbeat → `mark capture` → exclude writers → fence → coherent DB + uploads + app backup, verified | maintenance active, step `precheck` | — (not this script) | app **stopped**, fence **on**, backups verified, step `capture` |
-| APPLY | `EXPECTED_SHA=<sha> bash scripts/dev-operation.sh apply` | holder (`STAGING_MAINTENANCE_TOKEN`; `run` exports `GODCRM_STAGING_MAINTENANCE_ID` only to the holder's operation); app **not online**; next-start settings name `godcrm_test` on loopback and the peer `postgres` socket confirms that database (`RUNTIME_CHECK_MODE=stopped` — the application role is never used, so the fence may stay) | `mark apply` (write-ahead) → app-tree backup to `/root/backups/temp` → `DEPLOY_NO_RESTART=1 make dev` (sync committed paths, `npm install`, build on .72; **PM2 untouched**) → source still pinned → payload pinned: `staging-sync.sh --dry-run` reports no content transfer or creation → `RUNTIME_CHECK_MODE=stopped` again | app stopped on the new tree, fence on, step `apply` |
+| APPLY | `EXPECTED_SHA=<sha> bash scripts/dev-operation.sh apply` | holder (`STAGING_MAINTENANCE_TOKEN`; `run` exports `GODCRM_STAGING_MAINTENANCE_ID` only to the holder's operation); app **not online**; next-start settings name `godcrm_test` on loopback and the peer `postgres` socket confirms that database (`RUNTIME_CHECK_MODE=stopped` — the application role is never used, so the fence may stay) | `mark apply` (write-ahead) → app-tree backup to `/root/backups/temp` → `DEPLOY_NO_RESTART=1 make dev` (sync committed paths, `npm ci`, build on .72; **PM2 untouched**) → source still pinned → payload pinned: `staging-sync.sh --dry-run` reports no content transfer or creation → `RUNTIME_CHECK_MODE=stopped` again | app stopped on the new tree, fence on, step `apply` |
 | ACTIVATE | infra lifts the fence (compare-and-restore HBA + verified reload), then `EXPECTED_SHA=<sha> bash scripts/dev-operation.sh activate` | holder; app **not online**; next-start settings **really connect** to `godcrm_test` as the application role (`RUNTIME_CHECK_MODE=next-start`) — a still-present fence fails here, before anything starts | `mark activate` → config backup → `make restart` (`pm2 restart godcrm --update-env`, the only process touched) → `RUNTIME_CHECK_MODE=online` (current + next-start) → `/api/health` on the **staging loopback** `127.0.0.1:5000` only | app online on the new tree; ingress, cron, bdd-runner, cleanup timer, refresh timer still closed; step `activate` |
 | RELEASE | acceptance (QA on the closed stand), then `mark release` → `restore holder_exit` | holder; acceptance recorded | hook restores only controls this session changed, to their captured originals; released only on exit 0 | gate free, history row with `step=release` |
 

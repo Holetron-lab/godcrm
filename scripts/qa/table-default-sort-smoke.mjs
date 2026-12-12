@@ -29,6 +29,9 @@ try {
     else if (url.pathname === '/api/v3/form-configs/100965') data = null;
     else if (url.pathname === '/api/v3/tables') data = [{ id: 100965, name: 'suppliers', config: {} }];
     else if (url.pathname.endsWith('/columns')) data = columns;
+    else if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+    else if (url.pathname.endsWith('/summary')) data = { total: rows.length, columns: {} };
+    else if (/\/rows\/\d+$/.test(url.pathname) && request.method() === 'GET') data = rows.find(row => row.id === url.pathname.split('/').at(-1));
     else if (url.pathname.endsWith('/rows') && request.method() === 'GET') {
       const direction = url.searchParams.get('sortDirection');
       sortRequests.push(direction);

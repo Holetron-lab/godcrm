@@ -21,7 +21,7 @@ client.setQueryData(['nested-table-rows', 'fixture', 'parent', 'fixture', 1], { 
 const fileUrl = '/src/tests/preview-dialogs-fixture/sample.md';
 function Fixture() {
   const [open, setOpen] = useState(false);
-  const [saved, setSaved] = useState(kind === 'json' ? '' : 'Исходное содержимое');
+  const [saved, setSaved] = useState(kind === 'json' ? '' : 'Исходное содержимое\n\n```javascript\nconst answer = 42;\n```');
   const [draft, setDraft] = useState('');
   const [events, setEvents] = useState<string[]>([]);
   const close = () => { setOpen(false); setEvents(prev => [...prev, 'close']); };
@@ -32,7 +32,7 @@ function Fixture() {
     <output className="block" aria-label="Сохранено">{saved}</output>
     <output className="block" aria-label="Черновик">{draft}</output>
     <output className="block" aria-label="События">{events.join(',')}</output>
-    {kind === 'file' && <FilePreviewModal isOpen={open} onClose={close} fileName="Заметка.txt" fileType="text" inlineContent={saved} canEdit onSave={async content => { setSaved(content); setEvents(prev => [...prev, 'save']); }} />}
+    {kind === 'file' && <FilePreviewModal isOpen={open} onClose={close} fileName="Заметка.md" fileType="markdown" inlineContent={saved} canEdit onSave={async content => { setSaved(content); setEvents(prev => [...prev, 'save']); }} />}
     {kind === 'attachment' && <AttachmentPreview file={open ? { id: 'fixture', name: 'Заметка.md', type: 'text/markdown', size: 100, uploadedAt: new Date(0), url: fileUrl } : null} onClose={close} />}
     {kind === 'markdown' && <MarkdownPreviewModal isOpen={open} onClose={close} fileUrl={fileUrl} fileName="Заметка.md" />}
     {kind === 'nested' && <NestedTableModal isOpen={open} onClose={close} tableId="fixture" filterColumn="parent" filterValue="fixture" />}

@@ -25,6 +25,8 @@ import { reserveAgentJob, finishOrContinueJob } from './single-active.js';
 import { getJob } from './query.js';
 import { isAuthError, isAuthErrorBlock, extractRequestId } from './auth-error.js';
 import { resolveRunTimeoutMs } from '../agent-loop/run-timeout.js';
+import { getRateLimitError, pauseJobForRateLimit } from './rate-limit.js';
+import { normalizeAgentConfig } from '../chat/agent-execution-shared/helpers.js';
 
 // ADR-117: dynamic import of invocation-dispatcher to avoid circular load
 // (create.js -> dispatcher -> chatAgentExecution -> chatShared -> agent-execution-shared -> create.js).
@@ -182,6 +184,18 @@ export async function createAndDispatchJob({
 async function processJobLocally(jobDbId, agent, conversationId, messageContent, options = {}, ticketId = null, statusMessageId = null, triggeredByUserId = null) {
   const { agent_mode = 'agent', thinking_enabled = false, attachments = [], attachmentBaseUrl = '', invocation_type = null } = options;
   const _startTime = Date.now();
+  const pendingStepWrites = new Set();
+  let lastStepId = null;
+  let cliResultEvent = null;
+  const persistStep = (...args) => {
+    const write = saveStepMessage(...args).then(stepId => {
+      if (stepId != null) lastStepId = stepId;
+      return stepId;
+    });
+    pendingStepWrites.add(write);
+    write.finally(() => pendingStepWrites.delete(write)).catch(() => {});
+    return write;
+  };
 
   try {
     // Mark job as processing
@@ -214,6 +228,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
         agentConfig = safeParse(agentRow.data, {});
       }
     }
+    agentConfig = normalizeAgentConfig(agentConfig);
 
     // Resolve provider
     const resolved = await resolveAgentProvider(agentConfig);
@@ -339,7 +354,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
                 tools_completed: _toolsCompleted,
               }).catch(() => {});
             }
-            saveStepMessage(conversationId, {
+            persistStep(conversationId, {
               content: JSON.stringify({ tool: block.name, input: block.input }),
               contentType: 'tool_call',
               role: 'assistant',
@@ -383,7 +398,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
               continue;
             }
             _eventCounts.thinking++;
-            saveStepMessage(conversationId, {
+            persistStep(conversationId, {
               content: block.thinking,
               contentType: 'thinking',
               role: 'assistant',
@@ -412,7 +427,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
               continue;
             }
             _eventCounts.text++;
-            saveStepMessage(conversationId, {
+            persistStep(conversationId, {
               content: block.text,
               contentType: 'thinking',
               role: 'assistant',
@@ -453,7 +468,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
               ? block.content : JSON.stringify(block.content);
             const truncated = resultContent.length > 2000
               ? resultContent.substring(0, 2000) + '...' : resultContent;
-            saveStepMessage(conversationId, {
+            persistStep(conversationId, {
               content: truncated,
               contentType: 'tool_result',
               role: 'tool',
@@ -467,6 +482,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
         }
       } else if (event.type === 'result') {
         _eventCounts.result++;
+        cliResultEvent = event;
         apiLogger.info({ jobDbId, conversationId, eventCounts: _eventCounts }, 'AgentJobService: Received result event — final event counts');
       } else {
         _eventCounts.unknown++;
@@ -515,9 +531,11 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
       // ADR-0053 Phase C3: hook context for _command_policies resolver.
       agentId: agentRowId,
       spaceId: convForSpace?.space_id || null,
-      // Bug 1552/228714: agent row `run_timeout_min`, else 10 min for /command, 30 otherwise.
       runTimeoutMs: resolveRunTimeoutMs(agentConfig, invocation_type),
     });
+
+    const resultRateLimitError = getRateLimitError(cliResultEvent) || getRateLimitError(result);
+    if (resultRateLimitError) throw resultRateLimitError;
 
     await planWrites;
 
@@ -581,7 +599,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
         ).catch((err) => apiLogger.error({ err }, 'ADR-0057: failed to layer auth-error detail on placeholder'));
       } else {
         // No placeholder — write a fresh agent_status row so the user sees the pill.
-        await saveStepMessage(conversationId, {
+        await persistStep(conversationId, {
           content: 'Auth error — Anthropic token rotated, recovery will retry',
           contentType: 'agent_status',
           role: 'assistant',
@@ -626,7 +644,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
     const _modelSource = result?.modelSource || 'requested';
 
     if (responseContent) {
-      const _finalMsgId = await saveStepMessage(conversationId, {
+      const _finalMsgId = await persistStep(conversationId, {
         content: responseContent,
         contentType: 'text',
         role: 'assistant',
@@ -661,7 +679,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
         eventCounts: _eventCounts,
       }, 'Claude CLI returned empty content with no step output — saving safety net message');
 
-      await saveStepMessage(conversationId, {
+      await persistStep(conversationId, {
         content: safetyText,
         contentType: 'text',
         role: 'assistant',
@@ -762,7 +780,11 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
     }, 'AgentJobService: Job completed successfully');
 
   } catch (err) {
-    apiLogger.error({ err, jobDbId, conversationId, isShuttingDown: isShuttingDown() }, 'AgentJobService: Job failed');
+    let failure = err;
+    const rateLimitError = getRateLimitError(failure);
+    if (!rateLimitError) {
+      apiLogger.error({ err, jobDbId, conversationId, isShuttingDown: isShuttingDown() }, 'AgentJobService: Job failed');
+    }
 
     // FIX-A: During graceful shutdown, server.js has already marked this job
     // as failed with the recovery marker ("Graceful shutdown — will auto-recover
@@ -779,12 +801,44 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
       return; // Exit early — no retry, no error message during shutdown
     }
 
+    if (rateLimitError) {
+      try {
+        await Promise.allSettled(pendingStepWrites);
+        const paused = await pauseJobForRateLimit({
+          error: rateLimitError,
+          agentSlug: agent._agentConfig?.slug || agent.slug || agent.login || agent.username,
+          conversationId,
+          ticketId,
+          jobId: jobDbId,
+          lastStepId,
+        });
+        // Close the old job so the watchdog invocation passes single-active;
+        // the pause registry, not the generic retry loop, owns the next run.
+        await failJob(jobDbId, `Rate limited; paused until ${paused.resumeAt}`);
+        if (statusMessageId) await finalizeAgentStatus(statusMessageId, null);
+        await setConversationProcessing(conversationId, false);
+        logAgentActivity({
+          agent_id: agent.name || agent._agentConfig?.name || 'AI Agent',
+          action: 'rate_limit_paused',
+          details: `Job ${jobDbId} paused as run ${paused.runId} until ${paused.resumeAt}`,
+          success: true,
+          duration_ms: Date.now() - _startTime,
+          conversation_id: conversationId,
+        });
+        apiLogger.info({ jobDbId, conversationId, ...paused }, 'AgentJobService: rate-limit pause recorded');
+        return;
+      } catch (pauseErr) {
+        apiLogger.error({ err: pauseErr, jobDbId, conversationId }, 'AgentJobService: failed to record rate-limit pause');
+        failure = pauseErr;
+      }
+    }
+
     // Mark job as failed
-    await failJob(jobDbId, err.message);
+    await failJob(jobDbId, failure.message);
 
     // Mark agent status placeholder as error
     if (statusMessageId) {
-      updateAgentStatus(statusMessageId, 'error', `Error: ${(err.message || 'Unknown error').substring(0, 100)}`)
+      updateAgentStatus(statusMessageId, 'error', `Error: ${(failure.message || 'Unknown error').substring(0, 100)}`)
         .catch(statusErr => apiLogger.error({ err: statusErr }, 'AgentJobService: Failed to update status to error'));
     }
 
@@ -796,7 +850,7 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
           ticket_id: ticketId,
           new_state: TICKET_STATE.BACKLOG,
           agent_id: agent.id || null,
-          notes: `Job ${jobDbId} failed: ${err.message}. Ticket reset for retry.`,
+          notes: `Job ${jobDbId} failed: ${failure.message}. Ticket reset for retry.`,
         });
         apiLogger.info({ jobDbId, ticketId }, 'AgentJobService: Ticket reset to BACKLOG on job failure');
       } catch (ticketErr) {
@@ -810,8 +864,8 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
     // Save error message in conversation
     const agentName = agent.name || agent._agentConfig?.name || 'AI Agent';
     try {
-      await saveStepMessage(conversationId, {
-        content: `Agent "${agentName}" job failed: ${err.message}. Please try again.`,
+      await persistStep(conversationId, {
+        content: `Agent "${agentName}" job failed: ${failure.message}. Please try again.`,
         contentType: 'system',
         role: 'system',
         senderType: 'system',
@@ -824,10 +878,10 @@ async function processJobLocally(jobDbId, agent, conversationId, messageContent,
     logAgentActivity({
       agent_id: agentName,
       action: 'task_failed',
-      details: `Job ${jobDbId} failed: ${err.message}`,
+      details: `Job ${jobDbId} failed: ${failure.message}`,
       success: false,
       duration_ms: Date.now() - _startTime,
-      error_message: err.message,
+      error_message: failure.message,
       conversation_id: conversationId,
     });
 

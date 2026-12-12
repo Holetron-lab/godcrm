@@ -23,7 +23,7 @@ beforeAll(async () => {
   await tx.raw('SET LOCAL search_path TO ??', [schema]);
   await tx.raw(`CREATE TABLE spaces (id INTEGER PRIMARY KEY);
     CREATE TABLE projects (id INTEGER PRIMARY KEY, space_id INTEGER REFERENCES spaces(id), name TEXT, type TEXT);
-    CREATE TABLE dashboards (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id));
+    CREATE TABLE dashboards (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id), space_id INTEGER REFERENCES spaces(id));
     CREATE TABLE universal_tables (id SERIAL PRIMARY KEY, project_id INTEGER REFERENCES projects(id),
       name TEXT, description TEXT, icon TEXT, is_system INTEGER, sync_target TEXT);
     CREATE TABLE table_columns (id SERIAL PRIMARY KEY, table_id INTEGER REFERENCES universal_tables(id),
@@ -38,7 +38,7 @@ beforeAll(async () => {
     INSERT INTO spaces VALUES (11), (12);
     INSERT INTO projects VALUES (1,11,'System Data','system_data'), (2,11,'Communication','business'),
       (3,11,'Sales','business'), (4,12,'Other space','business');
-    INSERT INTO dashboards VALUES (2,2), (3,3), (4,4);
+    INSERT INTO dashboards VALUES (2,2,11), (3,3,11), (4,4,12);
     INSERT INTO space_connectors VALUES (1,11,'imap');`);
   mock.get.mockImplementation(async (sql, params = []) => (await tx.raw(sql, params)).rows[0] || null);
   mock.all.mockImplementation(async (sql, params = []) => (await tx.raw(sql, params)).rows);

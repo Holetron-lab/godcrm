@@ -10,6 +10,7 @@ import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/shared/utils/apiClient';
+import { useActiveSpaceId } from '@/features/spaces/store/spacesStore';
 import { cn } from '@/shared/utils/cn';
 import { 
   Search,
@@ -94,13 +95,17 @@ export function ParticipantSelector({
   );
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const spaceId = useActiveSpaceId();
 
   // Fetch users
   const { data: users = [], isLoading: isLoadingUsers } = useQuery({
-    queryKey: ['users-for-chat'],
+    queryKey: ['users-for-chat', spaceId ?? 'all'],
     queryFn: async () => {
-      const response = await apiClient.get<{ success: boolean; data: UserInfo[] }>('/users');
-      return response.success ? response.data : [];
+      const response = await apiClient.get<{ success: boolean; data: UserInfo[] | { users: UserInfo[] } }>(
+        spaceId ? `/access/space/${spaceId}/available-users` : '/users'
+      );
+      if (!response.success) return [];
+      return Array.isArray(response.data) ? response.data : response.data.users;
     },
     enabled: isOpen && (filterType === 'all' || filterType === 'user')
   });

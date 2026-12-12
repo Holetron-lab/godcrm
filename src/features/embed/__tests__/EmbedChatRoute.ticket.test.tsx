@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { renderWithProviders } from '@/tests/renderWithProviders';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpaceModel } from '@/features/spaces/types/space.types';
@@ -44,12 +45,14 @@ vi.mock('@/features/ai-chat', () => ({
   useAIChat: () => ({ isOpen: true, openChat: vi.fn() }),
 }));
 vi.mock('../EmbedHeader', () => ({
-  EmbedHeader: ({ spaces }: { spaces: SpaceModel[] }) =>
-    <div data-testid="embed-header" data-space-ids={spaces.map((space) => space.id).join(',')} />,
+  EmbedHeader: ({ spaces, onSelectSpace }: { spaces: SpaceModel[]; onSelectSpace: (spaceId: number) => void }) =>
+    <div data-testid="embed-header" data-space-ids={spaces.map((space) => space.id).join(',')}>
+      <button type="button" onClick={() => onSelectSpace(11)}>Switch to Eleven</button>
+    </div>,
 }));
 
 function renderRoute(entry: string) {
-  return render(<MemoryRouter initialEntries={[entry]}><EmbedChatRoute /></MemoryRouter>);
+  return renderWithProviders(<MemoryRouter initialEntries={[entry]}><EmbedChatRoute /></MemoryRouter>, { language: 'en' });
 }
 
 describe('ADR-210 EmbedChatRoute ticket mode', () => {
@@ -63,12 +66,16 @@ describe('ADR-210 EmbedChatRoute ticket mode', () => {
     };
   });
 
-  it('ignores ?space= tampering and renders only redemption Space 35', () => {
+  it('opens redemption Space 35, ignores ?space= and allows switching between accessible spaces', () => {
     renderRoute('/embed/chat?auth=ticket&client_id=level&space=11');
     expect(screen.getByTestId('chat-provider')).toHaveAttribute('data-space-id', '35');
-    expect(screen.getByTestId('embed-header')).toHaveAttribute('data-space-ids', '35');
+    expect(screen.getByTestId('embed-header')).toHaveAttribute('data-space-ids', '11,35');
     expect(mocks.setActiveSpaceId).toHaveBeenCalledWith(35);
     expect(screen.queryByText('Login')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Eleven' }));
+    expect(screen.getByTestId('chat-provider')).toHaveAttribute('data-space-id', '11');
+    expect(mocks.setActiveSpaceId).toHaveBeenLastCalledWith(11);
   });
 
   it('shows a controlled ticket error with retry instead of generic login', () => {
@@ -86,4 +93,12 @@ describe('ADR-210 EmbedChatRoute ticket mode', () => {
     expect(screen.getByTestId('chat-provider')).toHaveAttribute('data-space-id', '11');
     expect(screen.getByTestId('embed-header')).toHaveAttribute('data-space-ids', '11,35');
   });
+});
+
+it('localizes the ticket retry button in Russian', () => {
+  mocks.ticketAuth.status = 'error';
+  mocks.ticketAuth.error = 'Ticket rejected';
+  mocks.ticketAuth.session = null;
+  renderWithProviders(<MemoryRouter initialEntries={['/embed/chat?auth=ticket&client_id=level']}><EmbedChatRoute /></MemoryRouter>);
+  expect(screen.getByRole('button', { name: 'Повторить подключение' })).toBeInTheDocument();
 });

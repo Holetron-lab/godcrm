@@ -1,6 +1,7 @@
 import { memo, useCallback, useRef, useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { logger } from '@/shared/utils/logger';
-import { Handle, Position, useStore as useReactFlowStore, type ReactFlowState } from '@xyflow/react';
+import { Handle, Position, useStore as useReactFlowStore, useUpdateNodeInternals, type ReactFlowState } from '@xyflow/react';
 import { DndContext, closestCenter, pointerWithin, PointerSensor, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type Modifier } from '@dnd-kit/core';
 import { SortableContext, arrayMove, verticalListSortingStrategy, type SortingStrategy } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
@@ -77,12 +78,26 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
     isPinned,
     widgets,
   } = data;
+  const [columnsMounted, setColumnsMounted] = useState(() => useSchemaEditorStore.getState().selectedTables.has(tableId));
 
-  const { selectedColumnKey, selectColumn, pendingConnections, loadTableRows, updateTableColor, refreshSchema, setTableColumns, spaceId: schemaSpaceId, toggleTableSelection, toggleTablePinned, showWidgets } = useSchemaEditorStore();
+  const { selectedColumnKey, selectColumn, pendingConnections, loadTableRows, updateTableColor, refreshSchema, setTableColumns, spaceId: schemaSpaceId, toggleTableSelection, toggleTablePinned, showWidgets } = useSchemaEditorStore(useShallow(state => ({
+    selectedColumnKey: state.selectedColumnKey,
+    selectColumn: state.selectColumn,
+    pendingConnections: state.pendingConnections,
+    loadTableRows: state.loadTableRows,
+    updateTableColor: state.updateTableColor,
+    refreshSchema: state.refreshSchema,
+    setTableColumns: state.setTableColumns,
+    spaceId: state.spaceId,
+    toggleTableSelection: state.toggleTableSelection,
+    toggleTablePinned: state.toggleTablePinned,
+    showWidgets: state.showWidgets,
+  })));
   const { t } = useLanguage();
   // dnd-kit measures in screen pixels while the node is drawn inside the zoomed canvas:
   // divide both the dragged row and the shifted neighbours by the zoom so they track the pointer.
-  const zoom = useReactFlowStore(zoomSelector);
+  // Offscreen placeholders have no drag controls and do not need to rerender on every zoom frame.
+  const zoom = useReactFlowStore(useCallback((state: ReactFlowState) => columnsMounted ? zoomSelector(state) : 1, [columnsMounted]));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const unzoomDrag = useCallback<Modifier>(({ transform }) => ({ ...transform, x: transform.x / zoom, y: transform.y / zoom }), [zoom]);
   const unzoomedStrategy = useCallback<SortingStrategy>((args) => {
@@ -100,6 +115,45 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
   // Where the next created column goes; null appends (footer button).
   const [columnInsertAt, setColumnInsertAt] = useState<ColumnInsertAt | null>(null);
   const [settingsColumn, setSettingsColumn] = useState<ColumnData | null>(null);
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handlesInitialized = useRef(false);
+  const connectedColumnHandles = useSchemaEditorStore(useShallow(state => {
+    const handles = new Set<string>();
+    for (const edge of state.edges) {
+      if (edge.source === `table-${tableId}` && edge.sourceHandle?.startsWith('source-col-')) handles.add(edge.sourceHandle);
+      if (edge.target === `table-${tableId}` && edge.targetHandle?.startsWith('target-col-')) handles.add(edge.targetHandle);
+    }
+    for (const connection of state.pendingConnections) {
+      if (connection.sourceTableId === tableId) handles.add(`source-col-${connection.sourceColumn}`);
+      if (connection.targetTableId === tableId) handles.add(`target-col-${connection.targetColumn}`);
+    }
+    return [...handles];
+  }));
+
+  useEffect(() => {
+    // ResizeObserver measures the first render; later handle changes may keep the same card size.
+    if (handlesInitialized.current) updateNodeInternals(`table-${tableId}`);
+    handlesInitialized.current = true;
+  }, [columnsMounted, connectedColumnHandles, tableId, updateNodeInternals]);
+
+  useEffect(() => {
+    if (!columnsRef.current) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setColumnsMounted(true);
+      return;
+    }
+    // Measure offscreen cards cheaply first; mount their editors when they enter the canvas.
+    // Keep editors mounted afterwards so panning never discards preview or editing state.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setColumnsMounted(true);
+        observer.disconnect();
+      }
+    }, { root: columnsRef.current.closest('.react-flow'), rootMargin: '100px' });
+    observer.observe(columnsRef.current);
+    return () => observer.disconnect();
+  }, []);
 
   const handleColumnSelect = useCallback((columnName: string) => {
     selectColumn(tableId, columnName);
@@ -369,10 +423,11 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
 
       {/* Header */}
       <div 
-        className={headerClasses}
+        className={`${headerClasses} min-h-[52px]`}
         style={color ? { backgroundColor: `${color}10` } : undefined}
         title={`Table: ${displayName || name}\nKey: ${key || name}\nID: ${tableId}${isExternal && sourceSpaceName ? `\nSource: ${sourceSpaceName}` : ''}${isSystem ? '\nSystem Table' : ''}${syncTarget ? `\nSync: ${syncTarget}` : ''}`}
       >
+        {columnsMounted ? <>
         <button
           type="button"
           onClick={(e) => {
@@ -534,10 +589,12 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
             </div>
           )}
         </div>
+        </> : <span className="truncate text-sm">{displayName || name}</span>}
       </div>
 
       {/* Columns list - no scroll, show all; the emoji of each real column is a sortable drag handle */}
-      <div className="relative">
+      <div ref={columnsRef} className="relative">
+        {columnsMounted ? (
         <DndContext sensors={sensors} collisionDetection={pointerFirstCollision} modifiers={[restrictToVerticalAxis, unzoomDrag]} autoScroll={false} onDragEnd={handleDragEnd}>
           <SortableContext items={reorderableIds} strategy={unzoomedStrategy}>
             {columns.map((column, index) => {
@@ -574,10 +631,23 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
             })}
           </SortableContext>
         </DndContext>
+        ) : (
+          // Match collapsed rows (20px line + 12px padding + 1px border) and preserve edge anchors.
+          <div className="w-[396px]" style={{ height: Math.max(0, columns.length * 33 - 1) }} aria-hidden="true">
+            {connectedColumnHandles.map(handle => {
+              const isSource = handle.startsWith('source-col-');
+              const index = columns.findIndex(column => handle === `${isSource ? 'source' : 'target'}-col-${column.name}`);
+              if (index < 0) return null;
+              return <Handle key={handle} type={isSource ? 'source' : 'target'} position={isSource ? Position.Right : Position.Left} id={handle} style={{ top: index * 33 + 16 }} className="!w-0 !h-0 !bg-transparent !border-0 !min-w-0 !min-h-0" />;
+            })}
+          </div>
+        )}
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-[var(--border-primary)] bg-[var(--bg-secondary)]/50 rounded-b-lg">
+      {/* Keep offscreen card measurements without mounting hundreds of unused controls. */}
+      <div className="flex min-h-[33px] items-center justify-between gap-2 px-3 py-2 border-t border-[var(--border-primary)] bg-[var(--bg-secondary)]/50 rounded-b-lg">
+        {columnsMounted && <>
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -593,6 +663,7 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
             {t('schemaEditor.rowsCount', { count: rowCount.toLocaleString() })}
           </span>
         )}
+        </>}
       </div>
 
       {/* Per-column source/target handles live inside each ColumnRow (anchored to the real row). */}
@@ -670,6 +741,7 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
       )}
 
       {/* Create Column Modal */}
+      {showCreateColumnModal && (
       <CreateColumnModal
         open={showCreateColumnModal}
         onOpenChange={setShowCreateColumnModal}
@@ -696,8 +768,10 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
         tableId={tableId}
         projectId={projectId}
       />
+      )}
 
       {/* Edit Table Modal */}
+      {showEditTableModal && (
       <EditTableModal
         open={showEditTableModal}
         onOpenChange={setShowEditTableModal}
@@ -705,6 +779,7 @@ export const TableNode = memo(({ data, selected }: TableNodeComponentProps) => {
         projectId={projectId}
         spaceId={spaceId}
       />
+      )}
     </div>
     </div>
   );

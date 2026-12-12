@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
   handleManagePlan: vi.fn(() => Promise.resolve('saved')),
   failJob: vi.fn(),
   getJob: vi.fn(() => ({ attempts: 3, max_attempts: 3 })),
+  pauseJobForRateLimit: vi.fn(async () => ({ runId: 901, resumeAt: '2026-11-27T12:03:00.000Z', wakeup: { scheduled: true } })),
 }));
 
 vi.mock('../../../database/connection.js', () => ({
@@ -73,6 +74,10 @@ vi.mock('../shared.js', async (importOriginal) => ({
 vi.mock('../../AgentActivityLogger.js', () => ({ logAgentActivity: vi.fn() }));
 vi.mock('../lifecycle.js', () => ({ isShuttingDown: vi.fn(() => false) }));
 vi.mock('../query.js', () => ({ getJob: h.getJob }));
+vi.mock('../rate-limit.js', async importOriginal => ({
+  ...(await importOriginal()),
+  pauseJobForRateLimit: h.pauseJobForRateLimit,
+}));
 
 vi.mock('../../labs/ai-execution-service.js', () => ({
   default: {
@@ -223,7 +228,7 @@ vi.mock('../../chat/invocation-dispatcher.js', () => ({
 
 // Exercise the real delayed retry while keeping CLI, database and dispatch hermetic.
 describe('retry visibility and execution context', () => {
-  it.each(['claude-code', 'codex'])('restores the same card and processing state after %s capacity failure', async (provider) => {
+  it.each(['claude-code', 'codex'])('restores the same card and processing state after %s transport failure', async (provider) => {
     vi.clearAllMocks();
     const { updateAgentStatus, finalizeAgentStatus, saveStepMessage } = await import('../../AgentLoopService.js');
     const { setConversationProcessing } = await import('../../chat/agent-execution-shared.js');
@@ -250,7 +255,7 @@ describe('retry visibility and execution context', () => {
       return realSetTimeout(callback, delay, ...args);
     });
     const executor = provider === 'codex' ? h.executeCodexCli : h.executeClaudeCode;
-    executor.mockRejectedValueOnce(new Error('model overloaded')).mockImplementationOnce(({ onEvent }) => {
+    executor.mockRejectedValueOnce(new Error('temporary transport failure')).mockImplementationOnce(({ onEvent }) => {
       onEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }] } });
       return new Promise(resolve => { finish = resolve; });
     });
@@ -264,9 +269,10 @@ describe('retry visibility and execution context', () => {
         statusMessageId: 789,
       });
       expect(await until(() => !!retry)).toBe(true);
-      expect(updateAgentStatus).toHaveBeenCalledWith(789, 'error', expect.stringContaining('model overloaded'));
+      expect(updateAgentStatus).toHaveBeenCalledWith(789, 'error', expect.stringContaining('temporary transport failure'));
       expect(setConversationProcessing).toHaveBeenLastCalledWith(42, false);
       expect(tickets.updateTicketStatus).toHaveBeenCalledWith(expect.objectContaining({ ticket_id: 456, new_state: TICKET_STATE.BACKLOG }));
+      expect(h.pauseJobForRateLimit).not.toHaveBeenCalled();
       vi.mocked(updateAgentStatus).mockClear();
       retry();
       expect(await until(() => !!finish)).toBe(true);
@@ -290,6 +296,72 @@ describe('retry visibility and execution context', () => {
       finish?.({ content: 'completed retry' });
       timer.mockRestore();
     }
+  });
+});
+
+describe('rate-limit pause execution path', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.dbRun.mockResolvedValue({ lastInsertRowid: 19099, changes: 1 });
+    h.dbGet.mockImplementation(async sql => {
+      if (sql.includes('status IN')) return null;
+      if (sql.includes('SELECT status, context')) return { status: 'processing', context: {} };
+      return { id: 19099, job_id: 'job-abc', space_id: 11, created_by: 99, data: '{}' };
+    });
+    h.resolveAgentProvider.mockResolvedValue({ provider: 'claude-code', model: 'test-model' });
+    h.detectProvider.mockReturnValue(flags('claude-code'));
+    h.getJob.mockReturnValue({ attempts: 1, max_attempts: 3 });
+  });
+
+  it('pauses a rejected overloaded run with its last persisted step and no ticket reset or retry', async () => {
+    const { saveStepMessage, finalizeAgentStatus } = await import('../../AgentLoopService.js');
+    const { setConversationProcessing } = await import('../../chat/agent-execution-shared.js');
+    const { default: tickets } = await import('../../ChainHandoffService.js');
+    const { updateJobAttempts } = await import('../shared.js');
+    saveStepMessage.mockResolvedValueOnce(456);
+    h.executeClaudeCode.mockImplementationOnce(async ({ onEvent }) => {
+      onEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }] } });
+      throw Object.assign(new Error('model overloaded'), { status: 429, retryAfter: 120 });
+    });
+
+    await createAndDispatchJob({
+      conversationId: 42,
+      agent: { id: 7, name: 'Agent Smith', slug: 'agent-smith', managed_by_agent_row_id: 110507 },
+      triggeredByUserId: 123,
+      messageContent: 'do the thing',
+      ticketId: 456,
+      statusMessageId: 789,
+    });
+
+    expect(await until(() => h.pauseJobForRateLimit.mock.calls.length > 0 || h.loggerError.mock.calls.length > 0)).toBe(true);
+    expect(h.loggerError.mock.calls).toEqual([]);
+    expect(h.pauseJobForRateLimit).toHaveBeenCalledWith(expect.objectContaining({
+      agentSlug: 'agent-smith', conversationId: 42, ticketId: 456, jobId: 19099, lastStepId: 456,
+    }));
+    expect(h.failJob).toHaveBeenCalledWith(19099, expect.stringContaining('paused until 2026-11-27T12:03:00.000Z'));
+    expect(updateJobAttempts).not.toHaveBeenCalled();
+    expect(tickets.updateTicketStatus).not.toHaveBeenCalled();
+    expect(setConversationProcessing).toHaveBeenLastCalledWith(42, false);
+    expect(finalizeAgentStatus).toHaveBeenCalledWith(789, null);
+    expect(saveStepMessage).not.toHaveBeenCalledWith(42, expect.objectContaining({ contentType: 'system' }));
+  });
+
+  it('pauses an in-band CLI error result before treating it as successful content', async () => {
+    h.executeClaudeCode.mockImplementationOnce(async ({ onEvent }) => {
+      onEvent({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'rate_limit_error', retry_after: 30 });
+      return { content: 'rate_limit_error' };
+    });
+
+    await createAndDispatchJob({
+      conversationId: 42,
+      agent: { id: 7, name: 'Agent Smith', slug: 'agent-smith', managed_by_agent_row_id: 110507 },
+      triggeredByUserId: 123,
+      messageContent: 'do the thing',
+    });
+
+    expect(await until(() => h.pauseJobForRateLimit.mock.calls.length > 0)).toBe(true);
+    expect(h.pauseJobForRateLimit).toHaveBeenCalledWith(expect.objectContaining({ jobId: 19099 }));
+    expect(h.dbRun.mock.calls.some(([sql]) => sql.includes("status = 'completed'"))).toBe(false);
   });
 });
 

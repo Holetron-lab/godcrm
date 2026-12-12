@@ -38,8 +38,12 @@ export function ScrollableTextCell({ height, minHeight, maxHeight, align, label 
         setActive(false);
       }
     };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      measure();
+      return;
+    }
+    // The observer delivers an initial measurement after layout. Reading here
+    // forces layout during every text cell's mount in a large table.
     const observer = new ResizeObserver(measure);
     observer.observe(content);
     observer.observe(text);

@@ -16,27 +16,17 @@ import { generateBaseId } from '../../../utils/baseId.js';
 import { apiLogger } from '../../../utils/logger.js';
 import { created, error, notFound, badRequest } from '../../../utils/response.js';
 import {
-  getBddTableId,
   patchLogicalRow,
   pgNotify,
 } from './shared.js';
+import { findBddRow, getBddTableId } from '../../../services/bdd/tableResolver.js';
 
 /**
  * Fetch the logical row for `bdd_tests.id` by the CRM row id.
- * Returns { id, base_id, data } or null.
+ * Returns { id, base_id, table_id, space_id, data } or null.
  */
 async function getTestRow(testRowId) {
-  const bddTestsTableId = await getBddTableId('bdd_tests');
-  if (!bddTestsTableId) return null;
-  const row = await dbGet(`
-    SELECT id, base_id, data
-    FROM table_rows
-    WHERE table_id = ? AND id = ?
-  `, [bddTestsTableId, testRowId]);
-  if (!row) return null;
-  // PG returns jsonb as object already
-  row.data = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
-  return row;
+  return findBddRow('bdd_tests', testRowId);
 }
 
 /**
@@ -47,23 +37,23 @@ async function getTestRow(testRowId) {
  * Returns { id, base_id, data } or null.
  */
 async function getTestRowByCode(code) {
-  const bddTestsTableId = await getBddTableId('bdd_tests');
-  if (!bddTestsTableId) return null;
-  // Match current code, or code present in previous_codes JSON array.
+  // Test codes are stable external identifiers; the owning table supplies the space.
   const row = await dbGet(`
-    SELECT id, base_id, data
-    FROM table_rows
-    WHERE table_id = ?
+    SELECT tr.id, tr.base_id, tr.table_id, tr.data, p.space_id
+    FROM table_rows tr
+    JOIN universal_tables ut ON ut.id = tr.table_id
+    JOIN projects p ON p.id = ut.project_id
+    WHERE ut.name = 'bdd_tests'
       AND (
-            data->>'code' = ?
+            tr.data->>'code' = ?
          OR (
-              jsonb_typeof(data->'previous_codes') = 'array'
-              AND data->'previous_codes' @> to_jsonb(?::text)
+              jsonb_typeof(tr.data->'previous_codes') = 'array'
+              AND tr.data->'previous_codes' @> to_jsonb(?::text)
             )
       )
-    ORDER BY (data->>'code' = ?) DESC, id ASC
+    ORDER BY (tr.data->>'code' = ?) DESC, tr.id ASC
     LIMIT 1
-  `, [bddTestsTableId, code, code, code]);
+  `, [code, code, code]);
   if (!row) return null;
   row.data = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data || {});
   return row;
@@ -81,8 +71,8 @@ function looksLikeCode(s) {
 /**
  * Load all sibling tests that share the same criterion_id AND are is_blocking.
  */
-async function getBlockingSiblingTests(criterionId) {
-  const bddTestsTableId = await getBddTableId('bdd_tests');
+async function getBlockingSiblingTests(criterionId, spaceId) {
+  const bddTestsTableId = await getBddTableId('bdd_tests', spaceId);
   if (!bddTestsTableId) return [];
   const rows = await dbAll(`
     SELECT id, base_id, data
@@ -100,8 +90,8 @@ async function getBlockingSiblingTests(criterionId) {
 /**
  * Has this test had a passing run newer than the cutoff?
  */
-async function hasFreshPass(testRowId, cutoffIso) {
-  const bddRunsTableId = await getBddTableId('bdd_test_runs');
+async function hasFreshPass(testRowId, cutoffIso, spaceId) {
+  const bddRunsTableId = await getBddTableId('bdd_test_runs', spaceId);
   if (!bddRunsTableId) return false;
   const row = await dbGet(`
     SELECT id
@@ -118,8 +108,8 @@ async function hasFreshPass(testRowId, cutoffIso) {
 /**
  * Fetch the last N runs (most recent first) for a given test.
  */
-async function getLastRuns(testRowId, n = 3) {
-  const bddRunsTableId = await getBddTableId('bdd_test_runs');
+async function getLastRuns(testRowId, n = 3, spaceId) {
+  const bddRunsTableId = await getBddTableId('bdd_test_runs', spaceId);
   if (!bddRunsTableId) return [];
   const rows = await dbAll(`
     SELECT id, data, created_at
@@ -142,8 +132,8 @@ async function handlePostInsertSideEffects({ testRow, runStatus, triggeredById }
   const summary = { criterion_claimed: false, criterion_failed: false, test_disabled: false };
 
   const criterionId = testRow.data?.criterion_id;
-  const bddCriteriaTableId = await getBddTableId('bdd_criteria');
-  const bddTestsTableId = await getBddTableId('bdd_tests');
+  const bddCriteriaTableId = await getBddTableId('bdd_criteria', testRow.space_id);
+  const bddTestsTableId = testRow.table_id || await getBddTableId('bdd_tests', testRow.space_id);
 
   // --- failed → mark criterion as failed -------------------------------
   if (runStatus === 'failed' && criterionId && bddCriteriaTableId) {
@@ -169,13 +159,13 @@ async function handlePostInsertSideEffects({ testRow, runStatus, triggeredById }
 
   // --- passed → check all blocking siblings are green, claim if so -----
   if (runStatus === 'passed' && criterionId && bddCriteriaTableId) {
-    const siblings = await getBlockingSiblingTests(criterionId);
+    const siblings = await getBlockingSiblingTests(criterionId, testRow.space_id);
     const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     let allGreen = siblings.length > 0;
     for (const sib of siblings) {
       // the current test just passed — short-circuit to avoid race
       if (Number(sib.id) === Number(testRow.id)) continue;
-      const fresh = await hasFreshPass(sib.id, cutoffIso);
+      const fresh = await hasFreshPass(sib.id, cutoffIso, testRow.space_id);
       if (!fresh) { allGreen = false; break; }
     }
 
@@ -203,7 +193,7 @@ async function handlePostInsertSideEffects({ testRow, runStatus, triggeredById }
 
   // --- 3 consecutive timeout/error → disable test ----------------------
   if ((runStatus === 'timeout' || runStatus === 'error') && bddTestsTableId) {
-    const last = await getLastRuns(testRow.id, 3);
+    const last = await getLastRuns(testRow.id, 3, testRow.space_id);
     if (last.length >= 3 && last.every(r => r.data?.status === 'timeout' || r.data?.status === 'error')) {
       await patchLogicalRow(bddTestsTableId, testRow.id, {
         disabled: true,
@@ -275,10 +265,10 @@ export default function registerTestRoutes(router) {
       const testRow = preloadedRow || await getTestRow(testRowId);
       if (!testRow) return notFound(res, 'bdd_tests row');
 
-      const bddRunsTableId = await getBddTableId('bdd_test_runs');
+      const bddRunsTableId = await getBddTableId('bdd_test_runs', testRow.space_id);
       if (!bddRunsTableId) {
         return error(res, 'BDD_TABLES_NOT_BOOTSTRAPPED',
-          'bdd_test_runs logical table is missing in space 11. Run scripts/bootstrap-bdd-tables.js.', 500);
+          `bdd_test_runs logical table is missing in space ${testRow.space_id}. Run scripts/bootstrap-bdd-tables.js --space-id ${testRow.space_id}.`, 500);
       }
 
       const runData = {

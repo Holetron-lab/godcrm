@@ -1575,6 +1575,20 @@
     "deprecated": false,
     "tables": []
   },
+  "mail": {
+    "id": "mail",
+    "name": "Mail",
+    "description": "Three-pane mailbox with folders, message list and reading via the space mail connector",
+    "emoji": "✉️",
+    "color": "#6366f1",
+    "category": "productivity",
+    "defaultSize": {
+      "w": 12,
+      "h": 8
+    },
+    "deprecated": false,
+    "tables": []
+  },
   "autopilot_dashboard": {
     "id": "autopilot_dashboard",
     "name": "Autopilot Dashboard",

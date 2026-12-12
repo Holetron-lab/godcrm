@@ -13,7 +13,13 @@ import { createWidget } from '../../../services/WidgetService.js';
 import { dbGet, dbRun, withTransactionAsync, resetAdapter, destroyAdapter } from '../../../database/connection.js';
 
 const schema = `qa_dashboard_delete_${randomUUID().replaceAll('-', '')}`;
-const tables = ['spaces', 'projects', 'dashboards', 'widgets', 'modules', 'universal_tables', 'users'];
+const tables = [
+  'spaces', 'projects', 'dashboards', 'widgets', 'modules', 'universal_tables',
+  'table_columns', 'table_rows', 'users', 'conversations', 'calendar_events',
+  'fitness_exercises', 'fitness_workouts', 'wellness_levels', 'wellness_points',
+  'wellness_profiles', 'wellness_streaks', 'wellness_user_achievements',
+  'wellness_vitals', 'widget_library'
+];
 const app = express();
 let user;
 app.use(express.json());
@@ -64,16 +70,13 @@ test('real space creation -> empty default dashboard and space deleted atomicall
   expect(await dbGet('SELECT id FROM dashboards WHERE id = 3')).toEqual({ id: 3 });
 });
 
-test('real project service creates a removable default dashboard; parent guard still protects its table', async () => {
+test('project deletion removes its generated table and default dashboard', async () => {
   const project = await createProject({ space_id: 1, owner_id: 101, name: 'manual-qa-project' });
   const dashboard = await dbGet('SELECT id FROM dashboards WHERE project_id = ?', [project.id]);
-  await request(app).delete(`/projects/${project.id}`).expect(409);
-  user = { id: 999, role: 'user' };
-  await request(app).delete(`/dashboards/${dashboard.id}`).expect(403);
-  user = { id: 101, role: 'user' };
-  await request(app).delete(`/dashboards/${dashboard.id}`).expect(200);
-  await request(app).delete(`/projects/${project.id}`).expect(409);
-  expect(await dbGet('SELECT id FROM universal_tables WHERE project_id = ?', [project.id])).not.toBeNull();
+  await request(app).delete(`/projects/${project.id}`).expect(200);
+  expect(await dbGet('SELECT id FROM universal_tables WHERE project_id = ?', [project.id])).toBeNull();
+  expect(await dbGet('SELECT id FROM dashboards WHERE id = ?', [dashboard.id])).toBeNull();
+  expect(await dbGet('SELECT id FROM projects WHERE id = ?', [project.id])).toBeNull();
 });
 
 test('GET space recreates the default dashboard without blocking empty space deletion', async () => {
@@ -150,7 +153,7 @@ test('requires an authenticated actor', async () => {
   await request(app).delete('/dashboards/3').expect(401);
 });
 
-test.each(['dashboards/3', 'spaces/1'])('an uncommitted widget addition blocks %s DELETE, then returns 409', async target => {
+test.each(['dashboards/3', 'spaces/1'])('an uncommitted widget addition blocks %s DELETE before the final outcome', async target => {
   await dbRun('UPDATE dashboards SET is_default=1 WHERE id=3');
   let release;
   let ready;
@@ -171,9 +174,14 @@ test.each(['dashboards/3', 'spaces/1'])('an uncommitted widget addition blocks %
     release();
     await writer;
   }
-  expect((await removal).status).toBe(409);
-  expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toEqual({ id: 3 });
-  expect(await dbGet('SELECT id FROM widgets WHERE dashboard_id=3')).not.toBeNull();
+  expect((await removal).status).toBe(target === 'spaces/1' ? 200 : 409);
+  if (target === 'spaces/1') {
+    expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toBeNull();
+    expect(await dbGet('SELECT id FROM widgets WHERE dashboard_id=3')).toBeNull();
+  } else {
+    expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toEqual({ id: 3 });
+    expect(await dbGet('SELECT id FROM widgets WHERE dashboard_id=3')).not.toBeNull();
+  }
 });
 
 test('widget creation waits for an uncommitted dashboard deletion and rejects after commit', async () => {
@@ -214,7 +222,7 @@ test.each(['move', 'duplicate'])('batch %s waits for the target dashboard lock a
 });
 
 test.each(['project', 'custom dashboard', 'ambiguous dashboard'])(
-  'space deletion retains %s and rolls back default dashboard cleanup', async dependency => {
+  'space deletion removes %s and the default dashboard', async dependency => {
     await dbRun('UPDATE dashboards SET is_default=1 WHERE id=3');
     if (dependency === 'project') {
       await dbRun("INSERT INTO projects (id, space_id, owner_id, name, type) VALUES (2, 1, 101, 'manual-qa-child', 'project')");
@@ -222,23 +230,23 @@ test.each(['project', 'custom dashboard', 'ambiguous dashboard'])(
       await dbRun("INSERT INTO dashboards (id, space_id, name, is_default, user_id) VALUES (5, 1, 'manual-qa-child', ?, ?)",
         dependency === 'custom dashboard' ? [0, null] : [1, 101]);
     }
-    expect((await request(app).delete('/spaces/1').expect(409)).body.error.code).toBe('SPACE_NOT_EMPTY');
-    expect(await dbGet('SELECT id FROM spaces WHERE id=1')).toEqual({ id: 1 });
-    expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toEqual({ id: 3 });
-    expect(await dbGet(dependency === 'project' ? 'SELECT id FROM projects WHERE id=2' : 'SELECT id FROM dashboards WHERE id=5')).not.toBeNull();
+    await request(app).delete('/spaces/1').expect(200);
+    expect(await dbGet('SELECT id FROM spaces WHERE id=1')).toBeNull();
+    expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toBeNull();
+    expect(await dbGet(dependency === 'project' ? 'SELECT id FROM projects WHERE id=2' : 'SELECT id FROM dashboards WHERE id=5')).toBeNull();
   }
 );
 
 test.each([[3, 'document', 999], [null, 'dashboard', 3], [3, 'dashboard', 3]])(
-  'space deletion protects default dashboard widget (%s, %s, %s)', async (dashboardId, kind, ownerId) => {
+  'space deletion removes default dashboard widget (%s, %s, %s)', async (dashboardId, kind, ownerId) => {
     await dbRun('UPDATE dashboards SET is_default=1 WHERE id=3');
     await dbRun("INSERT INTO dashboards (id, space_id, name, is_default) VALUES (5, 1, 'manual-qa-empty-default', 1)");
     await dbRun("INSERT INTO widgets (id, dashboard_id, owner_kind, owner_id, widget_type, title) VALUES (4, ?, ?, ?, 'preset', 'manual-qa-child')", [dashboardId, kind, ownerId]);
-    expect((await request(app).delete('/spaces/1').expect(409)).body.error.code).toBe('SPACE_NOT_EMPTY');
-    expect(await dbGet('SELECT id FROM spaces WHERE id=1')).toEqual({ id: 1 });
-    expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toEqual({ id: 3 });
-    expect(await dbGet('SELECT id FROM dashboards WHERE id=5')).toEqual({ id: 5 });
-    expect(await dbGet('SELECT id FROM widgets WHERE id=4')).toEqual({ id: 4 });
+    await request(app).delete('/spaces/1').expect(200);
+    expect(await dbGet('SELECT id FROM spaces WHERE id=1')).toBeNull();
+    expect(await dbGet('SELECT id FROM dashboards WHERE id=3')).toBeNull();
+    expect(await dbGet('SELECT id FROM dashboards WHERE id=5')).toBeNull();
+    expect(await dbGet('SELECT id FROM widgets WHERE id=4')).toBeNull();
   }
 );
 

@@ -80,7 +80,7 @@ export const SpaceManagerModal = ({
     reset
   } = useSpaceManagerStore();
   
-  const { tree, isLoading, filterTree, invalidate } = useSpaceTree(spaceId);
+  const { tree, isLoading, filterTree, invalidate } = useSpaceTree(open ? spaceId : null);
   const { deleteSelected, isLoading: isBatchLoading } = useBatchOperations(spaceId);
   
   // Delete space confirmation state

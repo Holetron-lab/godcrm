@@ -38,7 +38,16 @@ export interface LoadSchemaResult {
 }
 
 export const loadSchemaData = async (spaceId: number): Promise<LoadSchemaResult> => {
-  const schema = await schemaApi.getSpaceSchema(spaceId);
+  // Independent reads: do not add tree latency after the full schema response.
+  // Catch immediately so a tree failure cannot become an unhandled rejection while schema loads.
+  const [schema, treeData] = await Promise.all([
+    schemaApi.getSpaceSchema(spaceId),
+    apiClient.request<{ success: boolean; data: TreeApiNode[] }>(`/spaces/${spaceId}/tree`)
+      .catch((treeError: unknown) => {
+        logger.error('Failed to load nav tree from API:', treeError);
+        return null;
+      }),
+  ]);
 
   // Transform tables to nodes
   const nodes: TableNode[] = schema.tables.map((table, index) => {
@@ -249,17 +258,13 @@ export const loadSchemaData = async (spaceId: number): Promise<LoadSchemaResult>
   // Load nav tree from API (includes folders, widgets, proper structure)
   let navTree: NavTreeNode[] = [];
   try {
-    // Use apiClient to get proper auth headers
-    const treeData = await apiClient.request<{ success: boolean; data: TreeApiNode[] }>(
-      `/spaces/${spaceId}/tree`
-    );
     logger.debug(
       '[Schema Editor] Tree API data:',
-      treeData.success,
+      treeData?.success,
       'projects:',
-      treeData.data?.length
+      treeData?.data?.length
     );
-    if (treeData.success && treeData.data) {
+    if (treeData?.success && treeData.data) {
       navTree = treeData.data.map((node) => transformApiNodeToNavNode(node, null));
       logger.debug('[Schema Editor] Loaded nav tree from API with', navTree.length, 'projects');
     }

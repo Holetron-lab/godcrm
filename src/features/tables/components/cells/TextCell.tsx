@@ -1,3 +1,4 @@
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { MarkdownPreview } from '@/shared/components/MarkdownPreview';
 import { SafeHtml } from '@/shared/components/SafeHtml';
 import type { TextColumnConfig, ColumnRelationConfig } from '../../types/table.types';
@@ -25,6 +26,14 @@ interface TextCellProps {
 const replaceVariables = resolveRowTemplate;
 
 export const TextCell = ({ value, rawMode, cellFormat, textConfig, relation, lensed, rowData = {}, onValueChange }: TextCellProps) => {
+  // Grid renders supply a new callback even when the text is unchanged. Keep
+  // MarkdownPreview memoized while dispatching edits to the latest committed handler.
+  const onValueChangeRef = useRef(onValueChange);
+  useLayoutEffect(() => { onValueChangeRef.current = onValueChange; }, [onValueChange]);
+  const handleValueChange = useCallback((nextValue: string) => {
+    onValueChangeRef.current?.(nextValue);
+  }, []);
+
   // Lens: server map when the grid delivered one, shared client lookup otherwise.
   const lens = useLensedValue(value, relation, lensed, 'single');
 
@@ -89,7 +98,7 @@ export const TextCell = ({ value, rawMode, cellFormat, textConfig, relation, len
       <MarkdownPreview
         content={finalValue}
         className="text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-        onContentChange={onValueChange}
+        onContentChange={onValueChange ? handleValueChange : undefined}
       />
     );
   }

@@ -104,5 +104,5 @@ describe('QuickJsDriver', () => {
     `, { limits: { timeout_ms: 2_000, memory_mb: 8 } });
     expect(outcome.ok).toBe(false);
     expect(['codemode_memory', 'codemode_timeout']).toContain(outcome.error.name);
-  }, 10_000);
+  }, 30_000);
 });

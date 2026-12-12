@@ -6,7 +6,7 @@ import time
 from core import ETC, STATE, canonical, digest, exact, match, pins, read_json, sign, trusted
 
 CHECKS = {'sandbox', 'non_root', 'tls_verified', 'network_enforced', 'durable_reaper',
-          'computed_styles', 'axe', 'trace_metrics', 'isolated_clipboard', 'sanitized_artifacts'}
+          'computed_styles', 'axe', 'trace_metrics', 'isolated_clipboard', 'sanitized_artifacts', 'table_sorting'}
 
 
 def writer():

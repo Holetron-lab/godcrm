@@ -149,6 +149,29 @@ describe('table technical key', () => {
   });
 });
 
+describe('column technical keys', () => {
+  it.each(['статус', 'Статус', 'Status', 'two words', 'status-key', 'status\n', ''])('rejects invalid key %j before writing', async (name) => {
+    installFakeTransaction();
+    const res = await request(app).post('/api/v3/tables').send({
+      name: 'tickets', projectId: 7814, columns: [{ name, type: 'text' }],
+    });
+    expect(res.status).toBe(400);
+    expect(mockWithTransactionAsync).not.toHaveBeenCalled();
+    expect(committed).toEqual({ tables: [], columns: [] });
+  });
+
+  it('preserves a localized display_name separately from the technical key', async () => {
+    installFakeTransaction();
+    const res = await request(app).post('/api/v3/tables').send({
+      name: 'tickets', projectId: 7814,
+      columns: [{ name: 'status', display_name: 'Статус заказа', type: 'text' }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.columns[0]).toMatchObject({ column_name: 'status', display_name: 'Статус заказа' });
+    expect(committed.columns[0].column_name).toBe('status');
+  });
+});
+
 
 it('preserves the localized display title separately from the technical key', async () => {
   installFakeTransaction();
@@ -163,4 +186,25 @@ it('rejects a non-string display title before writing', async () => {
   const res = await request(app).post('/api/v3/tables').send({ name: 'tickets', displayName: { title: 'Тикеты' }, projectId: 7814 });
   expect(res.status).toBe(400);
   expect(mockWithTransactionAsync).not.toHaveBeenCalled();
+});
+
+
+it('rejects the legacy data column type before opening a transaction', async () => {
+  installFakeTransaction();
+  const res = await request(app).post('/api/v3/tables').send({
+    name: 'orders', projectId: 7814, columns: [{ name: 'created_at', type: 'data' }],
+  });
+  expect(res.status).toBe(400);
+  expect(mockWithTransactionAsync).not.toHaveBeenCalled();
+  expect(committed).toEqual({ tables: [], columns: [] });
+});
+
+
+it('persists the canonical type for a supported column alias', async () => {
+  installFakeTransaction();
+  const res = await request(app).post('/api/v3/tables').send({
+    name: 'orders', projectId: 7814, columns: [{ name: 'details', type: 'textarea' }],
+  });
+  expect(res.status).toBe(200);
+  expect(res.body.data.columns[0].type).toBe('long_text');
 });

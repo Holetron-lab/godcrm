@@ -121,8 +121,13 @@ describe('ADR-207 W4.1 registry origin lifecycle', () => {
   it('seeds the default catalog and refuses direct external creation', async () => {
     const catalog = await call('get', `/registry?space_id=${ws.spaceId}&origin=default`, ws.userId);
     expect(catalog.status).toBe(200);
-    expect(catalog.body.data.items).toHaveLength(28);
+    expect(catalog.body.data.items).toHaveLength(29);
     expect(catalog.body.data.items.every((item) => item.status === 'published')).toBe(true);
+    expect(catalog.body.data.items.find((item) => item.key === 'preset_mail')).toMatchObject({
+      blueprint: { title: 'Mail' },
+      components: ['app'],
+      can_install: true,
+    });
 
     const denied = await call('post', '/registry', ws.userId, {
       space_id: ws.spaceId,

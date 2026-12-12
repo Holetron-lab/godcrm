@@ -9,6 +9,7 @@ import { dbAll } from '../../../database/connection.js';
 import { apiLogger } from '../../../utils/logger.js';
 import { success, error, badRequest } from '../../../utils/response.js';
 import { getBddTableId } from './shared.js';
+import { resolveDocumentSpaceId } from '../../../services/bdd/tableResolver.js';
 
 export default function registerSpecsRoutes(router) {
   router.get('/specs', async (req, res) => {
@@ -18,11 +19,12 @@ export default function registerSpecsRoutes(router) {
         return badRequest(res, 'source_doc_id (integer) is required');
       }
 
-      const specsTableId = await getBddTableId('bdd_specs');
-      const critTableId  = await getBddTableId('bdd_criteria');
+      const spaceId = await resolveDocumentSpaceId(docId);
+      const specsTableId = await getBddTableId('bdd_specs', spaceId);
+      const critTableId  = await getBddTableId('bdd_criteria', spaceId);
       if (!specsTableId || !critTableId) {
         return error(res, 'BDD_TABLES_NOT_BOOTSTRAPPED',
-          'BDD logical tables missing in space 11.', 500);
+          `BDD logical tables missing in space ${spaceId || 'unknown'}.`, 500);
       }
 
       const specRows = await dbAll(

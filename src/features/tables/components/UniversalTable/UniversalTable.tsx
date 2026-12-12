@@ -41,10 +41,7 @@ export const UniversalTable = (props: UniversalTableProps = {}) => {
     setNestedTableModal,
     expandedInlineTables,
     // Column inspector
-    activeColumn,
-    inspectorOpen,
-    setInspectorOpen,
-    setActiveColumn,
+    columnInspectorRef,
     // Pagination
     currentPage,
     rowsLimit,
@@ -219,17 +216,10 @@ export const UniversalTable = (props: UniversalTableProps = {}) => {
         columns={columns as ColumnModel[]}
         rows={rows}
         allRows={allRows}
-        activeColumn={activeColumn}
-        inspectorOpen={inspectorOpen}
+        columnInspectorRef={columnInspectorRef}
         columnSizing={columnSizing}
         settingsMutation={settingsMutation}
         deleteColumnMutation={deleteColumnMutation}
-        onInspectorOpenChange={(open) => {
-          setInspectorOpen(open);
-          if (!open) {
-            setActiveColumn(null);
-          }
-        }}
         onSaveColumnSettings={handleSaveColumnSettings}
         isExternalTable={Boolean(table?.data_source_id)}
         spaceId={spaceId}

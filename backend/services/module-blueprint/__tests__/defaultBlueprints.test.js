@@ -31,7 +31,19 @@ describe('ADR-207 W2.4 default blueprint inventory', () => {
       'kanban_pack',
       'ai_agents_pack',
     ]);
-    expect(new Set(blueprints.map((blueprint) => blueprint.key)).size).toBe(28);
+    expect(new Set(blueprints.map((blueprint) => blueprint.key)).size).toBe(29);
+  });
+
+  it('publishes Mail as an installable built-in module', () => {
+    const blueprint = getDefaultModuleBlueprints().find((candidate) => candidate.key === 'preset_mail');
+
+    expect(blueprint).toMatchObject({
+      key: 'preset_mail',
+      title: 'Mail',
+      tables: [],
+      apps: [expect.objectContaining({ preset: 'mail' })],
+    });
+    expect(() => validateBlueprint(blueprint)).not.toThrow();
   });
 
   it.each(getDefaultModuleBlueprints())('$key is valid schema 2 with explicit column references', (blueprint) => {

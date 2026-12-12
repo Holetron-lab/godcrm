@@ -68,6 +68,8 @@ export const Avatar: React.FC<AvatarProps> = ({
       style={{ ...sizeStyle, backgroundColor: `${accent}33`, color: accent }}
       className={cn('flex items-center justify-center flex-shrink-0 select-none', radiusCls, className)}
       title={title}
+      role={name ? 'img' : undefined}
+      aria-hidden={!name || undefined}
       aria-label={name || undefined}
     >
       {emoji ? (

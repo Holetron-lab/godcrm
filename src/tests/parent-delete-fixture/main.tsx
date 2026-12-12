@@ -8,6 +8,7 @@ import { HeaderActionsMenu } from '@/shared/components/layout/HeaderActionsMenu'
 import { SpaceCard } from '@/features/spaces/components/SpaceCard';
 import { DeleteProjectModal } from '@/features/projects/components/DeleteProjectModal';
 import { DeleteSpaceModal } from '@/features/spaces/components/DeleteSpaceModal';
+import { useSpacesStore } from '@/features/spaces/store/spacesStore';
 import type { SpaceModel } from '@/features/spaces/types/space.types';
 
 const params = new URLSearchParams(location.search);
@@ -15,6 +16,7 @@ const kind = params.get('kind') || 'project';
 document.documentElement.dataset.theme = params.get('theme') || 'light';
 localStorage.setItem('god-crm-language', 'en');
 const space: SpaceModel = { id: 42, owner_id: 1, name: 'Example', type: 'personal', created_at: '', updated_at: '' };
+useSpacesStore.setState({ spaces: [space, { ...space, id: 7, name: 'Archive' }] });
 const project = { id: 42, name: 'Example', space_id: 7 };
 const noop = () => {};
 

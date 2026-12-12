@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { spacesApi } from '../api/spacesApi';
 import { useSpacesStore } from '../store/spacesStore';
-import type { CreateSpacePayload } from '../types/space.types';
+import type { CreateSpacePayload, DeleteSpacePayload } from '../types/space.types';
 
 // Query Keys
 export const spacesKeys = {
@@ -111,8 +111,8 @@ export const useDeleteSpaceMutation = () => {
   const setError = useSpacesStore(state => state.setError);
 
   return useMutation({
-    mutationFn: (spaceId: number) => spacesApi.delete(spaceId),
-    onSuccess: (_, spaceId) => {
+    mutationFn: ({ spaceId, options }: { spaceId: number; options: DeleteSpacePayload }) => spacesApi.delete(spaceId, options),
+    onSuccess: (_, { spaceId }) => {
       removeSpace(spaceId);
       queryClient.invalidateQueries({ queryKey: spacesKeys.lists() });
       setError(null);

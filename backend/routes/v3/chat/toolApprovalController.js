@@ -2,6 +2,7 @@
  * Tool Approval Flow routes (Ticket #74075).
  */
 
+import { z } from 'zod';
 import {
   apiLogger,
   success, error, badRequest, notFound,
@@ -9,14 +10,29 @@ import {
   getApprovalRules, updateApprovalRule,
 } from './chatShared.js';
 
+const elicitationResponseSchema = z.object({
+  action: z.enum(['accept', 'decline', 'cancel']),
+  content: z.record(z.unknown()).optional(),
+}).strict();
+const approveBodySchema = z.object({
+  alwaysAllow: z.boolean().optional(),
+  elicitationResponse: elicitationResponseSchema.optional(),
+}).strict();
+const rejectBodySchema = z.object({
+  reason: z.string().max(5000).optional(),
+  elicitationResponse: elicitationResponseSchema.optional(),
+}).strict();
+
 export default function registerToolApprovalRoutes(router) {
 
   // POST /conversations/:id/tools/:messageId/approve
   router.post('/conversations/:id/tools/:messageId/approve', async (req, res) => {
     try {
+      const parsed = approveBodySchema.safeParse(req.body);
+      if (!parsed.success) return badRequest(res, 'Invalid tool approval payload');
       const messageId = parseInt(req.params.messageId);
-      const { alwaysAllow } = req.body;
-      const result = await approveToolExecution(messageId, req.user.id, !!alwaysAllow);
+      const { alwaysAllow, elicitationResponse } = parsed.data;
+      const result = await approveToolExecution(messageId, req.user.id, !!alwaysAllow, elicitationResponse);
       return success(res, result);
     } catch (err) {
       apiLogger.error({ error: err.message, messageId: req.params.messageId }, 'Failed to approve tool execution');
@@ -28,9 +44,11 @@ export default function registerToolApprovalRoutes(router) {
   // POST /conversations/:id/tools/:messageId/reject
   router.post('/conversations/:id/tools/:messageId/reject', async (req, res) => {
     try {
+      const parsed = rejectBodySchema.safeParse(req.body);
+      if (!parsed.success) return badRequest(res, 'Invalid tool rejection payload');
       const messageId = parseInt(req.params.messageId);
-      const { reason } = req.body;
-      const result = await rejectToolExecution(messageId, req.user.id, reason);
+      const { reason, elicitationResponse } = parsed.data;
+      const result = await rejectToolExecution(messageId, req.user.id, reason, elicitationResponse);
       return success(res, result);
     } catch (err) {
       apiLogger.error({ error: err.message, messageId: req.params.messageId }, 'Failed to reject tool execution');

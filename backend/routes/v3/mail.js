@@ -29,19 +29,17 @@ import { checkUserSpaceAccess } from '../../services/space/access.js';
 import { storeMailAttachments } from '../../services/mail/attachmentStorage.js';
 import { resolveUploadScope } from '../../services/file-upload-scope.js';
 import { imapFetch } from '../../services/mail/imapFetch.js';
-import { extractReplyToken } from '../../services/mail/replyToken.js';
 import { normalizeRecipients, RecipientError } from '../../services/mail/recipients.js';
 import { normalizeAttachments, AttachmentError } from '../../services/mail/attachments.js';
 import {
-  matchingLabelIds,
   matchesRules,
   normalizeRules,
   collectTableRefs,
   resolveTableRefs,
-  resolveLabels,
   RuleError,
 } from '../../services/mail/labelRules.js';
 import { loadImapConnector } from '../../services/mail/connector.js';
+import { syncMail, resolveTableRefValues, MailSyncError } from '../../services/mail/syncMail.js';
 import { bodyToPreview } from '../../services/mail/preview.js';
 import { deliverMail, MailSendError } from '../../services/mail/deliver.js';
 import { apiLogger as log } from '../../utils/logger.js';
@@ -546,57 +544,6 @@ router.patch('/spaces/:spaceId/mail/messages/:msgId', async (req, res) => {
   return success(res, { message: toMailMessage(row) });
 });
 
-// ADR-158 §P4 — resolve `in_table` rule conditions to concrete value lists so
-// the PURE evaluator (labelRules.js) can treat them as `in_list`. This is the
-// ONLY side-effecting half of the rule engine.
-//
-// Security: the DISTINCT query is space-scoped via universal_tables→projects, so
-// a label can only pull values from tables in its OWN space (`source.tableId` is
-// validated as a positive int at save time but NOT trusted for cross-space
-// reach — a foreign id simply resolves to zero rows). The column key travels as
-// a BIND param (`data->>?`), never string-concatenated (SQLi-safe, mirrors
-// AutomationTriggerService's `data->>? = ?`).
-//
-// Cost: one query per UNIQUE (table,column,filter) ref, run ONCE before the
-// message loop — a sync stays O(messages)+O(refs), not O(messages × refs).
-// Fail-closed: any error → empty list → the condition never matches, never 500s.
-const IN_TABLE_MAX_VALUES = 5000; // ceiling on the value list one ref can pull
-
-async function resolveTableRefValues(spaceId, refs) {
-  const valuesByKey = new Map();
-  for (const { key, source } of refs) {
-    try {
-      const params = [source.column, source.tableId, spaceId];
-      let filterSql = '';
-      if (source.filter) {
-        const like = source.filter.op === 'contains';
-        filterSql = like ? ' AND tr.data->>? ILIKE ?' : ' AND tr.data->>? = ?';
-        params.push(source.filter.column, like ? `%${source.filter.value}%` : source.filter.value);
-      }
-      const rows = await dbAll(
-        `SELECT DISTINCT tr.data->>? AS val
-           FROM table_rows tr
-           JOIN universal_tables ut ON tr.table_id = ut.id
-           JOIN projects p ON ut.project_id = p.id
-          WHERE tr.table_id = ? AND p.space_id = ?${filterSql}
-          LIMIT ${IN_TABLE_MAX_VALUES}`,
-        params
-      );
-      valuesByKey.set(
-        key,
-        rows
-          .map((r) => r.val)
-          .filter((v) => v != null && String(v).trim() !== '')
-          .map(String)
-      );
-    } catch (err) {
-      log.warn({ err, spaceId, ref: key }, 'mail in_table resolve failed; condition yields no match');
-      valuesByKey.set(key, []); // fail closed
-    }
-  }
-  return valuesByKey;
-}
-
 // ─── POST /spaces/:spaceId/mail/sync ────────────────────────────────
 
 router.post('/spaces/:spaceId/mail/sync', async (req, res) => {
@@ -613,159 +560,20 @@ router.post('/spaces/:spaceId/mail/sync', async (req, res) => {
 
   const scope = await mailProject(req, res, spaceId);
   if (!scope) return;
-  let fetched;
   try {
-    fetched = await imapFetch({ creds: conn.creds, folder, limit, includeAttachmentContent: true });
+    const result = await syncMail({
+      spaceId,
+      conn,
+      folder,
+      limit,
+      projectId: scope.projectId,
+      userId: req.user.id,
+    });
+    return success(res, result);
   } catch (err) {
-    log.error({ err, spaceId, connectorId: conn.id, folder }, 'mail sync: imap fetch failed');
-    return error(res, 'IMAP_FETCH_FAILED', err?.message || 'IMAP fetch failed', 502);
+    if (err instanceof MailSyncError) return error(res, err.code, err.message, err.status);
+    throw err;
   }
-
-  const inbound = folder !== 'sent' && folder !== 'drafts';
-
-  // ADR-173 §B.3.1 — auto-labeling runs only on inbound folders and only against
-  // enabled labels that actually carry a rule. Loaded ONCE before the loop (not
-  // per message) so a sync is O(messages), not O(messages × labels).
-  let ruleLabels = inbound
-    ? await dbAll(
-        `SELECT id, rules FROM mail_labels WHERE space_id = ? AND enabled = true`,
-        [spaceId]
-      )
-    : [];
-
-  // ADR-158 §P4 — pre-resolve any `in_table` conditions to live value lists
-  // ONCE, before the per-message loop (below). No in_table refs ⇒ zero extra
-  // queries and byte-identical behavior to the pre-P4 path.
-  if (ruleLabels.length) {
-    const refs = collectTableRefs(ruleLabels);
-    if (refs.length) {
-      const valuesByKey = await resolveTableRefValues(spaceId, refs);
-      ruleLabels = resolveLabels(ruleLabels, valuesByKey);
-    }
-  }
-
-  let synced = 0;
-  let linked = 0;
-  let labeled = 0;
-  for (const m of fetched) {
-    const prior = await dbGet(`SELECT message_id, imap_uid_validity FROM mail_messages
-      WHERE space_id = ? AND connector_id = ? AND imap_folder = ? AND imap_uid = ?`, [spaceId, conn.id, folder, m.imap_uid]);
-    if (prior && ((prior.imap_uid_validity && m.imap_uid_validity && prior.imap_uid_validity !== m.imap_uid_validity)
-      || (prior.message_id && m.message_id && prior.message_id !== m.message_id))) {
-      return error(res, 'IMAP_IDENTITY_CHANGED', 'Mailbox identity changed; refusing to overwrite stored mail', 409);
-    }
-    let attachmentMeta;
-    try {
-      attachmentMeta = await storeMailAttachments({ spaceId, connectorId: conn.id,
-        messageId: m.message_id || `${folder}:${m.imap_uid_validity || ''}:${m.imap_uid}`,
-        attachments: m.attachments || [], projectId: scope.projectId, userId: req.user.id });
-    } catch (err) {
-      log.error({ err, spaceId, connectorId: conn.id }, 'mail attachment storage failed');
-      return error(res, 'ATTACHMENT_STORAGE_FAILED', 'Could not store mail attachments', 502);
-    }
-    // RETURNING (xmax = 0) tells insert from ON CONFLICT update: a fresh tuple
-    // has xmax 0, an updated one carries the locking xid. We use it to fire
-    // rule-labeling ONLY on a genuine new message — a re-sync must not re-tag
-    // (which would resurrect a label the user manually removed). Verified on PG.
-    const up = await dbGet(
-      `INSERT INTO mail_messages
-         (space_id, connector_id, folder, imap_folder, imap_uid, message_id, from_name, from_address,
-          to_addresses, subject, preview, body_text, body_html, date, is_read, attachments, imap_uid_validity)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
-       ON CONFLICT (connector_id, imap_folder, imap_uid) DO UPDATE SET
-            message_id = EXCLUDED.message_id,
-            from_name = EXCLUDED.from_name,
-            from_address = EXCLUDED.from_address,
-            to_addresses = EXCLUDED.to_addresses,
-            subject = EXCLUDED.subject,
-            preview = EXCLUDED.preview,
-            body_text = EXCLUDED.body_text,
-            body_html = EXCLUDED.body_html,
-            date = EXCLUDED.date,
-            -- Sticky read: a sync must never un-read a message. We mark read only
-            -- in our DB (we don't push \\Seen back to IMAP), so EXCLUDED.is_read is
-            -- almost always false on re-sync. OR-merge keeps a local read read, and
-            -- still honors a server-side read made from another client. (ADR-158)
-            is_read = mail_messages.is_read OR EXCLUDED.is_read,
-            attachments = EXCLUDED.attachments,
-            imap_uid_validity = EXCLUDED.imap_uid_validity,
-            updated_at = now()
-       WHERE (mail_messages.message_id IS NULL OR EXCLUDED.message_id IS NULL OR mail_messages.message_id = EXCLUDED.message_id)
-         AND (mail_messages.imap_uid_validity IS NULL OR EXCLUDED.imap_uid_validity IS NULL OR mail_messages.imap_uid_validity = EXCLUDED.imap_uid_validity)
-       RETURNING id, (xmax = 0) AS inserted`,
-      [
-        spaceId,
-        conn.id,
-        folder,
-        folder,
-        m.imap_uid ?? null,
-        m.message_id,
-        m.from_name,
-        m.from_address,
-        JSON.stringify(m.to_addresses || []),
-        m.subject,
-        m.preview,
-        m.body_text,
-        m.body_html,
-        m.date,
-        m.is_read,
-        JSON.stringify(attachmentMeta),
-        m.imap_uid_validity ?? null,
-      ]
-    );
-    if (!up) return error(res, 'IMAP_IDENTITY_CHANGED', 'Mailbox identity changed during sync', 409);
-    synced += 1;
-
-    // ADR-158 §P2 — auto-link an inbound reply back to its CRM row via the
-    // `[crm:<token>]` marker the outbound minted. Only for inbound folders, and
-    // only when the token resolves to an outbound row in *this* space that is
-    // itself linked. Idempotent: skips rows already linked.
-    if (inbound && up) {
-      const token = extractReplyToken(m.subject);
-      if (token) {
-        const origin = await dbGet(
-          `SELECT linked_table_id, linked_row_id FROM mail_messages
-            WHERE space_id = ? AND reply_token = ?
-              AND linked_table_id IS NOT NULL AND linked_row_id IS NOT NULL`,
-          [spaceId, token]
-        );
-        if (origin) {
-          // Copy ONLY the linkage onto the inbound reply. Do NOT copy reply_token:
-          // it is the outbound's join key and is guarded by the (space_id,
-          // reply_token) partial-unique index — writing the origin's token here
-          // would collide with the origin row and throw on the first real reply.
-          await dbRun(
-            `UPDATE mail_messages
-                SET linked_table_id = ?, linked_row_id = ?, updated_at = now()
-              WHERE id = ? AND linked_table_id IS NULL`,
-            [origin.linked_table_id, origin.linked_row_id, up.id]
-          );
-          linked += 1;
-        }
-      }
-
-      // ADR-173 §B.3.1 — rule-based auto-labeling, only on a genuinely new row.
-      // ON CONFLICT DO NOTHING keeps it idempotent and never disturbs a `manual`
-      // tag on the same message (that link, if any, is source='manual').
-      if (up.inserted && ruleLabels.length) {
-        for (const labelId of matchingLabelIds(ruleLabels, m)) {
-          await dbRun(
-            // RETURNING is explicit so PostgresAdapter.run() does NOT auto-append
-            // `RETURNING id` — this join table has a composite PK and no `id`
-            // column, so that append throws "column id does not exist".
-            `INSERT INTO mail_message_labels (message_id, label_id, source)
-             VALUES (?, ?, 'rule')
-             ON CONFLICT (message_id, label_id) DO NOTHING
-             RETURNING message_id`,
-            [up.id, labelId]
-          );
-          labeled += 1;
-        }
-      }
-    }
-  }
-
-  return success(res, { synced, folder, linked, labeled });
 });
 
 // ─── POST /spaces/:spaceId/mail/send ────────────────────────────────

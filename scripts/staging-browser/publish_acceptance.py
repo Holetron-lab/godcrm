@@ -7,7 +7,8 @@ from core import ETC, STATE, SUITES, artifact, canonical, digest, exact, match, 
 from runtime import actual_pins
 
 SUITE_KINDS = {'computed-contrast-v1': 'contrast', 'axe-v1': 'axe',
-               'trace-metrics-v1': 'metrics', 'clipboard-v1': 'clipboard'}
+               'trace-metrics-v1': 'metrics', 'clipboard-v1': 'clipboard',
+               'table-sorting-v1': 'table_sorting'}
 
 
 def suite_evidence(value, observed):
@@ -19,7 +20,7 @@ def suite_evidence(value, observed):
             or value['finished_at'] - value['started_at'] > 310):
         raise ValueError('qualification_stale')
     match(value['candidate_sha'], '[a-f0-9]{40}')
-    if len(value['suites']) != 4 or {r['suite_id'] for r in value['suites']} != set(SUITES):
+    if len(value['suites']) != len(SUITES) or {r['suite_id'] for r in value['suites']} != set(SUITES):
         raise ValueError('suite_coverage')
     for run in value['suites']:
         exact(run, {'suite_id', 'result', 'artifacts', 'attestation', 'cleaned'})

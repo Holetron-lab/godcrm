@@ -8,6 +8,8 @@
 export interface InboxConversation {
   settings?: { description?: string; icon?: string } | string | null;
   id: number;
+  space_id?: number | null;
+  space_name?: string | null;
   title: string | null;
   type: string;
   agent_id?: number;

@@ -19,8 +19,10 @@ export type ConnectorStatus =
 export interface CatalogueField {
   key: string;
   label: string;
-  type: string; // text | password | url | scopes | ...
+  type: string; // text | password | url | select | scopes | ...
   required: boolean;
+  default?: string;
+  options?: CatalogueScopeChoice[];
 }
 
 export interface CatalogueScopeChoice {
@@ -125,14 +127,28 @@ export interface StartOAuthBody {
 
 export interface McpTool {
   name: string;
+  public_name?: string;
+  upstream_name?: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean; [key: string]: unknown };
+  definition_hash?: string;
+  approved_definition_hash?: string | null;
+  discovery_state?: 'active' | 'removed';
+  diff_state?: 'new' | 'changed' | 'unchanged' | 'removed';
 }
+
+export const googleWorkspaceProducts = [
+  'gmail', 'drive', 'docs', 'sheets', 'slides', 'calendar', 'chat', 'tasks', 'people',
+] as const;
+export type GoogleWorkspaceProduct = typeof googleWorkspaceProducts[number];
 
 export interface CreateMcpBody {
   type_slug: string;
   display_name: string;
   fields?: { url: string; bearer_token?: string };
+  product?: GoogleWorkspaceProduct;
+  source_connector_id?: number;
   allowed_tools?: string[];
 }
 
@@ -223,6 +239,13 @@ export const connectorsApi = {
     return r.data.connector;
   },
 
+  async setGoogleWorkspaceMode(spaceId: number, id: number, mode: 'readonly' | 'interactive'): Promise<SpaceConnector> {
+    const r = await apiClient.patch<SuccessEnvelope<{ connector: SpaceConnector }>>(
+      `/spaces/${spaceId}/connectors/${id}`, { mode }
+    );
+    return r.data.connector;
+  },
+
   async setEnabled(spaceId: number, id: number, enabled: boolean): Promise<SpaceConnector> {
     const r = await apiClient.patch<SuccessEnvelope<{ connector: SpaceConnector }>>(
       `/spaces/${spaceId}/connectors/${id}`, { enabled }
@@ -242,6 +265,19 @@ export const connectorsApi = {
     const r = await apiClient.post<SuccessEnvelope<{ connector: SpaceConnector; check: ConnectorCheck }>>(
       `/spaces/${spaceId}/connectors/${id}/test`
     );
+    return r.data;
+  },
+
+  async setupVk(spaceId: number, id: number, body: { provision: boolean }): Promise<{
+    callback_url: string | null;
+    transport: 'callback' | 'longpoll';
+    callback_server_id: number | null;
+  }> {
+    const r = await apiClient.post<SuccessEnvelope<{
+      callback_url: string | null;
+      transport: 'callback' | 'longpoll';
+      callback_server_id: number | null;
+    }>>(`/spaces/${spaceId}/vk/connectors/${id}/setup`, body);
     return r.data;
   },
 

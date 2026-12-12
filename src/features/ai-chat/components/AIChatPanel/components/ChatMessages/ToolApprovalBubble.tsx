@@ -19,6 +19,17 @@ import { apiClient } from '@/shared/utils/apiClient';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'timeout';
 
+export interface GoogleElicitationForm {
+  message: string;
+  requestedSchema: {
+    type: string;
+    properties: {
+      approval_choice: { title?: string; enum: string[]; enumNames?: string[] };
+    };
+    required?: string[];
+  };
+}
+
 export interface ToolApprovalBubbleProps {
   toolName: string;
   args: Record<string, unknown>;
@@ -28,6 +39,8 @@ export interface ToolApprovalBubbleProps {
   timeoutSeconds?: number;
   approvedBy?: string;
   approvedAt?: string;
+  googleWrite?: boolean;
+  googleElicitation?: GoogleElicitationForm;
   onApprove?: (messageId: number, alwaysAllow?: boolean) => void;
   onReject?: (messageId: number) => void;
 }
@@ -88,6 +101,8 @@ export const ToolApprovalBubble: React.FC<ToolApprovalBubbleProps> = ({
   timeoutSeconds = 300,
   approvedBy,
   approvedAt,
+  googleWrite = false,
+  googleElicitation,
   onApprove,
   onReject,
 }) => {
@@ -139,13 +154,16 @@ export const ToolApprovalBubble: React.FC<ToolApprovalBubbleProps> = ({
 
   // ── API handlers ─────────────────────────────────────────────────────────
 
-  const handleApprove = useCallback(async (alwaysAllow: boolean) => {
+  const handleApprove = useCallback(async (
+    alwaysAllow: boolean,
+    elicitationResponse?: { action: 'accept' | 'decline' | 'cancel'; content?: Record<string, unknown> },
+  ) => {
     if (isSubmitting || status !== 'pending') return;
     setIsSubmitting(true);
     try {
       await apiClient.post(
         `/chat/conversations/${conversationId}/tools/${messageId}/approve`,
-        { alwaysAllow },
+        { alwaysAllow, ...(elicitationResponse ? { elicitationResponse } : {}) },
       );
       setStatus('approved');
       setLocalApprovedAt(new Date().toISOString());
@@ -163,6 +181,7 @@ export const ToolApprovalBubble: React.FC<ToolApprovalBubbleProps> = ({
     try {
       await apiClient.post(
         `/chat/conversations/${conversationId}/tools/${messageId}/reject`,
+        googleElicitation ? { elicitationResponse: { action: 'cancel' } } : undefined,
       );
       setStatus('rejected');
       onReject?.(messageId);
@@ -171,7 +190,7 @@ export const ToolApprovalBubble: React.FC<ToolApprovalBubbleProps> = ({
     } finally {
       setIsSubmitting(false);
     }
-  }, [isSubmitting, status, conversationId, messageId, onReject]);
+  }, [isSubmitting, status, conversationId, messageId, onReject, googleElicitation]);
 
   // ── Styling ──────────────────────────────────────────────────────────────
   const styles = STATUS_STYLES[status];
@@ -301,6 +320,13 @@ export const ToolApprovalBubble: React.FC<ToolApprovalBubbleProps> = ({
         </div>
       )}
 
+      {googleElicitation && <div className="mb-3 space-y-1 text-sm text-[var(--text-secondary)]">
+        <p>{googleElicitation.message}</p>
+        {googleElicitation.requestedSchema.properties.approval_choice.title && <p className="font-medium text-[var(--text-primary)]">
+          {googleElicitation.requestedSchema.properties.approval_choice.title}
+        </p>}
+      </div>}
+
       {/* Warning for dangerous tools */}
       <div className="flex items-start gap-1.5 mb-3 text-[11px] text-yellow-500/70">
         <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
@@ -308,43 +334,73 @@ export const ToolApprovalBubble: React.FC<ToolApprovalBubbleProps> = ({
       </div>
 
       {/* Action buttons */}
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => handleApprove(false)}
-          disabled={isSubmitting}
-          className={cn(
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
-            'bg-green-600 hover:bg-green-500 text-white',
-            isSubmitting && 'opacity-50 cursor-not-allowed',
-          )}
-        >
-          <Check className="w-3.5 h-3.5" />
-          {t('aiChat.ui.allow')}</button>
+      <div className="flex flex-wrap items-center gap-2">
+        {googleElicitation ? <>
+          {googleElicitation.requestedSchema.properties.approval_choice.enum.map((choice, index) => <button
+            key={choice}
+            type="button"
+            onClick={() => handleApprove(false, { action: 'accept', content: { approval_choice: choice } })}
+            disabled={isSubmitting}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              choice === 'DENY_ONCE' ? 'bg-red-600 hover:bg-red-500 text-white' : 'bg-green-600 hover:bg-green-500 text-white',
+              isSubmitting && 'opacity-50 cursor-not-allowed',
+            )}
+          >
+            {choice === 'DENY_ONCE' ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+            {googleElicitation.requestedSchema.properties.approval_choice.enumNames?.[index] || choice}
+          </button>)}
+          <button
+            type="button"
+            onClick={handleReject}
+            disabled={isSubmitting}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              'bg-gray-600 hover:bg-gray-500 text-white',
+              isSubmitting && 'opacity-50 cursor-not-allowed',
+            )}
+          >
+            <X className="w-3.5 h-3.5" />
+            {t('aiChat.ui.cancel')}
+          </button>
+        </> : <>
+          <button
+            onClick={() => handleApprove(false)}
+            disabled={isSubmitting}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              'bg-green-600 hover:bg-green-500 text-white',
+              isSubmitting && 'opacity-50 cursor-not-allowed',
+            )}
+          >
+            <Check className="w-3.5 h-3.5" />
+            {t('aiChat.ui.allow')}</button>
 
-        <button
-          onClick={handleReject}
-          disabled={isSubmitting}
-          className={cn(
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
-            'bg-red-600 hover:bg-red-500 text-white',
-            isSubmitting && 'opacity-50 cursor-not-allowed',
-          )}
-        >
-          <X className="w-3.5 h-3.5" />
-          {t('aiChat.ui.deny')}</button>
+          <button
+            onClick={handleReject}
+            disabled={isSubmitting}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              'bg-red-600 hover:bg-red-500 text-white',
+              isSubmitting && 'opacity-50 cursor-not-allowed',
+            )}
+          >
+            <X className="w-3.5 h-3.5" />
+            {t('aiChat.ui.deny')}</button>
 
-        <button
-          onClick={() => handleApprove(true)}
-          disabled={isSubmitting}
-          className={cn(
-            'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
-            'bg-yellow-600/80 hover:bg-yellow-500/80 text-white',
-            isSubmitting && 'opacity-50 cursor-not-allowed',
-          )}
-          title={t('aiChat.ui.alwaysAllowHint')}
-        >
-          <Unlock className="w-3.5 h-3.5" />
-          {t('aiChat.ui.alwaysAllow')}</button>
+          {!googleWrite && <button
+            onClick={() => handleApprove(true)}
+            disabled={isSubmitting}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+              'bg-yellow-600/80 hover:bg-yellow-500/80 text-white',
+              isSubmitting && 'opacity-50 cursor-not-allowed',
+            )}
+            title={t('aiChat.ui.alwaysAllowHint')}
+          >
+            <Unlock className="w-3.5 h-3.5" />
+            {t('aiChat.ui.alwaysAllow')}</button>}
+        </>}
       </div>
     </div>
   );

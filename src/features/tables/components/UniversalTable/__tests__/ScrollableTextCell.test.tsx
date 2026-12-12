@@ -22,6 +22,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('hides the scroll control when content fits, including an exact fit', () => {
   render(<ScrollableTextCell height={120}>Short text</ScrollableTextCell>);
+  act(() => resize());
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
   contentHeight = viewportHeight;
   act(() => resize());
@@ -31,6 +32,8 @@ it('hides the scroll control when content fits, including an exact fit', () => {
 it('updates the control when content or the viewport changes and disconnects on unmount', () => {
   contentHeight = 300;
   const { unmount } = render(<ScrollableTextCell height={120}>Long text</ScrollableTextCell>);
+  // ResizeObserver delivers its first measurement after layout in the browser.
+  act(() => resize());
   expect(screen.getByRole('button')).toBeInTheDocument();
   viewportHeight = 320;
   act(() => resize());

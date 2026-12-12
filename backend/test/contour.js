@@ -6,13 +6,14 @@
 // exactly the failure mode this is meant to close.
 //
 // Applied with hard override precedence by ./env.js, so a test run lands on
-// the same contour on .128, .72 and CI no matter what the ambient shell
-// exports. The only values a run takes from the box-local .env are the ones
-// listed in SECRET_KEYS in ./env.js (POSTGRES_PASSWORD and friends).
+// the same contour on staging and CI no matter what the ambient shell exports.
+// The only values a run takes from the box-local .env are the ones listed in
+// SECRET_KEYS in ./env.js (POSTGRES_PASSWORD and friends). DB-backed tests are
+// forbidden on Ring 0 even though this module can describe a local test DB.
 //
-// Every box that runs tests needs a local `godcrm_test` database:
-//   .72   — created/refreshed by `make sync-db`
-//   .128  — local copy, refreshed by `make sync-db-local`
+// Test database endpoints:
+//   .205  — dedicated PostgreSQL 19 test cluster :5434, via scripts/dev-test.sh
+//   CI    — local godcrm_test on the default :5432
 //
 // Do not put a real key here. If a suite needs one, read it through
 // getSecret() and let it fall back, or stub it inside the suite.
@@ -26,7 +27,8 @@ export const TEST_CONTOUR = {
   AGENT_PERMS_FAIL_CLOSED: '0',
 
   POSTGRES_HOST: '127.0.0.1',
-  POSTGRES_PORT: '5432',
+  // Set only by the staging runner. Host, database and user remain pinned.
+  POSTGRES_PORT: process.env.GODCRM_TEST_POSTGRES_PORT || '5432',
   POSTGRES_DB: 'godcrm_test',
   POSTGRES_USER: 'godcrm',
 

@@ -150,9 +150,9 @@ export const FileCell = ({ value, rawMode, tableId, rowId, columnId, onUpdate, e
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fileConfig = config?.file;
-  const hasUploadPath = Boolean(fileConfig?.prefix);
   const hasScope = Number.isSafeInteger(tableId) && Number(tableId) > 0 && Boolean(rowId && columnId);
-  const isInteractive = !readOnly && !publicReadOnly && hasUploadPath && hasScope && Boolean(onUpdate);
+  const hasUploadPath = hasScope || Boolean(fileConfig?.prefix);
+  const isInteractive = !readOnly && !publicReadOnly && !fileConfig?.formula && hasScope && Boolean(onUpdate);
   
   // If formula is set, compute the value from it
   const computedValue = fileConfig?.formula 
@@ -182,6 +182,9 @@ export const FileCell = ({ value, rawMode, tableId, rowId, columnId, onUpdate, e
       
       // Format URLs according to saveFormat and apply prefix/suffix with formula support
       const newUrls = uploadedFiles.map(f => {
+        // A scoped upload needs no external prefix. Keep its resolvable server
+        // URL even when an existing column asks to save external filenames.
+        if (!fileConfig?.prefix) return f.url;
         const formatted = formatFileUrl(f.url, fileConfig?.saveFormat);
         return applyPrefixSuffix(formatted, fileConfig?.prefix, fileConfig?.suffix, rowData);
       });

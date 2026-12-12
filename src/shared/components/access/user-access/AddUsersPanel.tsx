@@ -79,7 +79,7 @@ export const AddUsersPanel = ({
   return (
     <div style={{ boxShadow: 'inset 3px 0 0 var(--accent-primary)' }} className="col-span-full p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--accent-primary)] space-y-4">
       <div className="flex items-center justify-between">
-        <h5 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+        <h4 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
           <UserPlus className="w-4 h-4 text-[var(--accent-primary)]" />
           {t('Добавить пользователей', 'Add users')}
           {selectedUsersToAdd.length > 0 && (
@@ -87,7 +87,7 @@ export const AddUsersPanel = ({
               {selectedUsersToAdd.length}
             </span>
           )}
-        </h5>
+        </h4>
         <button
           type="button"
           onClick={onCancel}

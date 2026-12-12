@@ -68,9 +68,10 @@ export interface AllTablesData {
  * Hook to load ALL tables accessible to the user, grouped by space and project.
  * Used for relation column configuration to allow cross-project relations.
  */
-export function useAllTables() {
+export function useAllTables(enabled = true) {
   return useQuery({
     queryKey: ['all-tables-grouped'],
+    enabled,
     queryFn: async () => {
       // Fetch all spaces first
       const spacesResponse = await apiClient.request<{ data: Space[] }>('/spaces');

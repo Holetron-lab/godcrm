@@ -18,6 +18,7 @@ import { renderWithProviders as render } from '@/tests/renderWithProviders';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ContactsList } from '../ContactsList.v3';
 import { AIAgent } from '../../types';
+import { apiClient } from '@/shared/utils/apiClient';
 
 // Mock apiClient - data must be inline in factory
 vi.mock('@/shared/utils/apiClient', () => ({
@@ -119,6 +120,20 @@ describe('ContactsList v3', () => {
   });
 
   describe('Contacts Tab', () => {
+    it('loads users from the provided space users table', async () => {
+      renderWithProviders(
+        <ContactsList
+          agents={mockAgents}
+          onSelectAgent={mockOnSelectAgent}
+          spaceId={37}
+        />
+      );
+
+      await waitFor(() => {
+        expect(apiClient.get).toHaveBeenCalledWith('/access/space/37/available-users');
+      });
+    });
+
     it('shows all users by default', async () => {
       renderWithProviders(
         <ContactsList

@@ -4,6 +4,8 @@ import crypto from 'crypto';
 import { dbAll, dbRun, dbGet } from '../../database/connection.js';
 import scheduleTriggerService from '../../services/ScheduleTriggerService.js';
 import { executeDevReport } from '../../services/schedule-trigger/action-executors.js';
+import { executeMarketingSync } from '../../services/marketing-sync/index.js';
+import { hasPermission } from '../../services/EffectiveRoleService.js';
 
 const router = express.Router();
 
@@ -558,6 +560,21 @@ router.post('/:id/execute', async (req, res) => {
       case 'dev_report':
         result = await executeDevReport(actionConfig, rowData || {});
         break;
+      case 'marketing_sync': {
+        const scope = await dbGet(
+          `SELECT p.space_id
+             FROM universal_tables t
+             JOIN projects p ON p.id = t.project_id
+            WHERE t.id = ? AND p.id = ?`,
+          [automation.table_id, project_id],
+        );
+        if (!scope) return res.status(404).json({ error: 'Marketing sync scope not found' });
+        if (!await hasPermission(req.user?.id, 'admin', { spaceId: scope.space_id })) {
+          return res.status(403).json({ error: 'Space owner or admin required' });
+        }
+        result = await executeMarketingSync(actionConfig, { spaceId: scope.space_id });
+        break;
+      }
       default:
         result = { success: false, error: 'Unknown action type: ' + automation.action_type };
     }

@@ -13,35 +13,21 @@
 // runs inside tableRowMutateController.js after the tickets row has been
 // committed.
 
-import { dbGet, dbAll, dbRun, sqlNow } from '../../database/connection.js';
+import { dbAll, dbRun, sqlNow } from '../../database/connection.js';
 import { generateBaseId } from '../../utils/baseId.js';
 import { apiLogger } from '../../utils/logger.js';
 import { maybeTransitionDocumentStatus } from './releaseGate.js';
+import { findBddRow, getBddTableId, getBddTableIds } from './tableResolver.js';
 
 // Hard-pinned to the Development space tickets table (see CLAUDE.md table
 // registry). If/when tickets live in multiple spaces, resolve dynamically
 // by checking the table's state-column FK to 1706.
 const TICKETS_TABLE_ID = 1708;
 const DONE_STATE_ID = 24278; // Ticket States row 24278 "done" (is_final=true)
-const BDD_SPACE_ID = 11;
-
-const tableIdCache = new Map();
-async function bddTableId(name) {
-  if (tableIdCache.has(name)) return tableIdCache.get(name);
-  const row = await dbGet(`
-    SELECT ut.id
-    FROM universal_tables ut
-    JOIN projects p ON p.id = ut.project_id
-    WHERE p.space_id = ? AND ut.name = ?
-    LIMIT 1
-  `, [BDD_SPACE_ID, name]);
-  if (row?.id) tableIdCache.set(name, row.id);
-  return row?.id || null;
-}
 
 async function findLinkedCriteriaForTicket(ticketId) {
-  const linksTid = await bddTableId('bdd_links');
-  if (!linksTid) return [];
+  const linksTableIds = await getBddTableIds('bdd_links');
+  if (!linksTableIds.length) return [];
   // bdd_links stores (from_kind, from_id) ↔ (to_kind, to_id). We accept both
   // orientations — the convention is `from=criterion, to=ticket` but
   // defensive lookup catches legacy rows.
@@ -53,13 +39,13 @@ async function findLinkedCriteriaForTicket(ticketId) {
       END AS crit_id,
       data->>'relation' AS relation
     FROM table_rows
-    WHERE table_id = ?
+    WHERE table_id = ANY(?::bigint[])
       AND (
         (data->>'from_kind' = 'criterion' AND data->>'to_kind'   = 'ticket' AND data->>'to_id'   = ?)
         OR
         (data->>'to_kind'   = 'criterion' AND data->>'from_kind' = 'ticket' AND data->>'from_id' = ?)
       )
-  `, [linksTid, String(ticketId), String(ticketId)]);
+  `, [linksTableIds, String(ticketId), String(ticketId)]);
   const ids = rows
     .map(r => Number(r.crit_id))
     .filter(n => Number.isFinite(n) && n > 0);
@@ -67,16 +53,10 @@ async function findLinkedCriteriaForTicket(ticketId) {
 }
 
 async function regressCriterion(critId, ticketId) {
-  const critTid = await bddTableId('bdd_criteria');
-  if (!critTid) return { skipped: 'no bdd_criteria table' };
-
-  const crit = await dbGet(
-    `SELECT id, data FROM table_rows WHERE table_id = ? AND id = ?`,
-    [critTid, critId]
-  );
+  const crit = await findBddRow('bdd_criteria', critId);
   if (!crit) return { skipped: 'criterion row not found' };
 
-  const data = typeof crit.data === 'string' ? JSON.parse(crit.data) : (crit.data || {});
+  const data = crit.data;
   // AC §1 — only regress criteria that were actually verified. Pending /
   // failed / orphaned are left alone; reopening a ticket linked to an
   // unverified criterion is a no-op.
@@ -93,10 +73,10 @@ async function regressCriterion(critId, ticketId) {
      SET data = COALESCE(data,'{}'::jsonb) || ?::jsonb,
          updated_at = ${sqlNow()}
      WHERE table_id = ? AND id = ?`,
-    [JSON.stringify(patch), critTid, critId]
+    [JSON.stringify(patch), crit.table_id, critId]
   );
 
-  const auditTid = await bddTableId('bdd_audit_log');
+  const auditTid = await getBddTableId('bdd_audit_log', crit.space_id);
   if (auditTid) {
     await dbRun(
       `INSERT INTO table_rows (table_id, base_id, data, created_at, updated_at)

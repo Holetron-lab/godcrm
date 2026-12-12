@@ -23,9 +23,9 @@ export const OPS_TOOLS = [
       name,
       description: name === 'ops_browser_preflight'
         ? 'Check authenticated staging-browser capability without launching a browser. Server resolves job, identity, worktree, SHA, grant and pins. Returns ALLOW or DENY/BLOCKED; ALLOW does not grant future execution.'
-        : 'Run one registered read-only staging inspection suite under the current job grant. Deadline 180s (server maximum 300s), cleanup <=10s. Returns sanitized aggregates and artifact descriptors; no arbitrary URL, script, credentials or paths.',
+        : 'Run one registered staging suite under the current job grant. Inspection suites are read-only; table-sorting-v1 writes only its server-owned disposable fixture. Deadline 180s (server maximum 300s), cleanup <=10s. Returns sanitized aggregates and artifact descriptors; no arbitrary URL, script, credentials or paths.',
       parameters: { type: 'object', additionalProperties: false,
-        properties: { suite_id: { type: 'string', enum: ['computed-contrast-v1', 'axe-v1', 'trace-metrics-v1', 'clipboard-v1'] } },
+        properties: { suite_id: { type: 'string', enum: ['computed-contrast-v1', 'axe-v1', 'trace-metrics-v1', 'clipboard-v1', 'table-sorting-v1'] } },
         required: ['suite_id'],
       },
     },

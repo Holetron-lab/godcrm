@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { COLUMN_TYPE_ALIASES } from '../../../../../../shared/column-types.js';
 import type { ColumnModel } from '@/features/tables/types/table.types';
 import { renderCellValue } from '../renderCellValue';
@@ -22,7 +23,12 @@ describe('column type reader compatibility', () => {
     renderWithProviders(<ColumnSettingsDrawer column={createMockColumn({ type: type as ColumnModel['type'] })}
       open onOpenChange={vi.fn()} onSave={vi.fn()} />);
     await openTab(TABS.TYPE);
-    expect(screen.getByRole('heading', { name: /Настройки пользователя/ })).toBeVisible();
+    expect(screen.getByRole('heading', { name: /User settings|Настройки пользователя/ })).toBeVisible();
+    const typePicker = screen.getByRole('combobox', { name: /Column type|Тип столбца/ });
+    expect(typePicker).toHaveTextContent(/User|Пользователь/);
+    await userEvent.click(typePicker);
+    expect(screen.getAllByRole('option', { name: /^(User|Пользователь)$/ })).toHaveLength(1);
+    expect(screen.queryByRole('option', { name: /^(Person|person|user)$/ })).not.toBeInTheDocument();
   });
 
   it.each(['checkbox', 'boolean'])('opens checkbox settings for persisted %s', async type => {

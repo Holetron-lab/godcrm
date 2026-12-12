@@ -197,6 +197,9 @@ export const AGENT_TOOLS = [
   // === TELEGRAM TOOLS ===
   t('send_telegram_message'),
 
+  // === MAIL TOOLS ===
+  t('sync_mail'),
+
   // === Printer / 3D Printing Tools ===
   t('printer_status'),
   t('printer_files'),
@@ -216,7 +219,9 @@ export const AGENT_TOOLS = [
   // === ADR-0028 Phase 4 — connector-backed tools ===
   t('figma_get_file'),
   t('slack_post_message'),
+  t('telegram_send_message'),
   t('github_get_user'),
+  t('level_admin_request'),
 
   // === ADR-164 Phase 2 — agent passport lifecycle ===
   t('issue_passport'),
@@ -232,5 +237,11 @@ export const AGENT_TOOLS = [
   t('project_csv'),
   t('midjourney_image_generate'),
   t('midjourney_check_task'),
+
+  // === ADR-0028-B WP0 — native Google analytics ===
+  t('google_analytics_list_accounts'),
+  t('google_analytics_run_report'),
+  t('google_search_console_list_sites'),
+  t('google_search_console_query'),
   ...(process.env.CODEMODE_ENABLED === 'true' ? CODEMODE_TOOLS : []),
 ];

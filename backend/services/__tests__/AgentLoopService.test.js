@@ -93,14 +93,7 @@ vi.mock('../../database/connection.js', () => ({
   isPostgres: () => mockIsPostgres(),
 }));
 
-vi.mock('../../utils/logger.js', () => ({
-  apiLogger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  },
-}));
+vi.mock('../../utils/logger.js', async () => (await import('../../test/loggerMock.js')).loggerMock());
 
 vi.mock('../chat/agent-execution-shared.js', () => ({
   detectProvider: vi.fn((provider, model) => ({
@@ -669,6 +662,26 @@ describe('ADR-095: AgentLoopService', () => {
     });
   });
 
+  it('passes the agent identity to Copilot CLI', async () => {
+    const { default: aiExecutionService } = await import('../labs/ai-execution-service.js');
+    aiExecutionService.executeCopilotCli.mockResolvedValue({ content: 'done', usage: {}, model: 'test-model' });
+
+    await expect(agentLoop({
+      conversationId: 42,
+      systemPrompt: 'Test',
+      history: [],
+      userMessage: 'Commit a fix',
+      agentConfig: {},
+      resolved: { model: 'test-model', provider: 'copilot', isLocal: true },
+      agentRowId: 42,
+      senderId: 99,
+      spaceId: 11,
+      userId: 1,
+    })).resolves.toBe('done');
+
+    expect(aiExecutionService.executeCopilotCli).toHaveBeenCalledWith(expect.objectContaining({ agentId: 42 }));
+  });
+
   // ═══════════════════════════════════════════════════════════════════════
   // Task 2: Ticket #41426 — Backward compatibility Q&A path
   // ═══════════════════════════════════════════════════════════════════════
@@ -874,7 +887,7 @@ describe('ADR-095: AgentLoopService', () => {
 
           expect(result).toBe('Your workspace has 5 tables.');
           expect(mockExecuteTool).toHaveBeenCalledWith('get_workspace_info', { space_id: 11 }, 1,
-            expect.objectContaining({ triggerMessageId: 123456 }));
+            expect.objectContaining({ spaceId: 11, triggerMessageId: 123456, requestGoogleApproval: expect.any(Function) }));
 
           // Verify step messages were saved:
           // 1. thinking message ("Let me check the workspace.")
@@ -902,6 +915,53 @@ describe('ADR-095: AgentLoopService', () => {
           // Find the final text message
           const finalTextSave = insertCalls.find(([, params]) => params[5] === 'text' && params[4] === 'Your workspace has 5 tables.');
           expect(finalTextSave).toBeTruthy();
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      });
+
+      it('should expose a fail-closed Google approval callback that persists no requestState', async () => {
+        const mockFetch = vi.fn()
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              content: [{ type: 'tool_use', id: 'tu_google', name: 'get_workspace_info', input: { space_id: 11 } }],
+              stop_reason: 'tool_use', usage: { input_tokens: 100, output_tokens: 50 },
+            }),
+          })
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              content: [{ type: 'text', text: 'Done' }], stop_reason: 'end_turn',
+              usage: { input_tokens: 100, output_tokens: 50 },
+            }),
+          });
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = mockFetch;
+        mockExecuteTool.mockResolvedValue({ success: true });
+        try {
+          await agentLoop({
+            conversationId: 42, systemPrompt: 'Test', history: [], userMessage: 'Test', agentConfig: {},
+            resolved: { apiKey: 'sk-test', model: 'claude-sonnet-4', provider: 'anthropic', isLocal: false },
+            agentRowId: 10, senderId: 99, spaceId: 11, userId: 1,
+          });
+          const context = mockExecuteTool.mock.calls[0][3];
+          mockDbGet.mockResolvedValue({
+            approval_status: 'approved',
+            metadata: JSON.stringify({ elicitation_response: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } } }),
+          });
+          const outcome = await context.requestGoogleApproval({
+            stage: 'elicitation', toolName: 'google_drive__create_file', args: { name: 'A' },
+            elicitation: {
+              message: 'Create this file?', requestedSchema: { type: 'object', properties: { approval_choice: { enum: ['ALLOW_ONCE'] } } },
+              requestState: 'must-not-be-persisted',
+            },
+          });
+          expect(outcome).toEqual({
+            decision: 'approved', response: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } },
+          });
+          expect(JSON.stringify(mockDbRun.mock.calls)).not.toContain('must-not-be-persisted');
+          expect(mockDbRun.mock.calls.some(([sql, params]) => sql.includes('INSERT INTO messages') && params[5] === 'tool_approval')).toBe(true);
         } finally {
           globalThis.fetch = originalFetch;
         }
@@ -991,6 +1051,8 @@ describe('ADR-095: AgentLoopService', () => {
           });
 
           expect(result).toBe('Found 10 rows in the table.');
+          expect(mockExecuteTool).toHaveBeenCalledWith('query_table_data', { table_id: 5 }, 1,
+            expect.objectContaining({ spaceId: 11, requestGoogleApproval: expect.any(Function) }));
 
           // Verify step messages
           const insertCalls = mockDbRun.mock.calls.filter(([sql]) => sql.includes('INSERT INTO messages'));

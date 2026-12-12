@@ -1,6 +1,7 @@
 import { useRequestedFocus } from '@/shared/hooks/useRequestedFocus';
 import { useWorkspaceUsers } from '@/features/users/hooks/useWorkspaceUsers';
 import { useIsPublicReadOnly } from '@/features/public/PublicViewContext';
+import { useActiveSpaceId } from '@/features/spaces/store/spacesStore';
 import { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import * as Popover from '@radix-ui/react-popover';
@@ -20,6 +21,7 @@ export function ExpandableCard({
   cardTitleColumn,
   cardSubtitleColumn,
   assigneeColumn,
+  spaceId,
   scheduledDateColumn,
   dueDateColumn,
   colorColumn,
@@ -156,9 +158,10 @@ export function ExpandableCard({
     ? assignedColInfo.config.relation.tableId
     : assignedColInfo?.config?.relatedTableId || (assignedColInfo?.type === 'relation' ? assignedColInfo.config?.tableId : undefined);
   const publicReadOnly = useIsPublicReadOnly();
+  const activeSpaceId = useActiveSpaceId();
   const systemAssignee = ['user', 'person', 'text'].includes(assignedColInfo?.type || '') && !assignedRelTableId && !assignedColInfo?.config?.options?.length &&
     (!assignedColInfo?.config?.person?.source || assignedColInfo.config.person.source === 'system');
-  const users = useWorkspaceUsers(Boolean(systemAssignee && !publicReadOnly));
+  const users = useWorkspaceUsers(Boolean(systemAssignee && !publicReadOnly), spaceId ?? activeSpaceId ?? undefined);
   const allAssignedOptions = assignedRelTableId && relationData
     ? Array.from(relationData.get(String(assignedRelTableId))?.entries() || []).map(([value, opt]) => ({ value, label: opt.label, color: opt.color }))
     : systemAssignee && !publicReadOnly
@@ -596,7 +599,7 @@ export function ExpandableCard({
             </div>
           ) : (
             <button type="button"
-              className={`text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap cursor-text hover:bg-[var(--bg-tertiary)]/50 rounded px-1 -mx-1 py-0.5 transition ${isExpanded ? '' : 'line-clamp-3'}`}
+              className={`w-full text-left text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words cursor-text hover:bg-[var(--bg-tertiary)]/50 rounded px-1 -mx-1 py-0.5 transition ${isExpanded ? '' : 'line-clamp-3'}`}
               onClick={() => handleStartEdit(cardSubtitleColumn || 'description', description)}
             >
               {String(description)}

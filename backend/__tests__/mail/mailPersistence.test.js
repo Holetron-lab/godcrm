@@ -65,11 +65,15 @@ it('syncs bytes once, preserves a local move on resync, and deletes folders with
     from_name: 'Sender', from_address: 'a@example.com', to_addresses: ['me@example.com'], subject: 'Invoice',
     preview: '', body_text: 'invoice', body_html: null, date: new Date(), is_read: false,
     attachments: [{ filename: 'invoice.pdf', contentType: 'application/pdf', content: Buffer.from('invoice') }] }]);
-  expect((await call('post', 'sync')).data.synced).toBe(1);
+  const firstSync = await call('post', 'sync');
+  expect(firstSync.data.synced).toBe(1);
   const row = await tx('mail_messages').first();
+  expect(firstSync.data.mapping).toEqual([{ external_id: '<in@example.com>', internal_id: Number(row.id), inserted: true }]);
   const folder = (await call('post', 'folders', { name: 'Clients' })).data.folder;
   expect((await call('patch', 'messages/:msgId', { folder: folder.id }, { msgId: String(row.id) })).status).toBe(200);
-  expect((await call('post', 'sync')).data.synced).toBe(1);
+  const resync = await call('post', 'sync');
+  expect(resync.data.synced).toBe(1);
+  expect(resync.data.mapping).toEqual([{ external_id: '<in@example.com>', internal_id: Number(row.id), inserted: false }]);
   expect(await tx('mail_messages').select('folder')).toEqual([{ folder: folder.id }]);
   expect((await tx('files').count('* as n'))[0].n).toBe('1');
   const file = await tx('files').first();

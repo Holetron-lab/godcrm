@@ -29,6 +29,7 @@ interface MentionDirectoryUser {
 }
 
 interface UseDataQueriesParams {
+  panelVisible?: boolean;
   activePanel: PanelTab;
   effectiveSpaceId: number | undefined;
   showAllContacts: boolean;
@@ -48,6 +49,7 @@ interface UseDataQueriesParams {
   inboxSortBy: 'created' | 'updated';
   inboxSortDir: 'asc' | 'desc';
   inboxUnreadOnly: boolean;
+  inboxSpaceOnly?: boolean;
   inboxUserFilter: string[];
   inboxParticipantMode: 'any' | 'all';
   /** When true (panel docked to the side), task list pre-fetches a bigger
@@ -58,6 +60,7 @@ interface UseDataQueriesParams {
 export function useDataQueries(params: UseDataQueriesParams) {
   const { t } = useLanguage();
   const {
+    panelVisible = true,
     activePanel,
     effectiveSpaceId,
     showAllContacts,
@@ -76,12 +79,13 @@ export function useDataQueries(params: UseDataQueriesParams) {
     inboxSortBy,
     inboxSortDir,
     inboxUnreadOnly,
+    inboxSpaceOnly = false,
     inboxUserFilter,
     inboxParticipantMode,
     isWideMode,
   } = params;
 
-  const { data: allTablesDataMain } = useAllTables();
+  const { data: allTablesDataMain } = useAllTables(panelVisible);
 
   // Fetch users for contacts - space members or all
   const { data: spaceUsers = [], isLoading: isLoadingSpaceUsers } = useQuery({
@@ -146,11 +150,12 @@ export function useDataQueries(params: UseDataQueriesParams) {
     hasNextPage: hasNextInboxPage,
     isFetchingNextPage: isFetchingNextInboxPage,
   } = useInfiniteQuery({
-    queryKey: ['inbox-conversations', inboxSearch, inboxAgentFilter, inboxUserFilter, inboxParticipantMode, inboxDateFrom, inboxDateTo, inboxSortBy, inboxSortDir, inboxUnreadOnly],
+    queryKey: ['inbox-conversations', inboxSearch, inboxAgentFilter, inboxUserFilter, inboxParticipantMode, inboxDateFrom, inboxDateTo, inboxSortBy, inboxSortDir, inboxUnreadOnly, inboxSpaceOnly ? effectiveSpaceId : null],
     queryFn: async ({ pageParam = 0 }) => {
       const qp = new URLSearchParams();
       if (inboxSearch) qp.set('search', inboxSearch);
       if (inboxAgentFilter) qp.set('agent_id', inboxAgentFilter);
+      if (inboxSpaceOnly && effectiveSpaceId) qp.set('space_id', String(effectiveSpaceId));
       if (inboxUserFilter.length > 0) {
         qp.set('participant_id', inboxUserFilter.join(','));
         if (inboxParticipantMode === 'all') qp.set('participant_mode', 'all');
@@ -325,7 +330,7 @@ export function useDataQueries(params: UseDataQueriesParams) {
       const response = await apiClient.get<{ success: boolean; data: { users: MentionDirectoryUser[] } }>(`/access/space/${effectiveSpaceId}/available-users`);
       return response.success && response.data?.users ? response.data.users : [];
     },
-    enabled: !!effectiveSpaceId,
+    enabled: panelVisible && !!effectiveSpaceId,
     staleTime: 60000
   });
 
@@ -336,7 +341,7 @@ export function useDataQueries(params: UseDataQueriesParams) {
       if (!response.success || !Array.isArray(response.data)) throw new Error(t('aiChat.ui.passportLoadFailed'));
       return response.data;
     },
-    enabled: !!effectiveSpaceId,
+    enabled: panelVisible && !!effectiveSpaceId,
     staleTime: 60000,
   });
   const usersForMentions = useMemo(() => {
@@ -364,7 +369,7 @@ export function useDataQueries(params: UseDataQueriesParams) {
       );
       return response;
     },
-    enabled: !!contextSpaceId,
+    enabled: panelVisible && !!contextSpaceId,
     staleTime: 60000
   });
 

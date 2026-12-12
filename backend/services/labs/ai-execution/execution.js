@@ -91,6 +91,7 @@ export async function executeAI(options) {
 
     // Execute based on provider
     const params = {
+      agentId,
       apiKey,
       model: finalModel,
       messages,

@@ -100,10 +100,10 @@ export const ColumnSettingsDrawer = ({
   const queryClient = useQueryClient();
 
   // Загружаем таблицы проекта для маппинга
-  const { data: availableTables = [] } = useProjectTables(projectId ?? null);
+  const { data: availableTables = [] } = useProjectTables(open ? projectId ?? null : null);
 
   // Загружаем ВСЕ таблицы для каскадного выбора в relation
-  const { data: allTablesData } = useAllTables();
+  const { data: allTablesData } = useAllTables(open);
 
   // State для каскадного выбора в relation (Проект -> Таблица)
   const [relationProjectId, setRelationProjectId] = useState<number | null>(null);
@@ -438,38 +438,38 @@ export const ColumnSettingsDrawer = ({
     >
       <div className="space-y-4">
         {/* Compact summary strip */}
-        <div className="px-3 py-2 bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-900/20 dark:to-amber-900/20 rounded-lg border border-orange-200 dark:border-orange-800">
+        <div className="px-3 py-2 bg-[var(--bg-secondary)] rounded-lg border border-orange-200 dark:border-orange-800">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--text-tertiary)]">{t('columnSettings.summary.type')}:</span>
-              <span className="font-semibold text-orange-600 dark:text-orange-400">{language === 'en' ? (COLUMN_TYPE_METADATA[draft.type]?.labelEn || draft.type) : (COLUMN_TYPE_METADATA[draft.type]?.label || draft.type)}</span>
+              <span className="text-[var(--text-secondary)]">{t('columnSettings.summary.type')}:</span>
+              <span className="font-semibold text-orange-700 dark:text-orange-400">{language === 'en' ? (COLUMN_TYPE_METADATA[draft.type]?.labelEn || draft.type) : (COLUMN_TYPE_METADATA[draft.type]?.label || draft.type)}</span>
             </div>
-            <span className="text-[var(--text-tertiary)]">•</span>
+            <span className="text-[var(--text-secondary)]">•</span>
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--text-tertiary)]">{t('columnSettings.summary.format')}:</span>
+              <span className="text-[var(--text-secondary)]">{t('columnSettings.summary.format')}:</span>
               <span className="font-medium text-[var(--text-primary)]">
                 {draft.config?.cellFormat?.mode === 'formula' ? t('columnSettings.summary.formatFormula') :
                  draft.config?.cellFormat?.mode === 'markdown' ? t('columnSettings.summary.formatMarkdown') :
                  draft.config?.cellFormat?.mode === 'html' ? t('columnSettings.summary.formatHtml') : t('columnSettings.summary.formatText')}
               </span>
             </div>
-            <span className="text-[var(--text-tertiary)]">•</span>
+            <span className="text-[var(--text-secondary)]">•</span>
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--text-tertiary)]">{t('columnSettings.summary.behaviorLabel')}:</span>
-              <span className={`font-medium ${draft.isRequired ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+              <span className="text-[var(--text-secondary)]">{t('columnSettings.summary.behaviorLabel')}:</span>
+              <span className={`font-medium ${draft.isRequired ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>
                 {draft.isRequired ? t('columnSettings.summary.required') : t('columnSettings.summary.optional')}
               </span>
             </div>
-            <span className="text-[var(--text-tertiary)]">•</span>
+            <span className="text-[var(--text-secondary)]">•</span>
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--text-tertiary)]">{t('columnSettings.summary.accessLabel')}:</span>
+              <span className="text-[var(--text-secondary)]">{t('columnSettings.summary.accessLabel')}:</span>
               <span className={`font-medium ${draft.isReadonly ? 'text-gray-600 dark:text-gray-400' : 'text-primary-600 dark:text-primary-400'}`}>
                 {draft.isReadonly ? t('columnSettings.summary.readOnlyAccess') : t('columnSettings.summary.editAccess')}
               </span>
             </div>
-            <span className="text-[var(--text-tertiary)]">•</span>
+            <span className="text-[var(--text-secondary)]">•</span>
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--text-tertiary)]">{t('columnSettings.fields.width')}:</span>
+              <span className="text-[var(--text-secondary)]">{t('columnSettings.fields.width')}:</span>
               <span className="font-medium text-[var(--text-primary)]">{draft.width}px</span>
             </div>
           </div>
@@ -485,7 +485,7 @@ export const ColumnSettingsDrawer = ({
               className={`rounded-full px-3 py-1 text-sm font-medium transition whitespace-nowrap ${
                 activeTab === tab.id
                   ? 'bg-[var(--color-primary-700)] text-white'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]'
+                  : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]'
               }`}
             >
               {tab.label}

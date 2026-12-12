@@ -702,52 +702,6 @@ CREATE TABLE public.table_rows (
 
 
 --
--- Name: bdd_doc_gate; Type: VIEW; Schema: public; Owner: -
---
-
-CREATE VIEW public.bdd_doc_gate AS
- WITH specs AS (
-         SELECT table_rows.id AS spec_id,
-            ((table_rows.data ->> 'source_doc_id'::text))::integer AS source_doc_id,
-            table_rows.updated_at AS spec_updated_at
-           FROM public.table_rows
-          WHERE ((table_rows.table_id = 7255) AND (table_rows.data ? 'source_doc_id'::text) AND ((table_rows.data ->> 'source_doc_id'::text) ~ '^-?\d+$'::text))
-        ), criteria AS (
-         SELECT table_rows.id AS criterion_id,
-            ((table_rows.data ->> 'spec_id'::text))::integer AS spec_id,
-            (table_rows.data ->> 'priority'::text) AS priority,
-            (table_rows.data ->> 'status'::text) AS status,
-            table_rows.updated_at AS criterion_updated_at
-           FROM public.table_rows
-          WHERE ((table_rows.table_id = 7256) AND (table_rows.data ? 'spec_id'::text) AND ((table_rows.data ->> 'spec_id'::text) ~ '^-?\d+$'::text))
-        ), tests AS (
-         SELECT table_rows.id AS test_id,
-            ((table_rows.data ->> 'criterion_id'::text))::integer AS criterion_id
-           FROM public.table_rows
-          WHERE ((table_rows.table_id = 7258) AND (table_rows.data ? 'criterion_id'::text) AND ((table_rows.data ->> 'criterion_id'::text) ~ '^-?\d+$'::text))
-        ), latest_runs AS (
-         SELECT DISTINCT ON (t.criterion_id) t.criterion_id,
-            r.id AS run_id,
-            (r.data ->> 'status'::text) AS run_status,
-            COALESCE((NULLIF((r.data ->> 'finished_at'::text), ''::text))::timestamp with time zone, r.updated_at) AS run_ts
-           FROM (tests t
-             JOIN public.table_rows r ON (((r.table_id = 7259) AND ((r.data ->> 'test_id'::text) ~ '^-?\d+$'::text) AND (((r.data ->> 'test_id'::text))::integer = t.test_id))))
-          ORDER BY t.criterion_id, COALESCE((NULLIF((r.data ->> 'finished_at'::text), ''::text))::timestamp with time zone, r.updated_at) DESC
-        )
- SELECT s.source_doc_id,
-    s.spec_id,
-    (count(*) FILTER (WHERE (c.priority = 'must'::text)))::integer AS must_total,
-    (count(*) FILTER (WHERE ((c.priority = 'must'::text) AND (c.status = 'verified'::text))))::integer AS must_verified,
-    (count(*) FILTER (WHERE ((c.priority = 'must'::text) AND (c.status = 'failed'::text))))::integer AS must_failed,
-    ((count(*) FILTER (WHERE (c.priority = 'must'::text)) > 0) AND (count(*) FILTER (WHERE (c.priority = 'must'::text)) = count(*) FILTER (WHERE ((c.priority = 'must'::text) AND (c.status = 'verified'::text))))) AS ready,
-    GREATEST(max(s.spec_updated_at), max(c.criterion_updated_at), max(lr.run_ts)) AS updated_at
-   FROM ((specs s
-     LEFT JOIN criteria c ON ((c.spec_id = s.spec_id)))
-     LEFT JOIN latest_runs lr ON ((lr.criterion_id = c.criterion_id)))
-  GROUP BY s.source_doc_id, s.spec_id;
-
-
---
 -- Name: calendar_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -902,7 +856,8 @@ CREATE TABLE public.conversation_participants (
     joined_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     last_read_at timestamp without time zone,
     agent_response_mode text,
-    notification_overrides jsonb
+    notification_overrides jsonb,
+    is_favorite boolean DEFAULT false NOT NULL
 );
 
 
@@ -2106,7 +2061,7 @@ CREATE TABLE public.space_connectors (
     created_by integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT space_connectors_custom_def_chk CHECK (((type_slug ~~ 'custom_%'::text) = (custom_definition IS NOT NULL))),
+    CONSTRAINT space_connectors_custom_def_chk CHECK (((type_slug ~~ 'custom_%'::text OR type_slug = 'google_workspace_mcp'::text) = (custom_definition IS NOT NULL))),
     CONSTRAINT space_connectors_kind_chk CHECK ((kind = ANY (ARRAY['oauth2'::text, 'api_key'::text]))),
     CONSTRAINT space_connectors_status_chk CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'expired'::text, 'revoked'::text, 'error'::text])))
 );
@@ -3323,6 +3278,60 @@ CREATE TABLE public.widgets (
     is_template boolean DEFAULT false NOT NULL,
     is_public boolean DEFAULT true NOT NULL
 );
+
+
+--
+-- Name: bdd_doc_gate; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.bdd_doc_gate AS
+ WITH logical_tables AS (
+         SELECT universal_tables.id, universal_tables.name
+           FROM public.universal_tables
+          WHERE (universal_tables.name IN ('bdd_specs', 'bdd_criteria', 'bdd_tests', 'bdd_test_runs'))
+        ), specs AS (
+         SELECT tr.id AS spec_id,
+            ((tr.data ->> 'source_doc_id'::text))::integer AS source_doc_id,
+            tr.updated_at AS spec_updated_at
+           FROM (public.table_rows tr
+             JOIN logical_tables lt ON (((lt.id = tr.table_id) AND (lt.name = 'bdd_specs'::text))))
+          WHERE ((tr.data ? 'source_doc_id'::text) AND ((tr.data ->> 'source_doc_id'::text) ~ '^-?\d+$'::text))
+        ), criteria AS (
+         SELECT tr.id AS criterion_id,
+            ((tr.data ->> 'spec_id'::text))::integer AS spec_id,
+            (tr.data ->> 'priority'::text) AS priority,
+            (tr.data ->> 'status'::text) AS status,
+            tr.updated_at AS criterion_updated_at
+           FROM (public.table_rows tr
+             JOIN logical_tables lt ON (((lt.id = tr.table_id) AND (lt.name = 'bdd_criteria'::text))))
+          WHERE ((tr.data ? 'spec_id'::text) AND ((tr.data ->> 'spec_id'::text) ~ '^-?\d+$'::text))
+        ), tests AS (
+         SELECT tr.id AS test_id,
+            ((tr.data ->> 'criterion_id'::text))::integer AS criterion_id
+           FROM (public.table_rows tr
+             JOIN logical_tables lt ON (((lt.id = tr.table_id) AND (lt.name = 'bdd_tests'::text))))
+          WHERE ((tr.data ? 'criterion_id'::text) AND ((tr.data ->> 'criterion_id'::text) ~ '^-?\d+$'::text))
+        ), latest_runs AS (
+         SELECT DISTINCT ON (t.criterion_id) t.criterion_id,
+            r.id AS run_id,
+            (r.data ->> 'status'::text) AS run_status,
+            COALESCE((NULLIF((r.data ->> 'finished_at'::text), ''::text))::timestamp with time zone, r.updated_at) AS run_ts
+           FROM ((tests t
+             JOIN logical_tables lt ON (lt.name = 'bdd_test_runs'::text))
+             JOIN public.table_rows r ON (((r.table_id = lt.id) AND ((r.data ->> 'test_id'::text) ~ '^-?\d+$'::text) AND (((r.data ->> 'test_id'::text))::integer = t.test_id))))
+          ORDER BY t.criterion_id, COALESCE((NULLIF((r.data ->> 'finished_at'::text), ''::text))::timestamp with time zone, r.updated_at) DESC
+        )
+ SELECT s.source_doc_id,
+    s.spec_id,
+    (count(*) FILTER (WHERE (c.priority = 'must'::text)))::integer AS must_total,
+    (count(*) FILTER (WHERE ((c.priority = 'must'::text) AND (c.status = 'verified'::text))))::integer AS must_verified,
+    (count(*) FILTER (WHERE ((c.priority = 'must'::text) AND (c.status = 'failed'::text))))::integer AS must_failed,
+    ((count(*) FILTER (WHERE (c.priority = 'must'::text)) > 0) AND (count(*) FILTER (WHERE (c.priority = 'must'::text)) = count(*) FILTER (WHERE ((c.priority = 'must'::text) AND (c.status = 'verified'::text))))) AS ready,
+    GREATEST(max(s.spec_updated_at), max(c.criterion_updated_at), max(lr.run_ts)) AS updated_at
+   FROM ((specs s
+     LEFT JOIN criteria c ON ((c.spec_id = s.spec_id)))
+     LEFT JOIN latest_runs lr ON ((lr.criterion_id = c.criterion_id)))
+  GROUP BY s.source_doc_id, s.spec_id;
 
 
 --

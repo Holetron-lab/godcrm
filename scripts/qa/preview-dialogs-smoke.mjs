@@ -23,6 +23,10 @@ try {
       await page.keyboard.press('Enter');
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible({ timeout: 5000 });
+      if (kind === 'file') {
+        await expect(dialog.locator('code')).toHaveText('const answer = 42;');
+        await expect(dialog.locator('code span').filter({ hasText: /^const$/ })).toBeVisible();
+      }
       await expect(dialog).toHaveAttribute('aria-modal', 'true');
       assert.ok(await dialog.getAttribute('aria-labelledby'));
       assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true);

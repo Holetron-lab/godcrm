@@ -1,5 +1,6 @@
 import { ColumnType } from '@/shared/types';
 import type { ColorColumnConfig } from '../utils/color-utils';
+import type { ContentConfig } from '../components/cells/contentValue';
 
 // Re-export color types for convenience
 export type { ColorColumnConfig, ColorValue, ColorValueObject, CMYK, ColorListItem, ColorMode, RowColorMode } from '../utils/color-utils';
@@ -647,8 +648,19 @@ export interface ColumnConfig {
   email?: any;
   phone?: any;
   password?: any;
-  person?: any;
+  person?: {
+    source?: 'system' | 'space' | 'table' | 'manual';
+    usersTableId?: string;
+    idColumn?: string;
+    nameColumn?: string;
+    displayFormat?: 'name' | 'avatar' | 'avatarName' | 'email' | 'card';
+    showOnlineStatus?: boolean;
+    clickToProfile?: boolean;
+    allowMultiple?: boolean;
+  };
   image?: any;
+  content?: ContentConfig;
+  audio?: { prefix?: string; suffix?: string; formula?: string; showWaveform?: boolean; showDuration?: boolean; autoplay?: boolean };
   dialog?: any;
   chat?: any;
   time?: any;

@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.length !== 7 || args[0] !== '-f' || args[2] !== '-l' || args[1] !== args[3]
+  || args[4] !== '-layout' || !args[5].endsWith('file_1795685584463_cbae9ee2fafa74f6.pdf') || args[6] !== '-') {
+  process.stderr.write('unexpected pdftotext arguments\n');
+  process.exit(2);
+}
+process.stdout.write(`Fixture PDF page ${args[1]}\n`);

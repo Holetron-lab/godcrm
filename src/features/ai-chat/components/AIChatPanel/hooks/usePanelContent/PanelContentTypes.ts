@@ -69,6 +69,8 @@ export interface PanelContentDeps {
   setInboxAgentFilter: (v: string) => void;
   inboxTypeFilter: 'all' | 'ai' | 'group' | 'direct' | 'service';
   setInboxTypeFilter: (v: 'all' | 'ai' | 'group' | 'direct' | 'service') => void;
+  inboxSpaceOnly: boolean;
+  setInboxSpaceOnly: (v: boolean) => void;
   inboxDateFrom: string;
   setInboxDateFrom: (v: string) => void;
   inboxDateTo: string;

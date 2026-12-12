@@ -63,4 +63,26 @@ describe('remote MCP boundary', () => {
     await expect(runRemoteMcp({ url: 'https://example.com/mcp' }, { fetch, name: 'write', args: {} })).rejects.toThrow();
     expect(fetch.mock.calls.filter(([, init]) => init.body && JSON.parse(init.body).method === 'tools/call')).toHaveLength(1);
   });
+  it('declares Google form elicitation and sends the bound continuation metadata', async () => {
+    const fetch = fakeServer();
+    await runRemoteMcp({ url: 'https://example.com/mcp' }, {
+      fetch, google: true, name: 'drive.create_file', args: { name: 'A' },
+      requestState: 'opaque-state', inputResponses: { approval_choice: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } } },
+    });
+    const messages = fetch.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body));
+    const initialize = messages.find((message) => message.method === 'initialize');
+    const call = messages.find((message) => message.method === 'tools/call');
+    expect(initialize.params.capabilities.elicitation).toEqual({ form: {} });
+    expect(call.params).toMatchObject({
+      name: 'drive.create_file', arguments: { name: 'A' }, requestState: 'opaque-state',
+      inputResponses: { approval_choice: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } } },
+      _meta: {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } },
+      },
+    });
+    const callInit = fetch.mock.calls.find(([, init]) => init.body && JSON.parse(init.body).method === 'tools/call')[1];
+    expect(new Headers(callInit.headers).get('mcp-protocol-version')).toBe('2026-07-28');
+    expect(messages.filter((message) => message.method === 'tools/call')).toHaveLength(1);
+  });
 });

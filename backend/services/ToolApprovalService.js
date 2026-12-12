@@ -173,9 +173,10 @@ export async function getTimeoutForTool(toolName) {
  * @param {string} toolName
  * @param {Object} args - Tool arguments
  * @param {number|null} agentId
+ * @param {Object} [details] - Optional Google write flag and sanitized elicitation form
  * @returns {Promise<Object>} Updated message record
  */
-export async function createApprovalRequest(conversationId, messageId, toolName, args, agentId) {
+export async function createApprovalRequest(conversationId, messageId, toolName, args, agentId, details = {}) {
   try {
     const timeoutSeconds = await getTimeoutForTool(toolName);
     const expiresAt = new Date(Date.now() + timeoutSeconds * 1000).toISOString();
@@ -196,6 +197,13 @@ export async function createApprovalRequest(conversationId, messageId, toolName,
           approval_agent_id: agentId,
           approval_expires_at: expiresAt,
           timeout_seconds: timeoutSeconds,
+          ...(details.googleWrite ? { google_write: true } : {}),
+          ...(details.elicitation ? {
+            google_elicitation: {
+              message: details.elicitation.message,
+              requestedSchema: details.elicitation.requestedSchema,
+            },
+          } : {}),
         }),
         messageId,
       ]
@@ -221,22 +229,31 @@ export async function createApprovalRequest(conversationId, messageId, toolName,
 /**
  * Poll the database waiting for a user to approve or reject the tool execution.
  *
- * Resolves with 'approved', 'rejected', or 'timeout'.
+ * Resolves with 'approved', 'rejected', or 'timeout'; includeResponse adds the persisted Google response.
  *
  * @param {number} messageId
  * @param {number} [timeoutMs=300000] - Max wait time in milliseconds (default 5 min)
- * @returns {Promise<'approved'|'rejected'|'timeout'>}
+ * @param {boolean} [includeResponse=false] - Include the persisted Google elicitation response
+ * @returns {Promise<'approved'|'rejected'|'timeout'|Object>}
  */
-export async function waitForDecision(messageId, timeoutMs = 300_000) {
+export async function waitForDecision(messageId, timeoutMs = 300_000, includeResponse = false) {
   const pollIntervalMs = 1000;
   const deadline = Date.now() + timeoutMs;
+  const result = (msg, decision) => {
+    if (!includeResponse) return decision;
+    let metadata = msg?.metadata;
+    if (typeof metadata === 'string') {
+      try { metadata = JSON.parse(metadata); } catch { metadata = null; }
+    }
+    return { decision, response: metadata?.elicitation_response || null };
+  };
 
   while (Date.now() < deadline) {
     try {
-      const msg = await dbGet('SELECT approval_status FROM messages WHERE id = $1', [messageId]);
+      const msg = await dbGet('SELECT approval_status, metadata FROM messages WHERE id = $1', [messageId]);
 
-      if (msg?.approval_status === 'approved') return 'approved';
-      if (msg?.approval_status === 'rejected') return 'rejected';
+      if (msg?.approval_status === 'approved') return result(msg, 'approved');
+      if (msg?.approval_status === 'rejected') return result(msg, 'rejected');
     } catch (err) {
       logger.error({ err: err.message, messageId }, 'ToolApprovalService: Error polling for decision');
     }
@@ -256,7 +273,7 @@ export async function waitForDecision(messageId, timeoutMs = 300_000) {
   }
 
   logger.warn({ messageId, timeoutMs }, 'ToolApprovalService: Approval timed out');
-  return 'timeout';
+  return includeResponse ? { decision: 'timeout', response: null } : 'timeout';
 }
 
 /**
@@ -265,9 +282,10 @@ export async function waitForDecision(messageId, timeoutMs = 300_000) {
  * @param {number} messageId
  * @param {number} userId - Who approved
  * @param {boolean} [alwaysAllow=false] - If true, create a rule that auto-approves this tool
+ * @param {Object|null} [elicitationResponse] - Validated Google elicitation response to persist atomically
  * @returns {Promise<Object>} Updated message record
  */
-export async function approveToolExecution(messageId, userId, alwaysAllow = false) {
+export async function approveToolExecution(messageId, userId, alwaysAllow = false, elicitationResponse = null) {
   try {
     const msg = await dbGet('SELECT * FROM messages WHERE id = $1', [messageId]);
 
@@ -277,8 +295,13 @@ export async function approveToolExecution(messageId, userId, alwaysAllow = fals
     }
 
     await dbRun(
-      `UPDATE messages SET approval_status = $1, approved_by = $2, approved_at = NOW(), updated_at = NOW() WHERE id = $3`,
-      ['approved', userId, messageId]
+      elicitationResponse
+        ? `UPDATE messages SET approval_status = $1, approved_by = $2, approved_at = NOW(), updated_at = NOW(),
+           metadata = COALESCE(metadata::jsonb, '{}'::jsonb) || $4::jsonb WHERE id = $3`
+        : `UPDATE messages SET approval_status = $1, approved_by = $2, approved_at = NOW(), updated_at = NOW() WHERE id = $3`,
+      elicitationResponse
+        ? ['approved', userId, messageId, JSON.stringify({ elicitation_response: elicitationResponse })]
+        : ['approved', userId, messageId]
     );
 
     logger.info({ messageId, userId, alwaysAllow }, 'ToolApprovalService: Tool execution approved');
@@ -335,9 +358,10 @@ export async function approveToolExecution(messageId, userId, alwaysAllow = fals
  * @param {number} messageId
  * @param {number} userId - Who rejected
  * @param {string} [reason] - Optional rejection reason
+ * @param {Object|null} [elicitationResponse] - Optional decline/cancel response to persist
  * @returns {Promise<Object>} Updated message record
  */
-export async function rejectToolExecution(messageId, userId, reason) {
+export async function rejectToolExecution(messageId, userId, reason, elicitationResponse = null) {
   try {
     const msg = await dbGet('SELECT * FROM messages WHERE id = $1', [messageId]);
 
@@ -346,19 +370,20 @@ export async function rejectToolExecution(messageId, userId, reason) {
       throw new Error(`Message ${messageId} is not pending approval (status: ${msg.approval_status})`);
     }
 
-    // Update approval status
     await dbRun(
       `UPDATE messages SET approval_status = $1, approved_by = $2, approved_at = NOW(), updated_at = NOW() WHERE id = $3`,
       ['rejected', userId, messageId]
     );
 
-    // Store rejection reason in metadata if provided
-    if (reason) {
+    if (reason || elicitationResponse) {
       await dbRun(
         `UPDATE messages
          SET metadata = COALESCE(metadata::jsonb, '{}'::jsonb) || $1::jsonb
          WHERE id = $2`,
-        [JSON.stringify({ rejection_reason: reason }), messageId]
+        [JSON.stringify({
+          ...(reason ? { rejection_reason: reason } : {}),
+          ...(elicitationResponse ? { elicitation_response: elicitationResponse } : {}),
+        }), messageId]
       );
     }
 

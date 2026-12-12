@@ -1,5 +1,5 @@
 import { useState, useEffect, type ReactNode, type RefObject } from 'react';
-import { Search, X, Filter, Plus, RefreshCw, Zap, LayoutGrid, Table2, Printer, Settings, Settings2, Replace } from 'lucide-react';
+import { Search, X, Filter, Plus, RefreshCw, Zap, Table2, Printer, Settings, Settings2, Replace } from 'lucide-react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { Input } from '@/shared/components/ui';
 import { cn } from '@/shared/utils/cn';
@@ -255,29 +255,20 @@ export const TableFilters = ({
           </button>
         )}
 
-        {/* Widget Button + Raw Table toggle - Only show when projectId is available */}
+        {/* Raw Table toggle - Only show when projectId is available */}
         {projectId && !compact && (
-          <>
-            <Link
-              to={`/projects/${projectId}/widgets/create?tableId=${tableIdProp || tableId}`}
-              title={t('table.newWidget') || 'New Widget'}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-tertiary)] transition-colors"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </Link>
-            <Link
-              to={rawMode ? `/tables/${tableIdProp || tableId}` : `/tables/${tableIdProp || tableId}?mode=raw`}
-              title={rawMode ? (t('table.openTableView') || 'Open table view') : (t('table.rawTable') || 'Raw table')}
-              className={cn(
-                "p-1.5 rounded-md transition-colors",
-                rawMode
-                  ? "bg-[var(--color-primary-500)] text-white hover:bg-[var(--color-primary-600)]"
-                  : "hover:bg-[var(--bg-tertiary)]"
-              )}
-            >
-              <Table2 className="w-4 h-4" />
-            </Link>
-          </>
+          <Link
+            to={rawMode ? `/tables/${tableIdProp || tableId}` : `/tables/${tableIdProp || tableId}?mode=raw`}
+            title={rawMode ? (t('table.openTableView')) : (t('table.rawTable'))}
+            className={cn(
+              "p-1.5 rounded-md transition-colors",
+              rawMode
+                ? "bg-[var(--color-primary-500)] text-white hover:bg-[var(--color-primary-600)]"
+                : "hover:bg-[var(--bg-tertiary)]"
+            )}
+          >
+            <Table2 className="w-4 h-4" />
+          </Link>
         )}
 
         <div className="w-px h-4 bg-[var(--border-primary)] mx-1" />

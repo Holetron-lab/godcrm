@@ -14,13 +14,22 @@ const privateKeyPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '
 const runtimeSchema = z.object({
   jobId: z.number().int().positive().safe(),
   agentId: z.number().int().positive().safe(),
-  spaceId: z.literal(35),
+  spaceId: z.number().int().positive().safe(),
 }).strict();
 
-export async function createLevelSubjectAssertion(context) {
+function configuredSpaceIds() {
+  const parts = (process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS || '35').split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0 || parts.some((part) => !/^[1-9]\d*$/.test(part))) return new Set();
+  const ids = parts.map(Number);
+  if (ids.some((id) => !Number.isSafeInteger(id))) return new Set();
+  return new Set(ids);
+}
+
+export async function createLevelSubjectAssertion(context, audience = AUDIENCE) {
   const parsed = runtimeSchema.safeParse(context);
   if (!parsed.success) throw new Error('LEVEL_JOB_FORBIDDEN');
   const { jobId, agentId, spaceId } = parsed.data;
+  if (!configuredSpaceIds().has(spaceId)) throw new Error('LEVEL_JOB_FORBIDDEN');
   const job = await dbGet(`
     SELECT j.job_id, j.agent_row_id, j.trigger_user_id
     FROM agent_jobs j
@@ -46,8 +55,8 @@ export async function createLevelSubjectAssertion(context) {
   const claims = {
     iss: ISSUER,
     sub: String(job.trigger_user_id),
-    aud: AUDIENCE,
-    space_id: 35,
+    aud: audience,
+    space_id: spaceId,
     crm_job_id: String(job.job_id),
     crm_agent_id: String(job.agent_row_id),
     iat,

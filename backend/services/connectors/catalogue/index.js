@@ -29,28 +29,42 @@
 import figma from './figma.js';
 import notion from './notion.js';
 import google from './google.js';
+import googleAgent from './google_agent.js';
+import { googleWorkspaceMcp } from './google_workspace_mcp.js';
 import slack from './slack.js';
 import github from './github.js';
 import imap from './imap.js';
 import custom_oauth2 from './custom_oauth2.js';
 import custom_api_key from './custom_api_key.js';
 import blender_mcp from './blender_mcp.js';
+import neuro_dvs_mcp from './neuro_dvs_mcp.js';
 import { remoteMcpTypes } from './remote_mcp.js';
 import midjourney from './midjourney.js';
+import telegram from './telegram.js';
+import yandex from './yandex.js';
+import vk from './vk.js';
+import level from './level.js';
 
 /** @type {Map<string, ConnectorType>} */
 const CATALOGUE = new Map([
   [figma.slug, figma],
   [notion.slug, notion],
   [google.slug, google],
+  [googleAgent.slug, googleAgent],
+  [googleWorkspaceMcp.slug, googleWorkspaceMcp],
   [slack.slug, slack],
   [github.slug, github],
   [imap.slug, imap],
   [custom_oauth2.slug, custom_oauth2],
   [custom_api_key.slug, custom_api_key],
   [blender_mcp.slug, blender_mcp],
+  [neuro_dvs_mcp.slug, neuro_dvs_mcp],
   ...remoteMcpTypes.map((type) => [type.slug, type]),
   [midjourney.slug, midjourney],
+  [telegram.slug, telegram],
+  [yandex.slug, yandex],
+  [vk.slug, vk],
+  [level.slug, level],
 ]);
 
 /**

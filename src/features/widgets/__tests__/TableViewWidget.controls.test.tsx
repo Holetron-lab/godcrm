@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/tests/renderWithProviders';
 import { MemoryRouter } from 'react-router-dom';
@@ -144,6 +144,26 @@ it('cancels text editing with Escape without saving and restores cell focus', as
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(cell).toHaveTextContent('Beta');
   expect(cell).toHaveFocus();
+});
+
+it('keeps the current row height while editing and restores auto height after saving', async () => {
+  const column: ColumnModel = { id:'name',tableId:'1',name:'name',displayName:'Name',type:'text',config:{},isReadonly:false,isRequired:false,isVisible:true,width:200,orderIndex:0 };
+  const onCellUpdate = vi.fn().mockResolvedValue(undefined);
+  renderWithProviders(<TableViewWidget widget={{...widget,config:{editable_columns:['name']}}} columnsInfo={[column]} tableColumns={[column]} data={data} onCellUpdate={onCellUpdate} />);
+  const cell = screen.getAllByRole('cell',{name:'Редактировать: Name'})[0];
+  vi.spyOn(cell, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 60, 200, 72));
+
+  fireEvent.click(cell);
+  const editor = screen.getByRole('textbox',{name:'Name'});
+  expect(cell).toHaveStyle({ height: '72px', minHeight: '72px', maxHeight: '72px' });
+  expect(editor.parentElement).toHaveStyle({ minHeight: '72px' });
+
+  fireEvent.change(editor,{target:{value:'First line\nSecond line\nThird line'}});
+  expect(cell).toHaveStyle({ height: '72px', minHeight: '72px', maxHeight: '72px' });
+  fireEvent.keyDown(editor,{key:'Enter',shiftKey:true});
+  await waitFor(() => expect(screen.queryByRole('textbox',{name:'Name'})).toBeNull());
+  expect(cell.style.height).toBe('');
+  expect(cell).toHaveStyle({ minHeight: '24px', maxHeight: '1200px' });
 });
 
 it('uses the universal table select editor for an active column', async () => {

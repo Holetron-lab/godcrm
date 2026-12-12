@@ -51,8 +51,17 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse((self.etc/'acceptance.json').exists())
         ledger.register(request_body)
         gate(request_body, ledger)
-        value = sample()
-        value['kind'] = publish_acceptance.SUITE_KINDS[request_body['suite_id']]
+        if request_body['suite_id'] == qualify.INSPECTION:
+            checks = []
+            for _, _, rules in qualify.INSPECTION_SUITES:
+                for rule in rules:
+                    target = 'clipboard' if rule == 'clipboard' else 'table'
+                    checks.extend({'target': target, 'rule': rule, 'passed': True}
+                                  for _ in range(8 if rule == 'clipboard' else 24))
+            value = {'kind': 'sanitized_trace', 'checks': checks, 'trace': []}
+        else:
+            value = sample()
+            value['kind'] = publish_acceptance.SUITE_KINDS[request_body['suite_id']]
         descriptor = ledger.save_artifact(request_body, value)
         ledger.mark(request_body['run_id'], 'cleaned')
         return {'run_id': request_body['run_id'], 'worker_id': request_body['worker_id'],
@@ -111,9 +120,9 @@ class BootstrapTests(unittest.TestCase):
 
     def test_missing_acceptance_denies_agent_ipc(self): self.denied()
 
-    def test_qualification_emits_four_suite_receipts_before_acceptance(self):
+    def test_qualification_emits_five_suite_receipts_before_acceptance(self):
         evidence = self.qualification()
-        self.assertEqual(len(evidence['body']['suites']), 4)
+        self.assertEqual(len(evidence['body']['suites']), 5)
         self.assertFalse((self.etc/'acceptance.json').exists())
         self.assertEqual(acceptance.verified(evidence, 'qualification-v1'), evidence['body'])
         self.denied()
@@ -248,6 +257,41 @@ class BootstrapTests(unittest.TestCase):
             self.assertFalse((run/b['run_id']).exists()); execute.assert_called_once()
         finally:
             ledger.db.close(); client.close(); peer.close()
+
+    def test_combined_qualification_projects_full_matrix_and_two_runs(self):
+        suites = self.qualification()['body']['suites']
+        self.assertEqual([run['suite_id'] for run in suites], list(qualify.SUITES))
+        self.assertEqual([len(run['artifacts'][0]['checks']) for run in suites], [24, 24, 72, 8, 1])
+        self.assertEqual(len({run['result']['run_id'] for run in suites[:4]}), 1)
+        self.assertNotEqual(suites[0]['result']['run_id'], suites[4]['result']['run_id'])
+
+    def test_combined_lifecycle_retains_full_matrix_without_relaxing_agent_limit(self):
+        session = {'origin':'https://dev.godcrm.ai','database':'godcrm_test',
+                   'expires_at':int(time.time()*1000)+350000, 'read_only':True,
+                   'storageState':{'cookies':[],'origins':[]}}
+        self.write(self.etc/'staging-session.json', session)
+        for suite, internal in [(qualify.INSPECTION, True), ('axe-v1', False)]:
+            with self.subTest(suite=suite):
+                run = self.root/('run-' + suite); run.mkdir(mode=0o755)
+                ledger = Ledger(self.state/'ledger.sqlite'); b = body(); b['suite_id'] = suite
+                client, peer = socket.socketpair()
+                value = {'kind': 'sanitized_trace' if internal else 'axe', 'trace': [],
+                         'checks': [{'target': 'table', 'rule': 'contrast' if internal else 'axe',
+                                     'passed': True} for _ in range(101)]}
+                try:
+                    with patch.object(worker, 'RUN', run), patch.object(runtime, 'RUN', run), \
+                         patch.object(runtime, 'command', return_value=b''), patch.object(worker, 'Egress'), \
+                         patch.object(worker, 'execute', return_value=value):
+                        if internal:
+                            result = worker.execute_run(b, ledger, client, lambda b, l: None)
+                            self.assertEqual(len(result['report']['checks']), 101)
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'report_limit'):
+                                worker.execute_run(b, ledger, client, lambda b, l: None)
+                    self.assertEqual(ledger.get(b['run_id'], b['worker_id'])[1], 'cleaned')
+                    self.assertFalse((run/b['run_id']).exists())
+                finally:
+                    ledger.db.close(); client.close(); peer.close()
 
     def test_acceptance_must_cover_run_deadline(self):
         value = self.accepted_fixture()['body']; value['expires_at'] = time.time()+10

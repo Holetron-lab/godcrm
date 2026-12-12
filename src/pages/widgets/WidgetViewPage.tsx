@@ -44,7 +44,7 @@ interface DateRange {
 }
 
 export function WidgetViewPage() {
-  const { language } = useLanguage();
+  const { language, t: translate } = useLanguage();
   const t = (ru: string, en: string) => (language === 'ru' ? ru : en);
   const { widgetId } = useParams<{ widgetId: string }>();
   const navigate = useNavigate();
@@ -591,9 +591,16 @@ export function WidgetViewPage() {
           setKanbanPrefill(null);
         }}
         onConfirm={async (data) => {
-          if (widget?.config?.table_id) {
+          if (!widget?.config?.table_id) return;
+          try {
             await tablesApi.createRow(String(widget.config.table_id), data);
-            queryClient.invalidateQueries({ queryKey: ['widget-data', widgetId] });
+            setShowAddModal(false);
+            setKanbanPrefill(null);
+            await refetchData();
+            showToast(translate('widgets.rowAdded'), 'success');
+          } catch (error) {
+            logger.error('Failed to add row:', error);
+            showToast(error instanceof Error ? error.message : translate('widgets.addRowFailed'), 'error');
           }
         }}
         columns={tableColumns}

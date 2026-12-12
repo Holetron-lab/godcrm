@@ -6,6 +6,7 @@ including dist and backend, tied to the committed source SHA. This helper measur
 those actual bytes and actual DB via the existing read-only runtime probe.
 No agent can issue/rewrite the receipt; missing receipt blocks worker preflight.
 """
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -40,11 +41,14 @@ def main():
     measured = {str(p.relative_to(APP)) for tree in ('backend', 'dist') for p in (APP / tree).rglob('*') if p.is_file()}
     if not measured <= set(receipt['files']):
         raise ValueError('incomplete_coverage')
-    for name, checksum in receipt['files'].items():
+    def verify(item):
+        name, checksum = item
         if name.startswith('/') or '..' in Path(name).parts or not re.fullmatch('[a-f0-9]{64}', checksum):
             raise ValueError('path')
         if hashlib.sha256(safe(APP / name).read_bytes()).hexdigest() != checksum:
             raise ValueError('drift')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(verify, receipt['files'].items()))
     # Installed independently beside node_modules symlink provisioned by owner;
     # helper's hash is pinned in the installation package, not loaded from worktree.
     result = subprocess.run(['/usr/bin/node', str(safe(ROOT / 'runtime-check.mjs'))], cwd=APP,

@@ -56,6 +56,9 @@ export default defineConfig({
       'scripts/public-router.test.cjs',
       'scripts/ops-runner/isolation.test.cjs',
       'scripts/staging-browser/inspection.test.mjs',
+      'scripts/staging-browser/sorting.test.mjs',
+      // Standalone Chromium smoke runs directly, not through jsdom/Vitest.
+      'scripts/staging-browser/sorting-fixture.test.mjs',
       // Runs only in the Chromium QA image (backend/config/ops-suites.json,
       // profile browser-test); on the host vitest sees no suite and reports red.
       'scripts/ops-runner/browser-isolation.test.cjs'

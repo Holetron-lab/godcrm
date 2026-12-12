@@ -1,6 +1,13 @@
 import { dbAll, dbGet } from '../../database/connection.js';
 import { isRemoteMcp } from './catalogue/remote_mcp.js';
 import { runRemoteMcp } from './remoteMcp.js';
+import {
+  executeGoogleWorkspaceTool,
+  getGoogleWorkspaceTool,
+  GoogleWorkspaceError,
+  isGoogleWorkspaceMcp,
+  resolveGoogleWorkspaceSettings,
+} from './googleWorkspaceMcp.js';
 
 function parseJson(value, fallback = {}) {
   if (value == null) return fallback;
@@ -17,7 +24,10 @@ function secretKey(ref) {
   return match?.[1] ?? null;
 }
 
+const isSupportedRemote = (slug) => isRemoteMcp(slug) || isGoogleWorkspaceMcp(slug);
+
 export async function resolveRemoteConnectorSettings(row) {
+  if (isGoogleWorkspaceMcp(row.type_slug)) return resolveGoogleWorkspaceSettings(row);
   const definition = parseJson(row.custom_definition, {}) || {};
   if (definition.secret_refs && typeof definition.secret_refs === 'object') {
     const refs = Object.values(definition.secret_refs);
@@ -40,12 +50,15 @@ export async function resolveRemoteConnectorSettings(row) {
 }
 
 function toolDefinition(row, name) {
+  const definition = parseJson(row.custom_definition, {}) || {};
+  const entry = isGoogleWorkspaceMcp(row.type_slug) ? getGoogleWorkspaceTool(definition, name) : null;
+  if (isGoogleWorkspaceMcp(row.type_slug) && !entry) return null;
   return {
     type: 'function',
     function: {
       name,
-      description: `Remote MCP tool "${name}" approved for this space connector.`,
-      parameters: { type: 'object', properties: {} },
+      description: entry?.description || `Remote MCP tool "${name}" approved for this space connector.`,
+      parameters: entry?.inputSchema || { type: 'object', properties: {} },
     },
     x_connector_id: row.id,
     x_space_id: row.space_id,
@@ -63,10 +76,11 @@ export async function resolveRemoteConnectorTools(spaceId, allowedNames = []) {
   );
   const matches = new Map();
   for (const row of rows) {
-    if (!isRemoteMcp(row.type_slug)) continue;
+    if (!isSupportedRemote(row.type_slug)) continue;
     const definition = parseJson(row.custom_definition, {}) || {};
     for (const name of definition.allowed_tools || []) {
       if (!requested.has(name)) continue;
+      if (isGoogleWorkspaceMcp(row.type_slug) && !getGoogleWorkspaceTool(definition, name)) continue;
       const candidates = matches.get(name) || [];
       candidates.push(row);
       matches.set(name, candidates);
@@ -74,7 +88,8 @@ export async function resolveRemoteConnectorTools(spaceId, allowedNames = []) {
   }
   return [...matches.entries()]
     .filter(([, candidates]) => candidates.length === 1)
-    .map(([name, candidates]) => toolDefinition(candidates[0], name));
+    .map(([name, candidates]) => toolDefinition(candidates[0], name))
+    .filter(Boolean);
 }
 
 export async function executeRemoteConnectorTool(toolName, args, context = {}) {
@@ -92,9 +107,19 @@ export async function executeRemoteConnectorTool(toolName, args, context = {}) {
   const binding = candidates[0];
   const row = await dbGet('SELECT * FROM space_connectors WHERE id = ? AND space_id = ?', [binding.x_connector_id, binding.x_space_id]);
   const definition = parseJson(row?.custom_definition, {}) || {};
-  if (!row || row.kind !== 'mcp' || row.status !== 'active' || !isRemoteMcp(row.type_slug)
+  if (!row || row.kind !== 'mcp' || row.status !== 'active' || !isSupportedRemote(row.type_slug)
     || !definition.allowed_tools?.includes(toolName)) {
     return { error: 'tool_not_permitted', tool: toolName, message: `Tool ${toolName} is not approved for this connector.` };
+  }
+  if (isGoogleWorkspaceMcp(row.type_slug)) {
+    try {
+      return await executeGoogleWorkspaceTool(row, toolName, args, {
+        requestApproval: context.requestGoogleApproval,
+      });
+    } catch (error) {
+      if (error instanceof GoogleWorkspaceError) return { error: error.code, tool: toolName, message: error.message };
+      return { error: 'REMOTE_MCP_FAILED', tool: toolName, message: 'Remote MCP operation failed' };
+    }
   }
   try {
     const settings = await resolveRemoteConnectorSettings(row);

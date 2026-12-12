@@ -25,6 +25,7 @@ beforeEach(() => {
     if (url.endsWith('/available-users')) return { success: true, data: { users: [local] } };
     if (url === '/users/agents') return { success: true, data: [{ ...passport, handle: issued ? passport.handle : null }] };
     if (url === '/chat/unread') return { success: true, data: { total_unread: 0 } };
+    if (url.startsWith('/chat/conversations?')) return { success: true, data: { conversations: [], total_count: 0, has_more: false, limit: 50, offset: 0 } };
     if (url === '/ai/agents/11') return { success: true, data: { agents: [] } };
     throw new Error(`Unexpected GET ${url}`);
   });
@@ -88,4 +89,17 @@ it('does not offer global agents when membership cannot be loaded', async () => 
   const { result } = renderHook(() => useDataQueries(params), { wrapper: ProvidersWrapper });
   await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('/users/agents'));
   expect(result.current.usersForMentions).toEqual([]);
+});
+
+it('adds the effective space to inbox requests only while the space filter is active', async () => {
+  vi.mocked(apiClient.get).mockClear();
+  const conversationUrls = () => vi.mocked(apiClient.get).mock.calls.map(([url]) => url).filter(url => url.startsWith('/chat/conversations?'));
+  const { rerender } = renderHook(({ spaceOnly }) => useDataQueries({
+    ...params, activePanel: 'inbox', inboxSpaceOnly: spaceOnly,
+  }), { initialProps: { spaceOnly: true }, wrapper: ProvidersWrapper });
+  await waitFor(() => expect(conversationUrls()).toHaveLength(1));
+  expect(new URL(conversationUrls()[0], 'https://app.godcrm.ai').searchParams.get('space_id')).toBe('11');
+  rerender({ spaceOnly: false });
+  await waitFor(() => expect(conversationUrls()).toHaveLength(2));
+  expect(new URL(conversationUrls()[1], 'https://app.godcrm.ai').searchParams.has('space_id')).toBe(false);
 });

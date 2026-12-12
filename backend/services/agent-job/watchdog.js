@@ -13,6 +13,7 @@ import { setConversationProcessing, isSyncActive } from '../chat/agent-execution
 import { saveStepMessage } from '../AgentLoopService.js';
 import { getStalledJobs } from './query.js';
 import { failJob } from './shared.js';
+import { getActiveProcessPids } from '../labs/ai-execution/process-management.js';
 import { dbAll, isPostgres } from '../../database/connection.js';
 
 const WATCHDOG_INTERVAL_MS = 60 * 1000; // Check every 60 seconds
@@ -62,10 +63,17 @@ export async function _watchdogTick() {
   const stalledJobs = await getStalledJobs();
 
   if (stalledJobs && stalledJobs.length > 0) {
+    const trackedCliPids = new Set(getActiveProcessPids());
     for (const job of stalledJobs) {
       try {
-        // Kill worker process if still alive
         if (job.worker_pid) {
+          if (trackedCliPids.has(job.worker_pid)) {
+            try {
+              process.kill(job.worker_pid, 0);
+              apiLogger.debug({ jobId: job.id, pid: job.worker_pid }, 'AgentJobService: Watchdog left live CLI to its idle timeout');
+              continue;
+            } catch { /* process is no longer alive */ }
+          }
           try { process.kill(job.worker_pid, 'SIGTERM'); } catch { /* already dead */ }
           setTimeout(() => {
             try { process.kill(job.worker_pid, 'SIGKILL'); } catch { /* already dead */ }

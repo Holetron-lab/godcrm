@@ -1,5 +1,7 @@
 export const widgets = {
   en: {
+    rowAdded: "Row added",
+    addRowFailed: "Failed to add row",
     newWidget: 'New module',
     createView: 'Create view',
     tableControls: {
@@ -73,6 +75,8 @@ export const widgets = {
     },
   },
   ru: {
+    rowAdded: "Строка добавлена",
+    addRowFailed: "Не удалось добавить строку",
     newWidget: 'Новый модуль',
     createView: 'Создать представление',
     tableControls: {

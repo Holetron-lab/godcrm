@@ -475,6 +475,7 @@ export function KanbanWidget(props: KanbanWidgetProps) {
               cardTitleColumn={cardTitleColumn}
               cardSubtitleColumn={cardSubtitleColumn}
               assigneeColumn={assigneeCol}
+              spaceId={widget.space_id ?? undefined}
               startDateCol={startDateCol}
               endDateCol={endDateCol}
               colorCol={colorCol}
@@ -510,6 +511,7 @@ export function KanbanWidget(props: KanbanWidgetProps) {
               cardTitleColumn={cardTitleColumn}
               cardSubtitleColumn={cardSubtitleColumn}
               assigneeColumn={assigneeCol}
+              spaceId={widget.space_id ?? undefined}
               scheduledDateColumn={startDateCol}
               dueDateColumn={endDateCol}
               colorColumn={colorCol}

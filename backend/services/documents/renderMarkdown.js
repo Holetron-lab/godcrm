@@ -142,7 +142,7 @@ export async function loadDocumentAtoms(tableId) {
     return {
       id: r.id,
       level: data.level,
-      content: data.content_en || data.content || '',
+      content: data.content_en || data.content_ru || data.content || '',
       type: data.type,
       order: data.order,
       is_collapsed: data.is_collapsed,

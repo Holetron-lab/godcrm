@@ -34,7 +34,7 @@ def main():
         thread=threading.Thread(target=serve,daemon=True);thread.start()
         connect=socket.create_connection
         def fixture(address,timeout=None):
-            if address != ('<DEV_IP>',443):raise ValueError('unexpected_fixture_target')
+            if address != ('<LEGACY_IP>',443):raise ValueError('unexpected_fixture_target')
             return connect(server.getsockname(),timeout)
         worker='godcrm-browser-tls-test-'+str(uuid.uuid4());proxy=Egress(folder/'egress.sock',time.time()+20);result={}
         try:

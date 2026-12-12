@@ -4,6 +4,7 @@ import type {
   SpaceModel,
   CreateSpacePayload,
   UpdateSpacePayload,
+  DeleteSpacePayload,
   SpaceWithProjects,
   SpaceApiResponse,
   SpaceWithProjectsApiResponse,
@@ -20,7 +21,7 @@ import type {
 } from '../types/space.types';
 
 // Helper to parse JSON fields that might be strings
-const parseJsonField = <T>(value: string | T | null | undefined): T | null => {
+function parseJsonField<T>(value: string | T | null | undefined): T | null {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') {
     try {
@@ -30,7 +31,7 @@ const parseJsonField = <T>(value: string | T | null | undefined): T | null => {
     }
   }
   return value;
-};
+}
 
 // Helper to transform API response to SpaceModel
 const toSpaceModel = (space: SpaceApiResponse): SpaceModel => ({
@@ -146,9 +147,10 @@ export const spacesApi = {
   /**
    * Удалить space
    */
-  delete: async (spaceId: number): Promise<void> => {
+  delete: async (spaceId: number, payload: DeleteSpacePayload): Promise<void> => {
     await apiClient.request<{ success: boolean }>(`/spaces/${spaceId}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      body: JSON.stringify(payload)
     });
   },
 

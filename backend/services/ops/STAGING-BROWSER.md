@@ -3,7 +3,8 @@
 Scope: conversation 3660 / backend job 22049. Implementation only; not installed,
 activated, granted, integrated into main, or accepted by QA. Existing offline
 local-qa and staging.preflight channels keep their separate grants/semantics.
-No UI source or infrastructure/installer files are changed.
+No UI source or live infrastructure configuration is changed. Worker/package
+sources are preparation artifacts; installation and activation remain separate.
 
 ## MCP / authenticated routes
 
@@ -20,7 +21,8 @@ agent table resolver. Scope is Development space 11.
 | ops_browser_run | /browser/run | {"suite_id":"axe-v1"} |
 | ops_browser_artifact | /browser/artifact | {"run_id":"UUID","artifact_id":"UUID"} |
 
-Suite enum: `computed-contrast-v1`, `axe-v1`, `trace-metrics-v1`, `clipboard-v1`.
+Suite enum: `computed-contrast-v1`, `axe-v1`, `trace-metrics-v1`, `clipboard-v1`,
+`table-sorting-v1`. Only the last suite permits application fixture writes.
 No additional properties, URL, command, script, args, image, mounts, credentials,
 job, repo or SHA are accepted. Definitions live in tool-definitions/ops.js;
 executable Zod schemas live in stagingBrowserContract.js. Registry rows/tool
@@ -34,24 +36,34 @@ handlers return the data/error object. Success returns PASS/FAIL, durable run_id
 SHA/pins, structured report and cleaned=true. Nonzero/absent evidence is not PASS.
 No raw error messages, worker logs or client extras are stored in run receipts.
 
-## Separate server-owned binding, no issuance in this change
+## Separate server-owned binding and owner/admin provisioning
 
 Migration `100_ops_staging_browser.js` defines ops_browser_grants and
 ops_browser_runs. Apply via the separately authorized migration/install process.
-No migration has been applied to production by this task. The migration test uses
-an isolated schema inside a rolled-back transaction on actual godcrm_test.
+The migration tests use an isolated schema inside a rolled-back transaction on
+actual godcrm_test.
 
-A future authorized provisioner must resolve the actual launcher worktree and
-candidate, then create an expiring immutable binding in ops_browser_grants:
-job_id (numeric agent_jobs.id as text), agent_id, space_id=11, active role, repo,
-candidate_sha, suite_ids, pins, issued_by, expires_at, deadline_seconds (default
-180, max 300). TTL <=1h. Provisioning is NOT exposed to agents or added here.
-Change bindings by revoking and replacing, never by updating an active binding.
-Repo must be the job's allocated /root/wt-* top-level directory, resolved by the
-trusted provisioner, not prompt text. Broker rejects symlink repo paths and
-checks HEAD on each run. Worker must use a committed snapshot of this SHA, never
-execute mutable worktree scripts/dependencies. Staging served candidate must be
-independently verified by the worker; a bundle hash alone is not a backend SHA.
+`POST /api/v3/ops/browser-grants` is available only to the Development space
+owner/admin. Its strict input is `{job_id,suite_ids,ttl_seconds?,deadline_seconds?}`;
+`DELETE /api/v3/ops/browser-grants/:id` revokes a binding. The provisioner re-reads
+the running/processing numeric agent_jobs row and active sysadmin identity, then
+resolves the actual launcher cwd through its server-recorded worker_pid. A
+/root/wt-* cwd binds that worktree; the deployed /srv/godcrm/live chat cwd binds
+the server-owned /root/production/business-crm canonical repository instead. In
+both cases it verifies the committed top-level HEAD and a clean tracked tree,
+except the recognized local .mcp.json change. Installed signed acceptance must
+match that SHA and the current installed pins. The request cannot supply identity,
+space, role, repo, SHA, pins, token or commands. This endpoint neither creates
+acceptance nor mints a gate token; the next trusted launcher spawn does that.
+
+Bindings carry job_id (numeric agent_jobs.id as text), agent_id, space_id=11,
+active role, repo, candidate_sha, suite_ids, pins, issued_by, expires_at and
+deadline_seconds (default 180, max 300). TTL <=1h. Change bindings by revoking
+and replacing, never by editing an active binding. Broker rejects symlink repo
+paths and checks HEAD on each run. Worker must use a committed snapshot of this
+SHA, never execute mutable worktree scripts/dependencies. Staging served
+candidate must be independently verified by the worker; a bundle hash alone is
+not a backend SHA.
 
 The launcher consults this table only when no old ops/staging grant exists, and
 only for the exact dispatched job. Missing browser table fails closed without
@@ -113,15 +125,19 @@ Operations:
    Return `{pins,capabilities,candidate_sha,database:"godcrm_test"}` exactly.
    Capabilities: sandbox, non_root, tls_verified, network_enforced, durable_reaper,
    computed_styles, axe, trace_metrics, isolated_clipboard, sanitized_artifacts
-   (all true), cleanup_ms positive <=10000. Pin/suite/version mismatch blocks.
+   (all true), cleanup_ms positive <=10000. table_sorting must also be true for
+   table-sorting-v1. Pin/suite/version mismatch blocks.
 2. **run**: run_id, worker_id=`godcrm-browser-<run UUID>`, job_id, agent_id,
    space_id, role, repo, candidate_sha, pins, suite_id, deadline_at=EPOCH_MS,
-   cleanup_ms=10000, writes=false. Worker durably registers exact identity before
-   allocating ANY child/container/profile. It validates deadline <=300s and grant
-   context, uses the fixed staging target https://dev.godcrm.ai / godcrm_test,
-   then returns `{run_id,worker_id,report}`. Report schema is in contract JS.
-   Worker suites read only; clipboard round-trip uses a private browser profile
-   and synthetic value. No DB/Access/member fixture writes are enabled.
+   cleanup_ms=10000, writes=true only for table-sorting-v1 and false otherwise.
+   Worker durably registers exact identity before allocating ANY child/container/profile.
+   It validates deadline <=300s and grant context, uses the fixed staging target
+   https://dev.godcrm.ai / godcrm_test, then returns `{run_id,worker_id,report}`.
+   Report schema is in contract JS. Inspection suites remain read only; clipboard
+   uses a private profile and synthetic value. The sorting suite uses a separate
+   short-lived write session and a server-owned table in its dedicated QA project.
+   Fixture creation is retryable by run UUID; remote deletion is mandatory and is
+   retried by the independent reaper using the durable registered run identity.
 3. **cleanup**: run_id, worker_id only. Idempotently remove precisely that recorded
    worker and private profile/clipboard; reply `{run_id,worker_id,cleaned:true}`
    only after verification. Unknown IDs cannot select processes. No broad pkill,
@@ -167,6 +183,13 @@ arrives; a backend-only reaper would not cover broker death.
   is not an agent artifact and must be scrubbed/deleted before publication.
 - clipboard-v1: synthetic write/read in the isolated browser only, return success
   flag without values; no host clipboard and no application fixture mutation.
+- table-sorting-v1: server creates a deterministic table and three synthetic rows
+  in the dedicated QA project. Browser saves Status descending, verifies the API
+  readback and reload, then checks No sorting after one aborted PATCH and retry.
+  Scoped axe runs on the sorting group. Only typed sorting/axe aggregates and
+  fixed action timings are published. Host cleanup and the crash reaper delete
+  only the table whose fixed name contains the registered run UUID; deletion is
+  verified by a subsequent list and unconfirmed cleanup blocks completion.
 
 Infrastructure acceptance: non-root Chromium sandbox; cap-drop/no-new-privileges;
 TLS on; network-enforced staging-only egress covering DNS rebinding, IP literals,

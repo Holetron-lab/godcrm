@@ -2,17 +2,18 @@
 /**
  * ADR-156 Phase 5A — Bootstrap BDD logical tables.
  *
- * Creates the 5 CRM logical tables (bdd_specs, bdd_criteria, bdd_links,
- * bdd_tests, bdd_test_runs) inside space_id=11.
+ * Creates the BDD logical tables (bdd_specs, bdd_criteria, bdd_links,
+ * bdd_tests, bdd_test_runs, bdd_audit_log) inside the selected space.
  *
  * This script is IDEMPOTENT: if a table with the same `name` already exists
- * in space 11, it is skipped. Column adds are not back-filled — existing
+ * in that space, it is skipped. Column adds are not back-filled — existing
  * tables are NOT altered. If you change the schema, drop the table first or
  * add columns manually via the CRM admin UI.
  *
  * Usage:
- *   node scripts/bootstrap-bdd-tables.js            # actually creates
- *   node scripts/bootstrap-bdd-tables.js --dry-run  # just prints plan
+ *   node scripts/bootstrap-bdd-tables.js --space-id 7820            # actually creates
+ *   node scripts/bootstrap-bdd-tables.js --space-id 7820 --dry-run  # just prints plan
+ *   # --space-id defaults to 11 for backward compatibility with the original pilot.
  *
  * It uses direct SQL (pg driver) because this is a one-shot provisioning
  * script, not a hot path. Matches the pattern used in
@@ -23,10 +24,14 @@ import pg from 'pg';
 const { Pool } = pg;
 
 // --- config ---------------------------------------------------------------
-const SPACE_ID = 11;
-// Single parent project to host all 5 BDD tables. You can override with
+const spaceFlagIdx = process.argv.indexOf('--space-id');
+const SPACE_ID = spaceFlagIdx >= 0 ? parseInt(process.argv[spaceFlagIdx + 1], 10) : 11;
+if (!Number.isSafeInteger(SPACE_ID) || SPACE_ID <= 0) {
+  throw new Error('--space-id must be a positive integer');
+}
+// Single parent project to host all BDD tables. You can override with
 // --project-id <id>. If not provided, will pick (or create) a project named
-// "BDD / ADR-156" inside space 11.
+// "BDD / ADR-156" inside the selected space.
 const DEFAULT_PROJECT_NAME = 'BDD / ADR-156';
 const DRY_RUN = process.argv.includes('--dry-run');
 const projectFlagIdx = process.argv.indexOf('--project-id');

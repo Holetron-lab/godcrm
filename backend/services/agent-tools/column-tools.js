@@ -7,9 +7,10 @@
 import { dbGet, dbRun, dbAll, sqlNow, safeJsonParse } from '../../database/connection.js';
 import { z } from 'zod';
 import { VALID_COLUMN_TYPES, persistColumnType, validateColumnConfig } from '../ColumnService.js';
+import { columnKeySchema, deriveColumnKey } from '../../utils/columnKeySchema.js';
 
 export const columnToolHandlers = {
-  async manage_columns({ table_id, action, column_id, name, type, config = {} }, userId) {
+  async manage_columns({ table_id, action, column_id, name, key, type, config = {} }, userId) {
     if ((action === 'create' || action === 'update') && type !== undefined) {
       if (!z.enum(VALID_COLUMN_TYPES).safeParse(type).success) return { error: 'Invalid column type' };
       type = persistColumnType(type);
@@ -19,11 +20,13 @@ export const columnToolHandlers = {
 
     switch (action) {
       case 'create': {
-        if (!name || !type) return { error: 'name and type are required for create' };
+        if (typeof name !== 'string' || !name.trim() || !type) return { error: 'name and type are required for create' };
+        const keyResult = columnKeySchema.safeParse(key === undefined ? deriveColumnKey(name) : key);
+        if (!keyResult.success) return { error: keyResult.error.issues[0].message };
+        const columnName = keyResult.data;
         const cfgCheck = validateColumnConfig(type, config); // ADR-204: content/contact config block
         if (!cfgCheck.ok) return { error: `Invalid ${type} config: ${cfgCheck.error}` };
         config = cfgCheck.normalized ?? config;
-        const columnName = name.toLowerCase().replace(/\s+/g, '_');
         const maxOrder = await dbGet(
           'SELECT COALESCE(MAX(order_index), 0) as max_order FROM table_columns WHERE table_id = ?',
           [table_id]

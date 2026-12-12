@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "templates": {
+    "martin-eden-scene08-previz-v1": {
+      "path": "templates/martin_eden_scene08_previz.py",
+      "sha256": "6830af7e45d4bdb3d3c0013707f7610e962e45fd6e24a7608964a02f165eb3a3"
+    },
+    "martin-eden-scene01-previz-v1": {
+      "path": "templates/martin_eden_scene01_previz.py",
+      "sha256": "03e32663a72673f312791b4703f2172dfc458dcee00238b5391c91ea990a7106"
+    },
+    "martin-eden-scene01-illustrative-fast-v6": {
+      "path": "templates/martin_eden_scene01_illustrative_fast_v6.py",
+      "sha256": "ad669a410d7cb7c1d316229f2be4192127eb88b32ae85a9df6dc7277f4099df2"
+    }
+  }
+}

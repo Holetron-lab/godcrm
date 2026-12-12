@@ -24,6 +24,7 @@ import registerNotificationPrefsRoutes from './notificationPrefsController.js';
 import registerPinRoutes from './pinController.js';
 import registerVoiceNoteRoutes from './voiceNoteController.js';
 import registerPresenceRoutes from './presenceController.js';
+import registerFavoriteRoutes from './favoriteController.js';
 
 // Re-export named exports for backward compatibility (original line 1215)
 export {
@@ -60,5 +61,6 @@ registerNotificationPrefsRoutes(router);
 registerPinRoutes(router);
 registerVoiceNoteRoutes(router);
 registerPresenceRoutes(router);
+registerFavoriteRoutes(router);
 
 export default router;

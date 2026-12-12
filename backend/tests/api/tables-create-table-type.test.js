@@ -8,7 +8,7 @@
 import { describe, test, expect, beforeEach, afterEach, beforeAll } from 'vitest';
 import request from 'supertest';
 import express from 'express';
-import { dbRun, resetAdapter } from '../../database/connection.js';
+import { dbAll, dbGet, dbRun, resetAdapter } from '../../database/connection.js';
 import tablesRouter from '../../routes/v3/tables.js';
 
 const mockAuthMiddleware = (req, res, next) => {
@@ -91,5 +91,29 @@ describe('API v3: POST /tables — table_type persistence', () => {
     const list = await request(app).get(`/api/v3/tables?project_id=${testProjectId}`);
     const row = (list.body?.data || []).find((t) => t.id === tableId);
     expect(row?.table_type ?? null).toBeNull();
+  });
+
+  test('rejects legacy data type without creating a table or columns', async () => {
+    const create = await request(app)
+      .post('/api/v3/tables')
+      .send({ name: 'legacy_types', project_id: testProjectId, columns: [{ name: 'created_at', type: 'data' }] });
+    expect(create.status).toBe(400);
+    expect(await dbGet("SELECT id FROM universal_tables WHERE project_id = $1 AND name = 'legacy_types'", [testProjectId])).toBeNull();
+  });
+
+  test('persists canonical date, relation and aliased long_text types', async () => {
+    const create = await request(app)
+      .post('/api/v3/tables')
+      .send({ name: 'canonical_types', project_id: testProjectId, columns: [
+        { name: 'due_at', type: 'date' },
+        { name: 'parent', type: 'relation' },
+        { name: 'details', type: 'textarea' },
+      ] });
+    expect(create.status).toBe(200);
+    const tableId = create.body?.data?.table?.id;
+    createdTableIds.push(tableId);
+    expect(create.body.data.columns.map(column => column.type)).toEqual(['date', 'relation', 'long_text']);
+    const stored = await dbAll('SELECT type FROM table_columns WHERE table_id = $1 ORDER BY order_index', [tableId]);
+    expect(stored.map(column => column.type)).toEqual(['date', 'relation', 'long_text']);
   });
 });

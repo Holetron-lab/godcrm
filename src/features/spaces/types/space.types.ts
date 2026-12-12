@@ -170,6 +170,11 @@ export interface UpdateSpacePayload {
   files_config?: { tableId: number; tableName: string; tableIcon?: string; projectId: number } | null;
 }
 
+export interface DeleteSpacePayload {
+  conversationAction: 'detach' | 'move';
+  targetSpaceId?: number;
+}
+
 export interface SpaceProject {
   id: number;
   name: string;

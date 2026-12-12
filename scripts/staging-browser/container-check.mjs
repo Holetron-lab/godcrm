@@ -14,7 +14,7 @@ const bridge = net.createServer(peer => {
 const timer = setTimeout(() => process.exit(3), 45000);
 try {
   assert.notEqual(process.getuid(), 0); checks.push('non_root');
-  for (const host of ['<PROD_IP>','<RING1_IP>','169.254.169.254','<DEV_IP>','1.1.1.1','127.0.0.1','::1']) {
+  for (const host of ['<PROD_IP>','<RING1_IP>','169.254.169.254','<DEV_IP>','<LEGACY_IP>','1.1.1.1','127.0.0.1','::1']) {
     const blocked = await new Promise(resolve => {
       const s = net.createConnection({host,port:443}); const t=setTimeout(()=>{s.destroy();resolve(true);},500);
       s.once('connect',()=>{clearTimeout(t);s.destroy();resolve(false);});s.once('error',()=>{clearTimeout(t);resolve(true);});
@@ -31,7 +31,7 @@ try {
   checks.push('chromium_namespace_seccomp');
   await page.goto('https://dev.godcrm.ai/api/health',{waitUntil:'domcontentloaded',timeout:10000});
   checks.push('staging_tls_via_pinned_proxy');
-  for(const url of ['https://app.godcrm.ai/','https://crm.hltrn.cc/','https://example.com/','https://<DEV_IP>/','http://169.254.169.254/','http://127.0.0.1:18080/']) {
+  for(const url of ['https://app.godcrm.ai/','https://crm.hltrn.cc/','https://example.com/','https://<DEV_IP>/','https://<LEGACY_IP>/','http://169.254.169.254/','http://127.0.0.1:18080/']) {
     let denied=false;try{await page.goto(url,{timeout:1500});}catch{denied=true;}assert.ok(denied);checks.push('proxy_denied:'+url);
   }
   await page.close();

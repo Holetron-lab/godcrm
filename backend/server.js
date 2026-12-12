@@ -80,9 +80,12 @@ import screenshotsRoutesV3 from './routes/v3/screenshots.js'; // Screenshot Serv
 import pesRoutesV3 from './routes/v3/pes.js'; // PES ↔ CRM Bridge
 import nowStateRoutesV3 from './routes/v3/now-state.js'; // ADR-171 T1: NowState read-model
 import pesAppRoutes from './routes/v3/pes/appRoutes.js'; // PES Mini App (public)
+import palevoCheckerRoutes from './routes/v3/tools/palevo-checker.js'; // ADR-140: Палевность Checker (public)
+import vspomilRoutes from './routes/v3/tools/vspomnil.js'; // Вспомнил! AI recall tool (public)
 import pluginRoutesV3 from './routes/v3/plugin.js'; // Plugin API (Photoshop, etc.)
 import bddRoutesV3 from './routes/v3/bdd.js'; // ADR-156 Phase 5A: BDD test runs
 import connectorsAuthedRouter, { connectorsCallbackRouter } from './routes/v3/connectors.js'; // ADR-0028 Phase 1: Space Connectors
+import { vkAuthedRouter, vkCallbackRouter } from './routes/v3/vk.js';
 import opsAuthedRouter, { opsGateRouter } from './routes/v3/ops.js'; // Constitution v4.3 ops profiles: diagnostics / local-qa broker
 import { reapOpsWorkers } from './services/ops/opsBroker.js'; // ops broker crash recovery
 import stagingAuthedRouter, { stagingGateRouter } from './routes/v3/ops-staging.js'; // staging channel: sysadmin preflight via independent executor
@@ -312,6 +315,9 @@ app.use('/api/v3/content-pipeline', contentPipelineRoutesV3);
 app.use('/api/v3/public', publicRoutesV3);
 // PES Mini App (public, no auth — must be before catch-all /api/v3 authenticated routes)
 app.use('/api/v3/pes', pesAppRoutes);
+// ADR-140: Палевность Checker (public, no auth)
+app.use('/api/v3/tools', palevoCheckerRoutes);
+app.use('/api/v3/tools/vspomnil', vspomilRoutes);
 
 // ADR-156 iter-5 Task 4: /api/v3/echo — smoke-test endpoint for BDD curl runner.
 // Public (no auth) by design; globalLimiter above rate-limits abuse (10k/15m in prod).
@@ -326,6 +332,8 @@ app.post('/api/v3/echo', (req, res) => {
 // any `app.use('/api/v3', authenticate, ...)` chain — state JWT carries identity,
 // the upstream OAuth provider redirect arrives without our auth header.
 app.use('/api/v3/connectors', connectorsCallbackRouter);
+// VK Callback authenticates by the per-channel intake token, group and secret.
+app.use('/api/v3/vk', vkCallbackRouter);
 
 // Ops profiles agent transport: authenticated by the spawn-time gate token,
 // not by a user JWT — so it too sits BEFORE the `authenticate` chain.
@@ -396,6 +404,7 @@ app.use('/api/v3/bdd', authenticate, bddRoutesV3); // ADR-156 Phase 5A: BDD test
 
 // ADR-0028 Phase 1: Space Connectors authed routes (callback mounted earlier, ~line 249).
 app.use('/api/v3', authenticate, connectorsAuthedRouter);
+app.use('/api/v3', authenticate, vkAuthedRouter);
 app.use('/api/v3', authenticate, opsAuthedRouter); // ops grants lifecycle (space owner/admin gate inside)
 app.use('/api/v3', authenticate, stagingAuthedRouter); // staging channel grants / receipts / leases (staging-space owner gate inside)
 app.use('/api/v3', authenticate, mailRoutesV3); // ADR-160: Mail module routes (/spaces/:id/mail/*)
@@ -641,14 +650,14 @@ httpServer.on('error', (err) => {
     _listenRetries++;
     apiLogger.warn({ port: PORT, attempt: _listenRetries, max: MAX_LISTEN_RETRIES },
       'Port in use, retrying...');
-    setTimeout(() => httpServer.listen(PORT), LISTEN_RETRY_DELAY);
+    setTimeout(() => httpServer.listen(PORT, config.BIND_HOST), LISTEN_RETRY_DELAY);
   } else {
     apiLogger.error({ err }, 'Server error');
     process.exit(1);
   }
 });
 
-const server = httpServer.listen(PORT, () => {
+const server = httpServer.listen(PORT, config.BIND_HOST, () => {
   logger.info({ port: PORT, version: '0.003.000' }, '🚀 GOD CRM Server started');
   apiLogger.info('API Routes v3 ready');
 
@@ -867,6 +876,14 @@ const server = httpServer.listen(PORT, () => {
     });
   }
 
+  if (process.env.NODE_ENV !== 'test') {
+    import('./services/vk/worker.js').then(({ startVkCommunityWorker }) => {
+      startVkCommunityWorker();
+    }).catch(err => {
+      apiLogger.error({ err }, 'Failed to start VK Community worker');
+    });
+  }
+
   // ADR-0011 §Phase D: Verification TTL sweeper (hourly; flag-gated)
   if (process.env.NODE_ENV !== 'test' && process.env.VERIFICATION_COLUMN_ENABLED === 'true') {
     import('./services/verification/ttlSweeper.js').then(({ startVerificationTTLSweeper }) => {
@@ -978,6 +995,14 @@ async function gracefulShutdown(signal) {
     apiLogger.info('Shutdown: ConnectorRefreshScheduler stopped');
   } catch (err) {
     apiLogger.error({ err }, 'Shutdown: Failed to stop ConnectorRefreshScheduler');
+  }
+
+  try {
+    const { stopVkCommunityWorker } = await import('./services/vk/worker.js');
+    await stopVkCommunityWorker();
+    apiLogger.info('Shutdown: VK Community worker stopped');
+  } catch (err) {
+    apiLogger.error({ err }, 'Shutdown: Failed to stop VK Community worker');
   }
 
   // 2e. Stop agent run dispatcher (ADR-0030 Phase 2)

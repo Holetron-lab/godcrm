@@ -213,6 +213,7 @@ export const aiChatEN = {
   "byLastMessage": "By last message",
   "unreadOnly": "Unread only",
   "chatType": "Chat type",
+  "currentSpaceOnly": "Current space only",
   "aIChats": "AI chats",
   "groupChats": "Group chats",
   "directChats": "Direct chats",

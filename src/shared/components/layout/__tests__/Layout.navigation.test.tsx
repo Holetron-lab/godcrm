@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -31,7 +32,11 @@ it('keeps the header, menu and chat draft visible while a new route loads', asyn
   const router = createMemoryRouter([{ element: <Layout />, children: [
     { path: '/spaces', element: <p>Spaces</p> }, { path: '/help', element: <NextPage /> },
   ] }], { initialEntries: ['/spaces'] });
-  render(<Suspense fallback={<p>Whole app loading</p>}><RouterProvider router={router} /></Suspense>);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Suspense fallback={<p>Whole app loading</p>}><RouterProvider router={router} /></Suspense>
+    </QueryClientProvider>,
+  );
   const header = screen.getByRole('banner');
   const draft = screen.getByRole('textbox', { name: 'Chat draft' });
   fireEvent.change(draft, { target: { value: 'Unsent message' } });

@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import { canonicalizeColumnType } from '../../../../../../shared/column-types.js';
+import { CONTENT_MODES } from '../../../../../../shared/column-types.js';
 import { Select } from '@/shared/components/ui';
 import type { ColumnModel, ColumnRelationConfig } from '@/features/tables/types/table.types';
 import type { ColumnType } from '@/shared/types';
@@ -121,7 +122,7 @@ export const TypeTab = ({
   const columnTypes = getColumnTypeOptions(language);
   const settingsType = canonicalizeColumnType(draft.type);
   // Preserve the selected legacy type when editing an existing column.
-  if (!columnTypes.some(({ value }) => value === draft.type)) {
+  if (!columnTypes.some(({ value }) => value === settingsType)) {
     const meta = COLUMN_TYPE_METADATA[draft.type];
     columnTypes.push({ value: draft.type, label: (language === 'en' ? meta?.labelEn : meta?.label) ?? draft.type });
   }
@@ -129,7 +130,7 @@ export const TypeTab = ({
     <div className="space-y-4">
       <Select
         label={t('columnSettings.columnType')}
-        value={draft.type}
+        value={settingsType}
         onChange={(value) => setDraft({ ...draft, type: value as ColumnType })}
         options={columnTypes}
         disabled={isSystemColumnId(draft.id)}
@@ -256,8 +257,13 @@ export const TypeTab = ({
         />
       )}
 
-      {/* Image settings */}
-      {draft.type === 'image' && (
+      {draft.type === 'content' && <Select label={t('columnTypes.content.mode')}
+        value={draft.config?.content?.mode ?? 'gallery'}
+        options={CONTENT_MODES.map(value => ({ value, label: value === 'gallery' ? t('columnTypes.content.gallery') : t('columnTypes.content.audio') }))}
+        onChange={mode => setDraft({ ...draft, config: { ...draft.config, content: { version: 1, mode: mode === 'audio' ? 'audio' : 'gallery' } } })} />}
+
+      {/* Content retains the existing image display and file source settings. */}
+      {(draft.type === 'image' || draft.type === 'content') && (
         <>
           <ImageColumnSettings
             draft={draft}

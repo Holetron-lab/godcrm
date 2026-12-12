@@ -25,7 +25,9 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/run/godcrm-staging-browser /var/lib/godcrm-staging-browser
 PrivateTmp=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=<LEGACY_IP>/32
 StandardOutput=null
 StandardError=null
 [Install]

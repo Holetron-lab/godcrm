@@ -632,10 +632,10 @@ const rateLimits = new Map();
  * Get or create a rate limit entry for a given key
  *
  * @param {string} key - The rate limit key (e.g., 'user:123' or 'agent:456')
+ * @param {number} [now] - Current timestamp shared by the caller
  * @returns {{ count: number, resetTime: number }} Rate limit entry
  */
-function getRateLimitEntry(key) {
-  const now = Date.now();
+function getRateLimitEntry(key, now = Date.now()) {
   let entry = rateLimits.get(key);
 
   // If entry doesn't exist or has expired, create a new one
@@ -675,7 +675,7 @@ export function checkRateLimit(userId, agentId) {
   const userKey = `user:${userId}`;
 
   // Get user rate limit entry
-  const userEntry = getRateLimitEntry(userKey);
+  const userEntry = getRateLimitEntry(userKey, now);
   const userRemaining = Math.max(0, RATE_LIMIT_PER_USER - userEntry.count);
   const userResetIn = Math.ceil((userEntry.resetTime - now) / 1000);
 
@@ -685,7 +685,7 @@ export function checkRateLimit(userId, agentId) {
 
   if (agentId !== undefined && agentId !== null) {
     const agentKey = `agent:${agentId}`;
-    const agentEntry = getRateLimitEntry(agentKey);
+    const agentEntry = getRateLimitEntry(agentKey, now);
     agentRemaining = Math.max(0, RATE_LIMIT_PER_AGENT - agentEntry.count);
     agentResetIn = Math.ceil((agentEntry.resetTime - now) / 1000);
   }

@@ -148,8 +148,22 @@ describe('configuration and HTTP failures', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  test('normalizes a trailing slash in the selected Level site origin', async () => {
+    connector = createLevelDelegatedConnector({
+      fetchImpl: fetchMock, getSecret, allowedScopes: ['orders.view'], origin: ' https://level.test/ ',
+    });
+    await expect(exchange()).resolves.toEqual(tokenResponse);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://level.test/api/oauth/token-exchange');
+  });
+
   test('rejects non-HTTPS or credentialed connector origins before reading secrets', async () => {
-    for (const origin of ['http://level.test', 'https://user:pass@level.test', 'https://level.test/path']) {
+    for (const origin of [
+      'http://level.test',
+      'https://user:pass@level.test',
+      'https://level.test/path',
+      'https://level.test?next=evil.test',
+      'https://level.test#fragment',
+    ]) {
       connector = createLevelDelegatedConnector({ fetchImpl: fetchMock, getSecret, allowedScopes: ['orders.view'], origin });
       await expect(exchange()).rejects.toThrow('LEVEL_CONNECTOR_CONFIG_INVALID');
     }
@@ -164,5 +178,114 @@ describe('configuration and HTTP failures', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(error)).not.toContain(assertion);
     expect(JSON.stringify(error)).not.toContain(clientSecret);
+  });
+});
+
+describe('delegated admin API requests', () => {
+  beforeEach(() => {
+    connector = createLevelDelegatedConnector({
+      getSecret,
+      fetchImpl: fetchMock,
+      allowedScopes: ['orders.view', 'orders.edit', 'products.view', 'products.edit'],
+      origin: 'https://level.test',
+      timeoutMs: 1234,
+    });
+  });
+
+  function request(overrides = {}) {
+    return connector.request({
+      subjectToken: assertion,
+      method: 'GET',
+      path: '/api/agent/products/list',
+      scopes: ['products.view'],
+      query: { page: 2, expand: ['category', 'brand'], in_stock: true },
+      ...overrides,
+    });
+  }
+
+  test('exchanges once, calls only the pinned admin API, and revokes the runtime token', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ ...tokenResponse, scope: 'products.view' }))
+      .mockResolvedValueOnce(jsonResponse({ data: { items: [{ id: 42 }] } }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+
+    await expect(request()).resolves.toEqual({
+      status: 200,
+      data: { data: { items: [{ id: 42 }] } },
+      grantedScopes: ['products.view'],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe('https://level.test/api/agent/products/list?page=2&expand=category&expand=brand&in_stock=true');
+    expect(url).not.toContain(delegatedToken);
+    expect(init).toMatchObject({
+      method: 'GET',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${delegatedToken}`,
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    });
+    expect(init.body).toBeUndefined();
+    expect(fetchMock.mock.calls[2][0]).toBe('https://level.test/api/oauth/revoke');
+  });
+
+  test('sends a JSON mutation once and treats revocation as best effort', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ ...tokenResponse, scope: 'products.edit' }))
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 42, is_visible: false } }))
+      .mockRejectedValueOnce(new Error('revocation connection reset'));
+
+    await expect(request({
+      method: 'PATCH',
+      path: '/api/agent/products/42',
+      scopes: ['products.edit'],
+      query: undefined,
+      body: { is_visible: false },
+    })).resolves.toMatchObject({ status: 200, grantedScopes: ['products.edit'] });
+    const [, init] = fetchMock.mock.calls[1];
+    expect(init.method).toBe('PATCH');
+    expect(init.body).toBe(JSON.stringify({ is_visible: false }));
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    'https://evil.test/api/agent/products/list',
+    '//evil.test/products',
+    '/api/products/list',
+    '/api/agent/../oauth/revoke',
+    '/api/agent/products/%2e%2e',
+  ])('rejects an untrusted API path %j before minting a token', async (path) => {
+    await expect(request({ path })).rejects.toThrow('LEVEL_API_REQUEST_INVALID');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getSecret).not.toHaveBeenCalled();
+  });
+
+  test('never retries an uncertain API submission and sanitizes the failure', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ ...tokenResponse, scope: 'products.view' }))
+      .mockRejectedValueOnce(new Error(`socket closed with ${delegatedToken} ${assertion} ${clientSecret}`))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const error = await request().catch((value) => value);
+    expect(error.message).toBe('LEVEL_API_UNAVAILABLE');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes('/api/agent/')).length).toBe(1);
+    expect(JSON.stringify(error)).not.toContain(delegatedToken);
+    expect(JSON.stringify(error)).not.toContain(assertion);
+    expect(JSON.stringify(error)).not.toContain(clientSecret);
+  });
+
+  test('sanitizes API errors and still revokes the token', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ ...tokenResponse, scope: 'products.view' }))
+      .mockResolvedValueOnce(jsonResponse({ error: 'insufficient_scope', debug: delegatedToken }, 403))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const error = await request().catch((value) => value);
+    expect(error.message).toBe('LEVEL_API_HTTP_403');
+    expect(JSON.stringify(error)).not.toContain(delegatedToken);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

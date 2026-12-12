@@ -86,6 +86,7 @@ export interface ExpandableCardProps {
   cardTitleColumn: string;
   cardSubtitleColumn?: string;
   assigneeColumn?: string;
+  spaceId?: number;
   scheduledDateColumn?: string;
   dueDateColumn?: string;
   colorColumn?: string;
@@ -135,6 +136,7 @@ export interface KanbanDraggableCardProps {
   cardTitleColumn: string;
   cardSubtitleColumn?: string;
   assigneeColumn?: string;
+  spaceId?: number;
   startDateCol?: string;
   endDateCol?: string;
   colorCol?: string;
@@ -168,6 +170,7 @@ export interface KanbanDroppableColumnProps {
   cardTitleColumn: string;
   cardSubtitleColumn?: string;
   assigneeColumn?: string;
+  spaceId?: number;
   startDateCol?: string;
   endDateCol?: string;
   colorCol?: string;

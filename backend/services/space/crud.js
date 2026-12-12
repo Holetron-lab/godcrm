@@ -606,38 +606,51 @@ export async function updateSpace(spaceId, updates) {
 }
 
 /**
- * Delete an empty space and its empty default dashboards atomically.
+ * Delete a space and its workspace children atomically, even when cascade FKs are absent.
  * @param {number} spaceId - Space ID
+ * @param {{ conversationAction?: 'detach' | 'move', targetSpaceId?: number }} options - Conversation preservation options
  * @returns {Promise<void>}
  */
-export async function deleteSpace(spaceId) {
+export async function deleteSpace(spaceId, { conversationAction = 'detach', targetSpaceId } = {}) {
   await withTransactionAsync(async (trx) => {
     // Match deleteEmptyDashboard's lock order; wait for in-flight widget writers.
-    const dashboards = await trx.all('SELECT id FROM dashboards WHERE space_id = ? ORDER BY id FOR UPDATE', [spaceId]);
+    await trx.all(`
+      SELECT id FROM dashboards WHERE space_id = ?
+        OR project_id IN (SELECT id FROM projects WHERE space_id = ?)
+      ORDER BY id FOR UPDATE
+    `, [spaceId, spaceId]);
     const space = await trx.get('SELECT id FROM spaces WHERE id = ? FOR UPDATE', [spaceId]);
     if (!space) throw new Error('Space not found');
-
-    for (const dashboard of dashboards) {
-      await trx.run(`
-        DELETE FROM dashboards d WHERE d.id = ? AND d.space_id = ?
-          AND d.is_default = ? AND d.project_id IS NULL AND d.user_id IS NULL
-          AND NOT EXISTS (
-            SELECT 1 FROM widgets w WHERE w.dashboard_id = d.id
-              OR (w.owner_kind = 'dashboard' AND w.owner_id = d.id)
-          )
-      `, [dashboard.id, spaceId, toBool(true)]);
+    if (conversationAction !== 'detach' && conversationAction !== 'move') {
+      throw new Error('Invalid conversation action');
+    }
+    if (conversationAction === 'move') {
+      if (!Number.isInteger(targetSpaceId) || targetSpaceId <= 0 || targetSpaceId === spaceId) {
+        throw new Error('A different target space is required');
+      }
+      const targetSpace = await trx.get('SELECT id FROM spaces WHERE id = ? FOR UPDATE', [targetSpaceId]);
+      if (!targetSpace) throw new Error('Target space not found');
     }
 
-    const deleted = await trx.get(`
-      DELETE FROM spaces s WHERE s.id = ?
-        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.space_id = s.id)
-        AND NOT EXISTS (SELECT 1 FROM dashboards d WHERE d.space_id = s.id)
-      RETURNING s.id
-    `, [spaceId]);
-    if (!deleted) {
-      throw Object.assign(new Error('Remove projects and dashboards before deleting this space'), {
-        code: 'SPACE_NOT_EMPTY'
-      });
+    const spaceOwnedTables = [
+      'calendar_events', 'fitness_exercises', 'fitness_workouts', 'modules', 'wellness_levels',
+      'wellness_points', 'wellness_profiles', 'wellness_streaks', 'wellness_user_achievements',
+      'wellness_vitals', 'widget_library'
+    ];
+    for (const table of spaceOwnedTables) {
+      await trx.run(`DELETE FROM ${table} WHERE space_id = ?`, [spaceId]);
     }
+    const projectFilter = 'SELECT id FROM projects WHERE space_id = ?';
+    await trx.run('UPDATE conversations SET space_id = ?, updated_at = CURRENT_TIMESTAMP WHERE space_id = ?', [conversationAction === 'move' ? targetSpaceId : null, spaceId]);
+    await trx.run(`DELETE FROM table_rows WHERE table_id IN (SELECT id FROM universal_tables WHERE project_id IN (${projectFilter}))`, [spaceId]);
+    await trx.run(`DELETE FROM table_columns WHERE table_id IN (SELECT id FROM universal_tables WHERE project_id IN (${projectFilter}))`, [spaceId]);
+    await trx.run(`
+      DELETE FROM widgets WHERE dashboard_id IN (SELECT id FROM dashboards WHERE space_id = ? OR project_id IN (${projectFilter}))
+        OR (owner_kind = 'dashboard' AND owner_id IN (SELECT id FROM dashboards WHERE space_id = ? OR project_id IN (${projectFilter})))
+    `, [spaceId, spaceId, spaceId, spaceId]);
+    await trx.run(`DELETE FROM dashboards WHERE space_id = ? OR project_id IN (${projectFilter})`, [spaceId, spaceId]);
+    await trx.run(`DELETE FROM universal_tables WHERE project_id IN (${projectFilter})`, [spaceId]);
+    await trx.run('DELETE FROM projects WHERE space_id = ?', [spaceId]);
+    await trx.run('DELETE FROM spaces WHERE id = ?', [spaceId]);
   });
 }

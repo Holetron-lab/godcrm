@@ -49,6 +49,11 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  if (!state.privateKey) {
+    const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    state.privateKey = pair.privateKey.export({ type: 'pkcs8', format: 'pem' });
+    state.publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' });
+  }
   await dbRun(`TRUNCATE ${state.schema}.agent_jobs, ${state.schema}.conversation_participants, ${state.schema}.users, ${state.schema}.conversations`);
   await dbRun(`INSERT INTO ${state.schema}.conversations VALUES (42, 35)`);
   await dbRun(`INSERT INTO ${state.schema}.users VALUES (123, 'human', 'active')`);
@@ -90,6 +95,14 @@ test('issues a 60-second RS256 assertion only from the live job and participants
   expect(JSON.stringify(await dbAll(`SELECT * FROM ${state.schema}.agent_jobs`))).not.toContain(assertion);
 });
 
+test('pins the assertion audience to the selected Level installation', async () => {
+  const selectedAudience = 'https://admin.level-example.test/api/oauth/token-exchange';
+  const assertion = await createLevelSubjectAssertion(runtime, selectedAudience);
+  expect(jwt.verify(assertion, state.publicKey, {
+    algorithms: ['RS256'], issuer, audience: selectedAudience,
+  })).toMatchObject({ aud: selectedAudience, sub: '123', space_id: 35 });
+});
+
 test.each([
   ['missing job', { jobId: 999, agentId: 17, spaceId: 35 }, async () => {}],
   ['completed job', runtime, async () => dbRun(`UPDATE ${state.schema}.agent_jobs SET status = 'completed'`)],
@@ -113,4 +126,41 @@ test('rejects caller-supplied identity and assertion fields', async () => {
 test('fails closed instead of falling back to another signing algorithm', async () => {
   state.privateKey = '';
   await expect(createLevelSubjectAssertion(runtime)).rejects.toThrow('LEVEL_OIDC_RS256_UNAVAILABLE');
+});
+
+test('keeps Space 35 as the default and rejects Space 7820 until explicitly allowed', async () => {
+  const previous = process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+  delete process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+  try {
+    await dbRun(`UPDATE ${state.schema}.conversations SET space_id = 7820`);
+    await expect(createLevelSubjectAssertion({ ...runtime, spaceId: 7820 })).rejects.toThrow('LEVEL_JOB_FORBIDDEN');
+  } finally {
+    if (previous === undefined) delete process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+    else process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS = previous;
+  }
+});
+
+test('signs the runtime Space 7820 only when both runtime configuration and live job match', async () => {
+  const previous = process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+  process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS = '35,7820';
+  try {
+    await dbRun(`UPDATE ${state.schema}.conversations SET space_id = 7820`);
+    const assertion = await createLevelSubjectAssertion({ ...runtime, spaceId: 7820 });
+    expect(jwt.decode(assertion)).toMatchObject({ space_id: 7820, sub: '123', crm_agent_id: '17' });
+    await expect(createLevelSubjectAssertion(runtime)).rejects.toThrow('LEVEL_JOB_FORBIDDEN');
+  } finally {
+    if (previous === undefined) delete process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+    else process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS = previous;
+  }
+});
+
+test('fails closed when the configured Space allowlist is malformed', async () => {
+  const previous = process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+  process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS = '35,not-a-space';
+  try {
+    await expect(createLevelSubjectAssertion(runtime)).rejects.toThrow('LEVEL_JOB_FORBIDDEN');
+  } finally {
+    if (previous === undefined) delete process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS;
+    else process.env.LEVEL_AGENT_ALLOWED_SPACE_IDS = previous;
+  }
 });

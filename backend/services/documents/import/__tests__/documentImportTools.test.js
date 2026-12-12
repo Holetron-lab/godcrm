@@ -7,7 +7,6 @@ const getJob = vi.fn();
 const resolveDocumentImportScope = vi.fn();
 const requireDocumentEditor = vi.fn();
 const readConversationAttachment = vi.fn();
-const assertJobScope = vi.fn();
 const finalizeDocumentImport = vi.fn();
 
 vi.mock('../instance.js', () => ({
@@ -17,11 +16,11 @@ vi.mock('../instance.js', () => ({
     getJob: (...args) => getJob(...args),
   },
 }));
-vi.mock('../attachmentScope.js', () => ({
+vi.mock('../attachmentScope.js', async (importOriginal) => ({
+  ...await importOriginal(),
   resolveDocumentImportScope: (...args) => resolveDocumentImportScope(...args),
   requireDocumentEditor: (...args) => requireDocumentEditor(...args),
   readConversationAttachment: (...args) => readConversationAttachment(...args),
-  assertJobScope: (...args) => assertJobScope(...args),
 }));
 vi.mock('../../resolveBinding.js', () => ({
   resolveBinding: vi.fn().mockResolvedValue({ project_id: 7, registry_table_id: 2197 }),
@@ -40,7 +39,6 @@ beforeEach(() => {
   resolveDocumentImportScope.mockReset().mockResolvedValue({ conversationId: 3891, spaceId: 11, userId: 1 });
   requireDocumentEditor.mockReset().mockResolvedValue(undefined);
   readConversationAttachment.mockReset().mockResolvedValue({ bytes: Buffer.from('%PDF-'), name: 'a.pdf' });
-  assertJobScope.mockReset().mockResolvedValue(undefined);
   finalizeDocumentImport.mockReset().mockResolvedValue({ success: true, status: 'completed', document_id: 123, registry_table_id: 2197 });
 });
 
@@ -55,8 +53,11 @@ describe('document import MCP handlers', () => {
     expect(schedule).toHaveBeenCalledWith('6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10');
   });
 
-  it('finalizes a converted job without exposing Markdown', async () => {
-    getJob.mockResolvedValue({ id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10', status: 'converted', project_id: 7, result_markdown: '# Secret' });
+  it('finalizes a converted same-space job without exposing Markdown', async () => {
+    getJob.mockResolvedValue({
+      id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10', status: 'converted', project_id: 7,
+      space_id: 11, conversation_id: 3891, requested_by: 1, result_markdown: '# Secret',
+    });
     const result = await checkDocumentImport({ import_id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10' }, context);
 
     expect(finalizeDocumentImport).toHaveBeenCalledTimes(1);
@@ -64,11 +65,38 @@ describe('document import MCP handlers', () => {
     expect(result.document_id).toBe(123);
   });
 
-  it('fails closed when the runtime scope rejects the job', async () => {
-    getJob.mockResolvedValue({ id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10', status: 'converted', project_id: 7 });
-    assertJobScope.mockRejectedValue(new Error('DOCUMENT_IMPORT_ACCESS_DENIED'));
+  it('finalizes when the source conversation and target project spaces differ', async () => {
+    getJob.mockResolvedValue({
+      id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10', status: 'converted', project_id: 8463,
+      space_id: 7840, conversation_id: 3891, requested_by: 1, result_markdown: '# Secret',
+    });
+
+    const result = await checkDocumentImport({ import_id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10' }, context);
+
+    expect(requireDocumentEditor).toHaveBeenCalledWith(1, 8463);
+    expect(finalizeDocumentImport).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ success: true, status: 'completed', document_id: 123 });
+  });
+
+  it('denies another source conversation before target authorization', async () => {
+    getJob.mockResolvedValue({
+      id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10', status: 'converted', project_id: 8463,
+      space_id: 7840, conversation_id: 9999, requested_by: 1,
+    });
 
     await expect(checkDocumentImport({ import_id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10' }, context)).resolves.toEqual({ error: 'DOCUMENT_IMPORT_ACCESS_DENIED' });
+    expect(requireDocumentEditor).not.toHaveBeenCalled();
+    expect(finalizeDocumentImport).not.toHaveBeenCalled();
+  });
+
+  it('does not finalize when target editor authorization fails', async () => {
+    getJob.mockResolvedValue({
+      id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10', status: 'converted', project_id: 8463,
+      space_id: 7840, conversation_id: 3891, requested_by: 1,
+    });
+    requireDocumentEditor.mockRejectedValue(new Error('DOCUMENT_EDITOR_REQUIRED'));
+
+    await expect(checkDocumentImport({ import_id: '6f32c876-59d1-4a3f-9b6b-c9a0d52f0c10' }, context)).resolves.toEqual({ error: 'DOCUMENT_EDITOR_REQUIRED' });
     expect(finalizeDocumentImport).not.toHaveBeenCalled();
   });
 });

@@ -119,7 +119,7 @@ export const UserCard = ({
       >
         {/* User header */}
         <div className="flex items-center gap-2">
-          <Avatar url={user.avatar} emoji={user.agent_icon || (isService ? '🔧' : null)} name={user.name} color={avatarColor} size={40} />
+          <Avatar url={user.avatar} emoji={user.agent_icon || (isService ? '🔧' : null)} name={user.name} color={avatarColor} size={40} className="[&_span]:text-[var(--text-primary)]" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-medium text-[var(--text-primary)] truncate select-text" title={user.name}>
@@ -261,18 +261,18 @@ export const UserCard = ({
             <span className="text-[var(--text-secondary)]">{t('Гранулярный доступ не настроен', 'Granular access not configured')}</span>
           )}
         </div>
-          <h5 className="text-xs font-medium text-[var(--text-secondary)]">
+          <h4 className="text-xs font-medium text-[var(--text-secondary)]">
             {t('Гранулярный доступ для', 'Granular access for')} {user.name}
-          </h5>
+          </h4>
 
           {/* Current entity role selector - shown based on entityType */}
           {entityType !== 'space' && (
             <div className="p-3 rounded-lg bg-[var(--accent-primary)]/5 border border-[var(--accent-primary)]/20 space-y-3">
-              <h6 className="text-xs font-semibold text-[var(--accent-primary)]">
+              <h5 className="text-xs font-semibold text-[var(--accent-primary)]">
                 {entityType === 'project' && t(`📁 Роль в проекте (ID: ${entityId})`, `📁 Role in project (ID: ${entityId})`)}
                 {entityType === 'table' && t(`📋 Роль в таблице (ID: ${entityId})`, `📋 Role in table (ID: ${entityId})`)}
                 {entityType === 'column' && t(`📊 Роль в колонке (ID: ${entityId})`, `📊 Role in column (ID: ${entityId})`)}
-              </h6>
+              </h5>
 
               {/* Role selector for current entity */}
               <div className="flex items-center gap-3">
@@ -353,7 +353,7 @@ export const UserCard = ({
             <>
               {/* Project access grid */}
               <div className="space-y-2">
-                <h6 className="text-xs font-medium text-[var(--text-primary)]">{t('📁 Проекты', '📁 Projects')}</h6>
+                <h5 className="text-xs font-medium text-[var(--text-primary)]">📁 {translate('userAccess.panel.projectsHeading')}</h5>
                 <div className="grid grid-cols-5 gap-1 text-[10px]">
                   <div className="p-1 rounded bg-yellow-500/10 text-[var(--text-primary)]">
                     <div className="font-medium">Owner</div>
@@ -380,7 +380,7 @@ export const UserCard = ({
 
               {/* Table access grid */}
               <div className="space-y-2">
-                <h6 className="text-xs font-medium text-[var(--text-primary)]">{t('📋 Таблицы', '📋 Tables')}</h6>
+                <h5 className="text-xs font-medium text-[var(--text-primary)]">📋 {translate('userAccess.panel.tablesHeading')}</h5>
                 <div className="grid grid-cols-5 gap-1 text-[10px]">
                   <div className="p-1 rounded bg-yellow-500/10 text-[var(--text-primary)]">
                     <div className="font-medium">Owner</div>
@@ -407,7 +407,7 @@ export const UserCard = ({
 
               {/* Column access grid */}
               <div className="space-y-2">
-                <h6 className="text-xs font-medium text-[var(--text-primary)]">{t('📊 Колонки', '📊 Columns')}</h6>
+                <h5 className="text-xs font-medium text-[var(--text-primary)]">📊 {translate('userAccess.panel.columnsHeading')}</h5>
                 <div className="grid grid-cols-5 gap-1 text-[10px]">
                   <div className="p-1 rounded bg-yellow-500/10 text-[var(--text-primary)]">
                     <div className="font-medium">Owner</div>

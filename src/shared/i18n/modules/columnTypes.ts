@@ -1,5 +1,15 @@
 export const columnTypes = {
   en: {
+    content: {
+      label: 'Content', description: 'Image, video and audio gallery',
+      mode: 'Content mode', gallery: 'Gallery', audio: 'Audio', attachment: 'Attachment',
+      previous: 'Previous attachment', next: 'Next attachment', play: 'Play {name}', remove: 'Remove {name}',
+      add: 'Add media', count: 'Attachments', saving: 'Saving', unavailable: 'Unavailable URL',
+      legacy: 'Legacy attachments (read only)', chooseMedia: 'Choose an image, video or audio file.',
+      saveError: 'Could not save. Your attachments are unchanged.',
+      uploadError: 'Upload failed. Existing attachments are unchanged.',
+    },
+    user: { label: 'User', description: 'Human or agent by user ID' },
     text: {
       label: 'Text',
       description: 'Plain text',
@@ -45,8 +55,8 @@ export const columnTypes = {
       description: 'Link to rows in another table',
     },
     person: {
-      label: 'Person',
-      description: 'Link to user',
+      label: 'User',
+      description: 'Human or agent by user ID',
     },
     file: {
       label: 'File',
@@ -94,6 +104,16 @@ export const columnTypes = {
     },
   },
   ru: {
+    content: {
+      label: 'Контент', description: 'Галерея изображений, видео и аудио',
+      mode: 'Режим контента', gallery: 'Галерея', audio: 'Аудио', attachment: 'Вложение',
+      previous: 'Предыдущее вложение', next: 'Следующее вложение', play: 'Воспроизвести {name}', remove: 'Удалить {name}',
+      add: 'Добавить контент', count: 'Вложения', saving: 'Сохранение', unavailable: 'Недоступный адрес',
+      legacy: 'Старый формат вложений (только просмотр)', chooseMedia: 'Выберите изображение, видео или аудиофайл.',
+      saveError: 'Не удалось сохранить. Вложения не изменены.',
+      uploadError: 'Ошибка загрузки. Существующие вложения не изменены.',
+    },
+    user: { label: 'Пользователь', description: 'Человек или агент по ID пользователя' },
     text: {
       label: 'Текст',
       description: 'Обычный текст',

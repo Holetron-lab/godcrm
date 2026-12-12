@@ -9,7 +9,8 @@ import { tablesApi } from '@/features/tables/api/tablesApi';
 import { useSchemaEditorStore } from '../store/schemaEditorStore';
 import type { ColumnData, TableNodeData } from '../types/schema-editor.types';
 
-vi.mock('@xyflow/react', () => ({ Handle: () => null, Position: {}, useStore: () => 1 }));
+const { updateNodeInternals } = vi.hoisted(() => ({ updateNodeInternals: vi.fn() }));
+vi.mock('@xyflow/react', () => ({ Handle: () => null, Position: {}, useStore: () => 1, useUpdateNodeInternals: () => updateNodeInternals }));
 vi.mock('@/shared/i18n/LanguageContext', () => ({ useLanguage: () => ({ t: (key: string) => key, language: 'en' }) }));
 vi.mock('@/features/tables/components/EditTableModal', () => ({ EditTableModal: () => null }));
 vi.mock('@/features/tables/components/modals/CreateColumnModal', () => ({

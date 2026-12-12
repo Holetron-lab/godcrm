@@ -6,22 +6,8 @@
  * a document without hitting the HTTP layer.
  */
 
-import { dbGet, dbAll } from '../../database/connection.js';
-
-const BDD_SPACE_ID = 11;
-const bddTableIds = new Map();
-
-async function bddTableId(name) {
-  if (bddTableIds.has(name)) return bddTableIds.get(name);
-  const row = await dbGet(
-    `SELECT ut.id FROM universal_tables ut
-     JOIN projects p ON p.id = ut.project_id
-     WHERE p.space_id = ? AND ut.name = ? LIMIT 1`,
-    [BDD_SPACE_ID, name]
-  );
-  if (row?.id) bddTableIds.set(name, row.id);
-  return row?.id || null;
-}
+import { dbAll } from '../../database/connection.js';
+import { getBddTableId, resolveDocumentSpaceId } from '../bdd/tableResolver.js';
 
 function parse(v) {
   if (v == null) return {};
@@ -35,10 +21,11 @@ export const bddToolHandlers = {
       return { error: 'source_doc_id (integer) is required' };
     }
 
-    const specsTableId = await bddTableId('bdd_specs');
-    const critTableId  = await bddTableId('bdd_criteria');
+    const spaceId = await resolveDocumentSpaceId(docId);
+    const specsTableId = await getBddTableId('bdd_specs', spaceId);
+    const critTableId  = await getBddTableId('bdd_criteria', spaceId);
     if (!specsTableId || !critTableId) {
-      return { error: 'BDD_TABLES_NOT_BOOTSTRAPPED: bdd_specs/bdd_criteria missing in space 11' };
+      return { error: `BDD_TABLES_NOT_BOOTSTRAPPED: bdd_specs/bdd_criteria missing in space ${spaceId || 'unknown'}` };
     }
 
     const specRows = await dbAll(

@@ -198,5 +198,10 @@ export const useTablesBootstrap = (options: UseTablesBootstrapOptions = {}) => {
 
   const error = tablesQuery.error || columnsQuery.error || rowsQuery.error || null;
 
-  return { loading, error };
+  // Column controls need the schema and role, not the first rows/relations response.
+  // Keep `loading` unchanged for consumers that require the complete initial data.
+  const schemaLoading = isAuthenticated && (tablesQuery.isLoading || columnsQuery.isLoading);
+  const rowsLoading = isAuthenticated && rowsQuery.isLoading && !hasLoadedRows;
+
+  return { loading, schemaLoading, rowsLoading, error };
 };

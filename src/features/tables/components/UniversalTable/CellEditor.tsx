@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import { canonicalizeColumnType } from '../../../../../shared/column-types.js';
+import { UserSelect } from '@/features/users/components/UserField';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { parseGeoPoint } from '../../../../../shared/geo-point.js';
 import type { ColumnModel } from '../../types/table.types';
@@ -60,7 +62,7 @@ export const CellEditor = ({
   const focusEditor = useCallback((element: HTMLInputElement | HTMLTextAreaElement | null) => element?.focus(), []);
   const geoInvalidMessage = useGeoInvalidMessage();
   const cellTextLabel = useCellTextLabel();
-  const isMultilineText = column.type === 'text';
+  const isMultilineText = column.type === 'text' || column.type === 'long_text';
   const TextInput = isMultilineText ? 'textarea' : 'input';
 
   const validateDraft = useCallback((value: string) => {
@@ -92,6 +94,11 @@ export const CellEditor = ({
         className="w-full h-full px-2 py-1 text-sm bg-transparent border-none outline-none focus:ring-2 focus:ring-[var(--color-primary-500)] focus:ring-inset font-mono"
       />
     );
+  }
+
+  if (canonicalizeColumnType(column.type) === 'user') {
+    return <UserSelect config={column.config} tableId={column.tableId} label={column.displayName || column.name} value={draftValue}
+      required={column.isRequired} onChange={value => { onDraftChange(value); onCommitEdit(value); }} onCancel={onCancelEdit} />;
   }
 
   if (column.type === 'relation' && column.config?.relation?.enabled) {
@@ -225,6 +232,11 @@ export const CellEditor = ({
 
   return (
     <div className="relative w-full" style={{ minHeight: fixedRowHeight || minRowHeight }}>
+      {isMultilineText && !fixedRowHeight && (
+        <div aria-hidden="true" className="invisible whitespace-pre-wrap break-words border border-transparent px-2 py-1 text-sm">
+          {draftValue || ' '}
+        </div>
+      )}
       <TextInput
         data-testid="cell-input"
         aria-label={column.displayName || column.name || cellTextLabel}

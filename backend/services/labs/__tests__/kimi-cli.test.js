@@ -17,6 +17,7 @@ import { detectProvider, resolveAgentProvider } from '../../chat/agent-execution
 let child;
 beforeEach(() => {
   vi.useFakeTimers();
+  h.dbGet.mockResolvedValue({ name: 'Test Agent', email: 'test-agent@agents.godcrm.local' });
   vi.stubEnv('KIMI_FLEET_MODEL', 'auto');
   vi.stubEnv('AGENT_PERMS', 'hook');
   child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new EventEmitter(), unref: vi.fn() });
@@ -81,12 +82,22 @@ it('rejects bypass and fail-closed requests rather than promising an unsupported
   await expect(executeKimiCli({ messages: [] })).rejects.toThrow(/bypass/i);
   expect(h.spawn).not.toHaveBeenCalled();
 });
-it('honours pre-abort and timeout', async () => {
+it('honours pre-abort and idle timeout', async () => {
   const controller = new AbortController(); controller.abort();
   await expect(executeKimiCli({ messages: [], signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
   expect(h.spawn).not.toHaveBeenCalled();
   const { result } = await start({ runTimeoutMs: 1000 }); await vi.advanceTimersByTimeAsync(1000);
-  expect(await result).toBeInstanceOf(Error); expect(h.kill).toHaveBeenCalled();
+  expect((await result).message).toContain('idle timeout (1 min)'); expect(h.kill).toHaveBeenCalled();
+});
+it.each(['stdout', 'stderr'])('resets the idle timeout on %s activity', async stream => {
+  const { result } = await start({ runTimeoutMs: 1000 });
+  await vi.advanceTimersByTimeAsync(900);
+  child[stream].emit('data', stream === 'stdout' ? '{"role":"assistant","content":"working"}\n' : 'progress');
+  await vi.advanceTimersByTimeAsync(999);
+  expect(h.kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect((await result).message).toContain('idle timeout (1 min)');
+  expect(h.kill).toHaveBeenCalled();
 });
 it('rejects malformed external tool events after partial text', async () => {
   const { result } = await start();

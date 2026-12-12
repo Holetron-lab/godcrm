@@ -12,6 +12,7 @@ const suites = [
   'scripts/public-router.test.cjs',
   'scripts/ops-runner/isolation.test.cjs',
   'scripts/staging-browser/inspection.test.mjs',
+  'scripts/staging-browser/sorting.test.mjs',
 ];
 
 it('required Node suites pass inside the ops-runner container', () => {

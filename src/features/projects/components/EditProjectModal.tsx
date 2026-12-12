@@ -32,6 +32,8 @@ interface EditProjectModalProps {
     theme_secondary?: string;
     theme_tertiary?: string;
     is_public?: boolean;
+    type?: string;
+    order_index?: number | null;
   };
 }
 
@@ -149,6 +151,7 @@ export const EditProjectModal = ({ open, onOpenChange, onDeleteClick, project }:
   const [themeSecondary, setThemeSecondary] = useState<string | null>(project.theme_secondary || '#8b5cf6');
   const [themeTertiary, setThemeTertiary] = useState<string | null>(project.theme_tertiary || '#10b981');
   const [isPublic, setIsPublic] = useState<boolean>(project.is_public !== false);
+  const [orderIndex, setOrderIndex] = useState((project.order_index ?? (project.type === 'system_data' ? 999 : 50)).toString());
   const [, setUserPermissions] = useState<UserAccessPermissionWithUser[]>([]);
   const [error, setError] = useState('');
 
@@ -175,13 +178,20 @@ export const EditProjectModal = ({ open, onOpenChange, onDeleteClick, project }:
     setThemeSecondary(project.theme_secondary || '#8b5cf6');
     setThemeTertiary(project.theme_tertiary || '#10b981');
     setIsPublic(project.is_public !== false);
+    setOrderIndex((project.order_index ?? (project.type === 'system_data' ? 999 : 50)).toString());
     setError('');
     setActiveTab('display');
-  }, [project.id, project.name, project.description, project.icon, project.theme_primary, project.theme_secondary, project.theme_tertiary, project.is_public]);
+  }, [project.id, project.name, project.description, project.icon, project.theme_primary, project.theme_secondary, project.theme_tertiary, project.is_public, project.order_index, project.type]);
 
   const handleSubmit = () => {
     if (!name.trim()) {
       setError(t('projects.edit.nameRequired'));
+      return;
+    }
+
+    const parsedOrderIndex = Number(orderIndex);
+    if (!Number.isInteger(parsedOrderIndex) || parsedOrderIndex < 1 || parsedOrderIndex > 999) {
+      setError(t('projects.edit.orderInvalid'));
       return;
     }
 
@@ -194,7 +204,8 @@ export const EditProjectModal = ({ open, onOpenChange, onDeleteClick, project }:
         theme_primary: themePrimary || '#0ea5e9',
         theme_secondary: themeSecondary || '#8b5cf6',
         theme_tertiary: themeTertiary || '#10b981',
-        is_public: isPublic
+        is_public: isPublic,
+        order_index: parsedOrderIndex
       },
       {
         onSuccess: () => {
@@ -312,6 +323,26 @@ export const EditProjectModal = ({ open, onOpenChange, onDeleteClick, project }:
                   rows={5}
                   className="w-full px-3 py-2 rounded-lg bg-[var(--bg-primary)] border border-[var(--border-primary)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary-500)] resize-none"
                 />
+              </div>
+
+              <div>
+                <label htmlFor="project-menu-order" className="mb-2 block text-sm font-medium text-[var(--text-primary)]">
+                  {t('projects.edit.menuOrder')}
+                </label>
+                <input
+                  id="project-menu-order"
+                  type="number"
+                  min="1"
+                  max="999"
+                  step="1"
+                  value={orderIndex}
+                  onChange={(event) => setOrderIndex(event.target.value)}
+                  aria-describedby="project-menu-order-hint"
+                  className="w-24 px-3 py-2 text-center rounded-lg border border-[var(--border-primary)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:border-[var(--color-primary-500)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-500)]/20"
+                />
+                <p id="project-menu-order-hint" className="mt-1 text-xs text-[var(--text-tertiary)]">
+                  {t('projects.edit.orderHint')}
+                </p>
               </div>
 
               <div className="grid gap-3 md:grid-cols-3">

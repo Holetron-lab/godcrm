@@ -6,7 +6,8 @@ from pathlib import Path
 import select
 import subprocess
 import time
-from core import ROOT, ETC, RUN, STATE, canonical, digest, pins, read_json, trusted, exact, staging_session
+from core import ROOT, ETC, RUN, STATE, WRITE_SUITES, canonical, digest, pins, read_json, trusted, exact, staging_session
+import fixtures
 from egress import tls_probe
 
 ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': '/nonexistent'}
@@ -62,6 +63,26 @@ def attest(candidate):
     return receipt
 
 
+def run_session(body):
+    writes = body['suite_id'] in WRITE_SUITES
+    name = 'staging-write-session.json' if writes else 'staging-session.json'
+    until = body.get('deadline_at')
+    if until is not None and writes:
+        until += 60000
+    return staging_session(read_json(ETC / name, 32768, private=True), until, writes=writes)
+
+
+def fixture_create(body, session):
+    return fixtures.create(body, session, fixtures.configuration())
+
+
+def fixture_cleanup(body):
+    if body['suite_id'] not in WRITE_SUITES:
+        return
+    session = run_session(body)
+    fixtures.cleanup(body, session, fixtures.configuration())
+
+
 def prerequisites(body, ledger):
     """Measured prerequisites shared by IPC and administrative qualification."""
     observed = actual_pins()
@@ -71,7 +92,9 @@ def prerequisites(body, ledger):
         raise ValueError('reaper_unavailable')
     if Path('/proc/sys/kernel/unprivileged_userns_clone').read_text().strip() != '1' or not tls_probe():
         raise ValueError('sandbox_tls_unavailable')
-    staging_session(read_json(ETC / 'staging-session.json', 32768, private=True), body.get('deadline_at'))
+    run_session(body)
+    if body['suite_id'] in WRITE_SUITES:
+        fixtures.configuration()
     receipt = attest(body['candidate_sha'])
     return {'pins': observed, 'candidate_sha': body['candidate_sha'], 'database': 'godcrm_test',
             'receipt': receipt}
@@ -116,7 +139,7 @@ def lock_run(body):
 
 
 def cleanup(body, ledger):
-    _, previous = ledger.get(body['run_id'], body['worker_id'])
+    registered, previous = ledger.get(body['run_id'], body['worker_id'])
     fd = lock_run(body)
     try:
         ledger.mark(body['run_id'], 'uncertain' if previous == 'uncertain' else 'cleaning')
@@ -145,6 +168,7 @@ def cleanup(body, ledger):
                     raise ValueError('session_path')
                 session.unlink()
             directory.rmdir()
+        fixture_cleanup(registered)
         if previous == 'uncertain':
             raise ValueError('allocation_outcome_unknown')
         ledger.mark(body['run_id'], 'cleaned')

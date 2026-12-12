@@ -172,7 +172,7 @@ export function useConversationSpace(options: Options) {
 }
 
 interface PanelOptions extends Omit<Options, 'createConversation'> {
-  draft: { spaceId?: number; title: string; agentId?: number; participantIds?: number[]; labId?: string | null; boundRow?: { table_id: number; row_id: number } } | null;
+  draft: { spaceId?: number; title: string; agentId?: number; participantIds?: number[]; labId?: string | null; boundRow?: { table_id: number; row_id: number; space_id?: number } } | null;
   attachments: File[];
   onAttachmentError: (message: string) => void;
 }
@@ -184,7 +184,7 @@ export function usePanelConversationSpace({ draft, attachments, onAttachmentErro
     createConversation: async () => {
       if (!draft) throw new Error('Выберите собеседника.');
       const response = await apiClient.post<{ success: boolean; data: { id: number } }>('/chat/conversations', {
-        type: 'chat', space_id: draft.spaceId, title: generateConversationTitle(draft.title),
+        type: 'chat', space_id: draft.boundRow?.space_id ?? draft.spaceId, title: generateConversationTitle(draft.title),
         ...(draft.agentId ? { sub_agents: [draft.agentId] } : { participant_ids: draft.participantIds ?? [] }),
         ...(draft.labId && { lab_id: draft.labId }),
         ...(draft.boundRow && { bound_table_id: draft.boundRow.table_id, bound_row_id: draft.boundRow.row_id }),

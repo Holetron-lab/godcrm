@@ -120,7 +120,138 @@ async function startReleaseEvidence(runner, { source, worktree, appSha, botFile,
   });
 }
 
-export { clean, initEvidence, recordCommand, sealEvidence, createEvidence, startReleaseEvidence };
+const receiptStatuses = new Set([
+  'G9_RUNNING', 'G9_PASSED', 'G9_FAILED', 'INVALIDATED', 'UNKNOWN',
+  'DEPLOYING', 'DEPLOY_UNKNOWN', 'COMPLETED',
+]);
+const receiptPath = (root, sha) => {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid release SHA');
+  return path.join(root, `${sha}.json`);
+};
+const validateReceipt = (receipt, sha) => {
+  if (receipt?.version !== 1 || receipt.sha !== sha || !receiptStatuses.has(receipt.status)) {
+    throw Error(`Invalid G9 receipt for ${sha}`);
+  }
+  if (receipt.status === 'G9_PASSED' || receipt.status === 'COMPLETED') {
+    const g9 = receipt.g9;
+    const runId = typeof g9?.remoteTree === 'string'
+      ? g9.remoteTree.match(/^\/root\/godcrm-test\/runs\/(g9-[a-f0-9]{12}-[A-Za-z0-9._-]+)$/)?.[1]
+      : null;
+    const validDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+    if (!runId || runId.slice(3, 15) !== sha.slice(0, 12) ||
+        g9.sourceSha !== sha ||
+        typeof g9.snapshotSha !== 'string' || !/^[a-f0-9]{40}$/.test(g9.snapshotSha) ||
+        g9.log !== `/root/godcrm-test/logs/${runId}.log` ||
+        g9.report !== `${g9.remoteTree}/report.json` ||
+        g9.exitCode !== 0 ||
+        typeof g9.outputSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(g9.outputSha256) ||
+        !validDate(g9.validatedAt) || !validDate(receipt.g9EndedAt)) {
+      throw Error(`Incomplete or invalid green G9 evidence for ${sha}`);
+    }
+  }
+  return receipt;
+};
+
+function readProductionReceipt(root, sha) {
+  const file = receiptPath(root, sha);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  try { return validateReceipt(JSON.parse(text), sha); }
+  catch (error) { throw Error(`Unreadable G9 receipt ${file}: ${error.message}`); }
+}
+
+function saveProductionReceipt(root, receipt) {
+  const file = receiptPath(root, receipt.sha);
+  validateReceipt(receipt, receipt.sha);
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+  return receipt;
+}
+
+function startProductionReceipt(root, sha, ownerId) {
+  const now = new Date().toISOString();
+  const receipt = {
+    version: 1, sha, status: 'G9_RUNNING', ownerId,
+    createdAt: now, updatedAt: now,
+  };
+  validateReceipt(receipt, sha);
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const file = receiptPath(root, sha);
+  try {
+    fs.writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    return { created: true, receipt };
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    return { created: false, receipt: readProductionReceipt(root, sha) };
+  }
+}
+
+function transitionProductionReceipt(root, sha, expected, patch) {
+  const receipt = readProductionReceipt(root, sha);
+  const allowed = Array.isArray(expected) ? expected : [expected];
+  if (!receipt || !allowed.includes(receipt.status)) {
+    throw Error(`G9 receipt for ${sha} is ${receipt?.status || 'missing'}; expected ${allowed.join(' or ')}`);
+  }
+  return saveProductionReceipt(root, {
+    ...receipt, ...patch, version: 1, sha, updatedAt: new Date().toISOString(),
+  });
+}
+
+async function runG9Baseline(runner, { source, worktree, appSha, timeout = 3600000 }) {
+  if (!/^[a-f0-9]{40}$/.test(appSha)) throw Error('Invalid G9 source SHA');
+  const pipeline = `bash ${quote(`${source}/scripts/dev-test.sh`)} ${quote(worktree)} 2>&1 | grep --line-buffered '^\\[dev-test\\]'`;
+  const command = `bash -o pipefail -c ${quote(pipeline)}`;
+  let output;
+  try { output = await runner(command, timeout); }
+  catch (error) {
+    return {
+      status: 'G9_FAILED', timedOut: Boolean(error.killed || error.timedOut),
+      error: clean(error.message || error).slice(-2000),
+    };
+  }
+  const text = String(output);
+  const field = name => text.match(new RegExp(`^\\[dev-test\\] ${name}: (.+)$`, 'm'))?.[1]?.trim();
+  const sourceSha = field('source');
+  const snapshotSha = field('snapshot');
+  const remoteTree = field('remote tree');
+  const log = field('remote log');
+  const exitCode = Number(text.match(/^\[dev-test\] exit: (\d+);/m)?.[1]);
+  const outputSha256 = digest(clean(text));
+  if (!sourceSha || !snapshotSha || !remoteTree || !log || !Number.isInteger(exitCode)) {
+    return { status: 'UNKNOWN', error: 'Incomplete G9 evidence', outputSha256 };
+  }
+  const prefix = `g9-${appSha.slice(0, 12)}-`;
+  if (sourceSha !== appSha || !/^[a-f0-9]{40}$/.test(snapshotSha) || exitCode !== 0 ||
+      !remoteTree.startsWith(`/root/godcrm-test/runs/${prefix}`) ||
+      !log.startsWith(`/root/godcrm-test/logs/${prefix}`)) {
+    return { status: 'INVALIDATED', error: 'G9 evidence does not match the requested SHA', outputSha256 };
+  }
+  if (!/^\[dev-test\] validation: PASS$/m.test(text)) {
+    return { status: 'UNKNOWN', error: 'G9 raw report was not validated', outputSha256 };
+  }
+  return {
+    status: 'G9_PASSED',
+    evidence: {
+      sourceSha, snapshotSha, remoteTree, log, report: `${remoteTree}/report.json`,
+      exitCode, outputSha256, validatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export {
+  clean, initEvidence, recordCommand, sealEvidence, createEvidence, startReleaseEvidence,
+  readProductionReceipt, startProductionReceipt, transitionProductionReceipt, runG9Baseline,
+};
 if (process.argv[1] && path.resolve(process.argv[1]) === filename) {
   try {
     const args = JSON.parse(Buffer.from(process.argv[3], 'base64').toString());

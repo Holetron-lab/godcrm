@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { apiClient } from '@/shared/utils/apiClient';
-import { useConversationSpace } from '../useConversationSpace';
+import { useConversationSpace, usePanelConversationSpace } from '../useConversationSpace';
 
-vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { get: vi.fn(), patch: vi.fn() } }));
+vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
 afterEach(cleanup);
 beforeEach(() => vi.clearAllMocks());
 const metadata = (space_id: number | null, created_by = 1) => ({ id: 44, type: 'chat', space_id, created_by });
@@ -17,6 +17,19 @@ function setup(conversationId: number | null = 44) {
   const hook = renderHook(props => useConversationSpace(props), { initialProps: options, wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
   return { ...hook, options, createConversation, onCreated, client };
 }
+it('uses the bound row Space instead of the panel Space when creating a conversation', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(apiClient.post).mockResolvedValue({ success: true, data: { id: 44 } });
+  const { result } = renderHook(() => usePanelConversationSpace({
+    conversationId: null, partnerKey: 'agent:7', userId: 1,
+    draft: { spaceId: 11, title: 'Row chat', boundRow: { table_id: 1708, row_id: 281014, space_id: 23 } },
+    attachments: [], onAttachmentError: vi.fn(), onCreated: vi.fn(),
+  }), { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  expect(await result.current.ensureConversation()).toBe(44);
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/chat/conversations', expect.objectContaining({
+    space_id: 23, bound_table_id: 1708, bound_row_id: 281014,
+  }));
+});
 it('deduplicates requests, cancels without binding, and permits retry', async () => {
   vi.mocked(apiClient.get).mockResolvedValue({ data: metadata(null) });
   const { result } = setup();

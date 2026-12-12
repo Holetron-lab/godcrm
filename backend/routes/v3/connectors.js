@@ -13,6 +13,7 @@
 import express from 'express';
 import { z } from 'zod';
 import remoteConnectorsRouter from './remote-connectors.js';
+import googleWorkspaceConnectorsRouter from './google-workspace-connectors.js';
 import jwt from 'jsonwebtoken';
 import axios from 'axios';
 import crypto from 'crypto';
@@ -20,8 +21,10 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
 import { dbGet, dbAll, dbRun } from '../../database/connection.js';
 import { checkUserSpaceAccess } from '../../services/space/access.js';
+import { getEffectiveRole } from '../../services/EffectiveRoleService.js';
 import credentialVault, { getSpaceConnector } from '../../services/connectors/CredentialVault.js';
 import { runRefreshTick } from '../../services/connectors/refreshScheduler.js';
+import { revokeVkChannel } from '../../services/vk/channels.js';
 import {
   getConnectorType,
   listConnectorTypes,
@@ -37,6 +40,14 @@ const log = apiLogger.child({ module: 'connectors_api' });
 const STATE_JWT_TTL = '10m';
 
 // ─── Helpers ────────────────────────────────────────────────────────
+
+async function requireGoogleAgentAdmin(req, res, spaceId, typeSlug, userId = req.user?.id) {
+  if (typeSlug !== 'google_agent') return true;
+  const { effectiveRole } = await getEffectiveRole(userId, { spaceId });
+  if (['owner_owner', 'owner', 'admin'].includes(effectiveRole)) return true;
+  forbidden(res, 'Space owner or admin required for Google agent accounts');
+  return false;
+}
 
 function buildRedirectUri(req) {
   // Trust X-Forwarded-* (nginx in front of Express).
@@ -189,6 +200,7 @@ function resolveOAuthEnv(type, customDefinition, decryptedPayload) {
 // ─── Authed router ──────────────────────────────────────────────────
 
 const authedRouter = express.Router();
+authedRouter.use(googleWorkspaceConnectorsRouter);
 authedRouter.use(remoteConnectorsRouter);
 
 // Catalogue list (handy for UI).
@@ -239,9 +251,13 @@ authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req,
   if (type.auth_kind !== 'oauth2') {
     return badRequest(res, 'Use POST /spaces/:spaceId/connectors for api_key kinds');
   }
+  if (!await requireGoogleAgentAdmin(req, res, spaceId, type_slug)) return;
+  if (type_slug === 'google_agent' && client_overrides !== undefined) {
+    return badRequest(res, 'google_agent uses only the server-owned OAuth client');
+  }
 
   // Type-specific body validation (custom_oauth2 requires custom_definition).
-  const validation = validateConnectorTypeBody(type_slug, { custom_definition, fields });
+  const validation = validateConnectorTypeBody(type_slug, { custom_definition, fields, scopes });
   if (!validation.ok) return badRequest(res, validation.error);
 
   // Per-row UI-paste override for branded providers (n8n-style). Both fields
@@ -384,8 +400,15 @@ authedRouter.post('/spaces/:spaceId/connectors', async (req, res) => {
     return badRequest(res, 'POST /connectors is for api_key types; oauth2 → POST /connectors/start');
   }
 
-  const validation = validateConnectorTypeBody(type_slug, { custom_definition, fields });
+  const validation = validateConnectorTypeBody(type_slug, { custom_definition, fields, scopes });
   if (!validation.ok) return badRequest(res, validation.error);
+
+  let providerInfo = {};
+  if (type_slug === 'vk') {
+    const check = await type.test(fields);
+    if (!check.ok) return badRequest(res, check.error, 'VK_CONNECTION_FAILED');
+    providerInfo = check;
+  }
 
   // Build payload + custom_definition split for custom_api_key.
   let payload;
@@ -412,22 +435,21 @@ authedRouter.post('/spaces/:spaceId/connectors', async (req, res) => {
 
   const scopes_requested = Array.isArray(scopes) ? scopes : [];
 
-  // Optional identity envelope (ADR-159 §Schema). Lets api_key-kind providers
-  // that DO have an identity — notably IMAP, which synthesizes sub=lower(email)
-  // from the connect form — populate the switcher columns. Generic api_key types
-  // pass nothing → NULL identity, plain insert.
-  const ident = deriveIdentity({ identity });
+  // IMAP supplies its normalized envelope from the form; VK uses the community
+  // identity and permissions verified against the provider immediately above.
+  const ident = deriveIdentity({ identity: type_slug === 'vk' ? providerInfo.identity : identity });
 
   const result = await dbRun(
     `INSERT INTO space_connectors
        (space_id, type_slug, kind, display_name, status, scopes_requested, scopes_granted,
-        account_sub, email, account_name, avatar_url, profile,
+        account_label, account_sub, email, account_name, avatar_url, profile,
         encrypted_payload, custom_definition, created_by)
-     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)
      ON CONFLICT ON CONSTRAINT space_connectors_account_uq DO UPDATE SET
           status = 'active',
           scopes_requested = EXCLUDED.scopes_requested,
           scopes_granted = EXCLUDED.scopes_granted,
+          account_label = EXCLUDED.account_label,
           email = EXCLUDED.email,
           account_name = EXCLUDED.account_name,
           avatar_url = EXCLUDED.avatar_url,
@@ -442,7 +464,8 @@ authedRouter.post('/spaces/:spaceId/connectors', async (req, res) => {
       type.auth_kind,
       display_name,
       scopes_requested,
-      scopes_requested,
+      providerInfo.scopes_granted || scopes_requested,
+      providerInfo.account_label || null,
       ident.account_sub,
       ident.email,
       ident.account_name,
@@ -530,6 +553,7 @@ authedRouter.patch('/spaces/:spaceId/connectors/:id', async (req, res) => {
 
   const row = await dbGet(`SELECT id, status, type_slug FROM space_connectors WHERE id = ? AND space_id = ?`, [id, spaceId]);
   if (!row) return notFound(res, 'Connector');
+  if (!await requireGoogleAgentAdmin(req, res, spaceId, row.type_slug)) return;
   if (row.status === 'revoked') return error(res, 'CONNECTOR_REVOKED', 'A revoked connector cannot be switched', 409);
 
   const sets = [];
@@ -565,6 +589,7 @@ authedRouter.post('/spaces/:spaceId/connectors/:id/test', async (req, res) => {
 
   const row = await dbGet(`SELECT * FROM space_connectors WHERE id = ? AND space_id = ?`, [id, spaceId]);
   if (!row) return notFound(res, 'Connector');
+  if (!await requireGoogleAgentAdmin(req, res, spaceId, row.type_slug)) return;
   const type = getConnectorType(row.type_slug);
   if (!type || typeof type.test !== 'function') {
     return badRequest(res, `Connector type ${row.type_slug} does not support a connection check`, 'TEST_NOT_SUPPORTED');
@@ -670,6 +695,7 @@ authedRouter.get('/spaces/:spaceId/connectors/:id', async (req, res) => {
     [id, spaceId]
   );
   if (!row) return notFound(res, 'Connector');
+  if (!await requireGoogleAgentAdmin(req, res, spaceId, row.type_slug)) return;
   return success(res, { connector: scrubRow(row) });
 });
 
@@ -687,6 +713,7 @@ authedRouter.post('/spaces/:spaceId/connectors/:id/refresh', async (req, res) =>
     [id, spaceId]
   );
   if (!row) return notFound(res, 'Connector');
+  if (!await requireGoogleAgentAdmin(req, res, spaceId, row.type_slug)) return;
 
   const type = getConnectorType(row.type_slug);
   if (!type) return badRequest(res, `Unknown connector type: ${row.type_slug}`);
@@ -804,14 +831,20 @@ authedRouter.delete('/spaces/:spaceId/connectors/:id', async (req, res) => {
     [id, spaceId]
   );
   if (!row) return notFound(res, 'Connector');
+  if (!await requireGoogleAgentAdmin(req, res, spaceId, row.type_slug)) return;
 
-  // Best-effort upstream revoke. Per-type implementation in catalogue.
-  // Phase 1: figma/notion have no public revoke endpoint — type.revoke absent.
-  // Phase 2: google/slack/github revoke here. Non-blocking — local scrub
-  // proceeds even if upstream revoke fails (we still want the row gone).
+  // Best-effort upstream revoke. VK deletes only the Callback server id owned
+  // by this connector. Local scrub proceeds even if the provider call fails.
   let upstream_revoke = null;
   const type = getConnectorType(row.type_slug);
-  if (type && typeof type.revoke === 'function') {
+  if (row.type_slug === 'vk') {
+    try {
+      upstream_revoke = await revokeVkChannel(id);
+    } catch (err) {
+      log.warn({ err: err?.message, id }, 'VK revoke failed (non-blocking)');
+      upstream_revoke = { ok: false, error: 'vk_revoke_failed' };
+    }
+  } else if (type && typeof type.revoke === 'function') {
     try {
       const blob = typeof row.encrypted_payload === 'string'
         ? JSON.parse(row.encrypted_payload)
@@ -933,6 +966,7 @@ callbackRouter.get('/oauth/callback', async (req, res) => {
     log.error({ err }, 'callback access recheck failed');
     return res.status(500).send('Access recheck failed');
   }
+  if (!await requireGoogleAgentAdmin(req, res, space_id, type_slug, user_id)) return;
 
   // Recompute redirect_uri from current request and compare with state.
   const currentRedirect = buildRedirectUri(req);

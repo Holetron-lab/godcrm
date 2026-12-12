@@ -29,6 +29,7 @@ import { telegramToolHandlers } from './telegram-tools.js';
 import { printerToolHandlers } from './printer-tools.js';
 import { bddToolHandlers } from './bdd-tools.js';
 import { connectorToolHandlers, connectorRequirements } from './connector-tools.js';
+import { mailToolHandlers } from './mail-tools.js';
 import { passportToolHandlers } from './passport-tools.js';
 import { opsToolHandlers } from './ops-tools.js';
 import { codemodeToolHandlers } from './codemode-tools.js';
@@ -77,6 +78,7 @@ export const toolHandlers = {
   ...printerToolHandlers,
   ...bddToolHandlers,
   ...connectorToolHandlers,
+  ...mailToolHandlers,
   ...passportToolHandlers,
   ...opsToolHandlers,
   ...codemodeToolHandlers,

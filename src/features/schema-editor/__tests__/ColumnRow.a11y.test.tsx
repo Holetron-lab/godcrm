@@ -37,6 +37,10 @@ describe('ColumnRow keyboard controls', () => {
     screen.getByRole('button', { name: 'Open column settings: Name' }).focus();
     await user.keyboard('{Enter}');
     expect(props.onOpenSettings).toHaveBeenCalledWith(props.column);
+    // The native picker loads its options on focus; reach it as a keyboard user.
+    await user.tab(); // column name
+    await user.tab(); // column type
+    expect(screen.getByRole('combobox', { name: 'Column type: Name' })).toHaveFocus();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Column type: Name' }), 'number');
     expect(props.onChangeType).toHaveBeenCalledWith(props.column, 'number');
     expect(screen.queryByText('Alice')).not.toBeInTheDocument();

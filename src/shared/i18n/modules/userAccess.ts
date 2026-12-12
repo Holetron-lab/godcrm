@@ -21,6 +21,9 @@ export const userAccess = {
       users: 'Users',
     },
     panel: {
+      projectsHeading: "Projects",
+      tablesHeading: "Tables",
+      columnsHeading: "Columns",
       direct: 'Direct',
       inherited: 'Inherited',
       inheritedFrom: { space: 'Inherited from space', project: 'Inherited from project', table: 'Inherited from table', column: 'Inherited from column' },
@@ -140,6 +143,9 @@ export const userAccess = {
       users: 'Пользователи',
     },
     panel: {
+      projectsHeading: "Проекты",
+      tablesHeading: "Таблицы",
+      columnsHeading: "Колонки",
       direct: 'Прямой',
       inherited: 'Наследуется',
       inheritedFrom: { space: 'Наследуется от пространства', project: 'Наследуется от проекта', table: 'Наследуется от таблицы', column: 'Наследуется от колонки' },

@@ -99,7 +99,7 @@ export const Sidebar = ({
   widgetsByProject,
 }: SidebarProps) => {
   const user = useAuthStore((state) => state.user);
-  const { language } = useLanguage();
+  const { language, t: translate } = useLanguage();
   const t = (ru: string, en: string) => (language === 'ru' ? ru : en);
   const isPublic = mode === 'public';
 
@@ -111,6 +111,7 @@ export const Sidebar = ({
   return (
     <aside
       ref={sidebarRef as React.Ref<HTMLElement>}
+      id="app-sidebar"
       data-app-sidebar
       style={{ width: isMobile ? 256 : sidebarWidth }}
       className={`
@@ -206,7 +207,11 @@ export const Sidebar = ({
                       }
                     }}
                     className={`p-2 hover:bg-[var(--bg-tertiary)] rounded transition-colors ${isToolbarOpen ? 'bg-[var(--bg-tertiary)]' : ''}`}
-                    title={t('Меню пространства', 'Space menu')}
+                    title={translate('spaces.menu.title')}
+                    aria-label={translate('spaces.menu.title')}
+                    aria-expanded={isToolbarOpen}
+                    aria-controls={`space-toolbar-${space.id}`}
+                    data-testid="space-menu-btn"
                   >
                     <MoreVertical className={`w-4 h-4 ${isToolbarOpen ? 'text-[var(--color-primary-500)]' : 'text-[var(--text-tertiary)] hover:text-[var(--color-primary-500)]'}`} />
                   </button>
@@ -238,7 +243,7 @@ export const Sidebar = ({
                 <div className="space-y-1 p-3 bg-white/10 dark:bg-black/10">
                   {/* Admin Toolbar - unified element with search mode */}
                   {isPrivileged && isToolbarOpen && (
-                    <div className="flex items-center gap-0.5 mb-2 p-1 bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] rounded-lg">
+                    <div id={`space-toolbar-${space.id}`} className="flex items-center gap-0.5 mb-2 p-1 bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] rounded-lg">
                       {searchActiveSpaceId === space.id ? (
                         /* Search mode */
                         <>

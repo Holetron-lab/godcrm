@@ -40,6 +40,11 @@ const DEPLOY_WORKTREE = process.env.DEPLOY_WORKTREE || '/root/wt-deploy-prod';
 // while migration FILES come from the clean artifact's knexfile.
 const KNEXFILE = process.env.KNEXFILE || 'backend/database/knexfile.js';
 const RUN_MIGRATIONS = process.env.RUN_MIGRATIONS !== '0';
+const G9_WORKTREE = process.env.G9_WORKTREE || '/root/wt-release-g9';
+const G9_TIMEOUT = Math.max(1, Number(process.env.G9_TIMEOUT_MS) || 3600000);
+const PROD_RELEASE_ROOT = process.env.PROD_RELEASE_ROOT || '/var/lib/godcrm/production-releases';
+const PROD_HEALTH = process.env.PROD_HEALTH || 'https://app.godcrm.ai/api/health';
+const PROD_LOCK = 'production';
 
 // --- Ring 1 promote target (NL <RING1_IP> / crm.hltrn.cc, master B) -------
 // Ring 1 is the OTHER prod ring: real RU/KZ users, its own forked master B, its
@@ -164,6 +169,8 @@ bot.on('message', msg => {
 const activeLocks = new Set();        // active deploy operations
 const processedMsgIds = new Map();    // msgId → timestamp, auto-cleaned
 
+const productionLockKey = key => [PROD_LOCK, 'restart_prod', 'pull_prod', 'swap_db'].includes(key) ? PROD_LOCK : key;
+
 function acquireLock(key, msgId) {
   // Deduplicate by message ID (same message delivered twice)
   if (processedMsgIds.has(msgId)) return false;
@@ -172,14 +179,14 @@ function acquireLock(key, msgId) {
   for (const [id, ts] of processedMsgIds) {
     if (Date.now() - ts > 60000) processedMsgIds.delete(id);
   }
-  // Prevent concurrent execution of the same operation
+  key = productionLockKey(key);
   if (activeLocks.has(key)) return false;
   activeLocks.add(key);
   return true;
 }
 
 function releaseLock(key) {
-  activeLocks.delete(key);
+  activeLocks.delete(productionLockKey(key));
 }
 
 function isAuthorized(msg) {
@@ -292,7 +299,11 @@ bot.onText(/\/start/, (msg) => {
     '/restart_prod — restart PROD PM2',
     '/pull_prod — git pull + restart PROD with --update-env',
     '/deploy_dev — build & restart DEV',
-    '/deploy_prod [full SHA] — Ring 0 deploy with isolated lockfile dependencies (default: committed HEAD)',
+    '/connector_ro_status — inspect the isolated DEV connector read-only profile',
+    '/connector_ro_start — start read-only production connector checks on DEV',
+    '/connector_ro_stop — stop the DEV connector profile and SSH tunnel',
+    '/release_prod &lt;full SHA&gt; — owner-authorized G9 → Ring 0 of the same SHA',
+    '/deploy_prod [full SHA] — low-level Ring 0 deploy (valid green G9 receipt required)',
     '/deploy_ring1_check &lt;tag&gt; &lt;SHA&gt; — read-only Ring 1 pre-flight',
     '/deploy_ring1 &lt;tag&gt; &lt;SHA&gt; — approved Ring 1 release (gate-2 receipt required)',
     '/logs — last 50 lines PROD logs',
@@ -467,150 +478,291 @@ bot.onText(/^\/deploy_dev(?:@[A-Za-z0-9_]+)?\s*$/, (msg) => {
   })();
 });
 
-// /deploy_prod — full Ring 0 promote into the ACTUAL served artifact (/srv/godcrm/live).
-//   Order is LOAD-BEARING: build clean artifact → migrate master A → rsync → restart.
-//   The artifact is a throwaway worktree at committed HEAD, so ZERO uncommitted WIP ships.
-//   (The old handler built + restarted the edit-tree = silent no-op for Ring 0.)
-bot.onText(/\/deploy_prod/, (msg) => {
+// Owner-only, fixed actions on the isolated DEV connector read-only profile.
+// All actions share one lock so start/stop cannot race. No user-supplied shell text.
+bot.onText(/^\/connector_ro_(start|stop|status)(?:@[A-Za-z0-9_]+)?\s*$/, (msg, match) => {
   if (!isAuthorized(msg)) return denied(msg);
-  if (!acquireLock('deploy_prod', msg.message_id)) {
-    return bot.sendMessage(msg.chat.id, '⚠️ PROD deploy already in progress, skipping duplicate.');
+  if (!acquireLock('connector_ro', msg.message_id)) {
+    return bot.sendMessage(msg.chat.id, '⚠️ DEV connector operation already in progress or duplicate, skipping.');
   }
+  const action = match[1];
   (async () => {
-    const esc = (s) => String(s == null ? '' : s).replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    let sent;
-    let worktreeMade = false;
-    let evidence;
-    let evidenceSealed = false;
-    let outcome = 'failed';
-    let runEvidence = runSSH;
     try {
-      const { requestedRevision, buildIsolated, recoverRuntime } = await import('./build-inputs.mjs');
-      const revision = requestedRevision(msg.text);
-      sent = await bot.sendMessage(msg.chat.id, '⏳ Deploying PROD (Ring 0 → /srv/godcrm/live)...\n1️⃣ Materializing clean artifact from committed HEAD...');
-
-      // We deploy what's COMMITTED — never the (possibly dirty) edit-tree working dir.
-      const shaFull = (await runSSH(`git -C ${PROD_CODE} rev-parse --verify ${revision}^{commit}`)).trim();
-      if (!/^[a-f0-9]{40}$/.test(shaFull)) throw new Error('Invalid resolved commit');
-      const sha = shaFull.slice(0, 8);
-      const { startReleaseEvidence } = await import('./release-evidence.mjs');
-      evidence = await startReleaseEvidence(runSSH, {
-        source: PROD_CODE, worktree: DEPLOY_WORKTREE, appSha: shaFull,
-        botFile: __filename, root: process.env.DEPLOY_EVIDENCE_ROOT,
-      });
-      runEvidence = evidence.run;
-      await runEvidence('node --version && npm --version');
-
-      const dirty = (await runEvidence(`git -C ${PROD_CODE} status --porcelain | wc -l`)).trim();
-
-      // Refuse an occupied path: it may belong to another deployment. Resolve HEAD
-      // once above, then use that exact commit even if main advances while building.
-      // The edit checkout's hook links shared modules. Suppress hooks for this
-      // command only; buildIsolated still rejects any pre-existing node_modules.
-      await runEvidence(
-        `test ! -e ${DEPLOY_WORKTREE} && test ! -L ${DEPLOY_WORKTREE} && ` +
-        `git -c core.hooksPath=/dev/null -C ${PROD_CODE} worktree add --detach ${DEPLOY_WORKTREE} ${shaFull}`,
-        120000
+      const sent = await bot.sendMessage(msg.chat.id, `⏳ DEV connector read-only: ${action}...`);
+      const out = await runDEV(
+        `bash /root/production/business-crm/scripts/dev-connector-ro.sh ${action}`,
+        action === 'status' ? 60000 : 180000
       );
-      worktreeMade = true;
-      const materializedSha = (await runEvidence(`git -C ${DEPLOY_WORKTREE} rev-parse HEAD`)).trim();
-      if (materializedSha !== shaFull) throw new Error('Materialized commit differs from requested commit');
-
-      // Step 2: install and verify this revision's private dependencies, then build.
-      await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Clean artifact @ ${sha}${dirty !== '0' ? ` (${dirty} WIP files in edit-tree — <b>excluded</b>)` : ''}\n2️⃣ Building artifact...`, {
-        chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
-      });
-      const inputs = await buildIsolated(runEvidence, DEPLOY_WORKTREE, `${PROD_CODE}/deploy-bot/build-inputs.mjs`, { productionFrontend: true });
-      await bot.sendMessage(msg.chat.id, `📦 <b>Verified build inputs:</b>\n<pre>${esc(inputs.slice(0, 2500))}</pre>`, { parse_mode: 'HTML' });
-      const builtBundle = await servedBundle(runEvidence, DEPLOY_WORKTREE);
-      await runEvidence(`cd ${DEPLOY_WORKTREE} && find dist -type f -exec sha256sum {} \\;`);
-      const hasDist = (await runEvidence(`test -f ${DEPLOY_WORKTREE}/dist/index.html && echo OK || echo MISSING`)).includes('OK');
-      if (!hasDist) throw new Error('build produced no dist/index.html — aborting before touching live');
-
-      // Step 3: MIGRATIONS FIRST (master A, local; additive/idempotent, zero-downtime).
-      //   knexfile.js reads process.env only, so we point dotenv explicitly at the live
-      //   master-A .env, while migration FILES come from the artifact's knexfile. Deterministic:
-      //   right DB (live .env) + right migrations (committed HEAD), no secrets touch the shell.
-      if (RUN_MIGRATIONS) {
-        await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Built <code>${esc(builtBundle)}</code>\n3️⃣ Migrating master A (knex migrate:latest)...`, {
-          chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
-        });
-        const mig = await runEvidence(
-          `cd ${DEPLOY_WORKTREE} && NODE_ENV=production DOTENV_CONFIG_PATH=${PROD_LIVE}/.env ` +
-          `node -r dotenv/config node_modules/.bin/knex migrate:latest --knexfile ${KNEXFILE} 2>&1`,
-          300000
-        );
-        await bot.sendMessage(msg.chat.id, `🗄 <b>Migrations (master A):</b>\n<pre>${esc(mig.slice(-1500))}</pre>`, { parse_mode: 'HTML' });
-      }
-
-      // Step 4: CODE SWAP — rsync clean artifact → live. NO --delete; preserve mutable state
-      //   Preserve PES SQLite/WAL/state and data even when tracked in the artifact.
-      const liveBefore = await servedBundle(runEvidence, PROD_LIVE);
-      await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Built\n${RUN_MIGRATIONS ? '✅ Migrations applied\n' : ''}4️⃣ Syncing artifact → ${PROD_LIVE}...`, {
-        chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
-      });
-      await runEvidence(
-        `rsync -a --exclude='.env' --exclude='uploads/' --exclude='node_modules' ` +
-        `--exclude='.git' --exclude='docs/.snapshots/' --exclude='deploy-bot' --exclude='/.mcp.json' ` +
-        `--exclude='/pes-core/pes-data/***' --exclude='/data/***' ` +
-        `${DEPLOY_WORKTREE}/ ${PROD_LIVE}/`,
-        300000
-      );
-      const liveAfter = await servedBundle(runEvidence, PROD_LIVE);
-
-      // Reinstall and verify even when lock hashes match: an earlier failed
-      // npm ci may already have copied this lock and destroyed node_modules.
-      await bot.sendMessage(msg.chat.id, '📦 Rebuilding and verifying live runtime dependencies...');
-      await recoverRuntime(runEvidence, PROD_LIVE, `${PROD_CODE}/deploy-bot/build-inputs.mjs`);
-
-      // Step 4c: stamp the promoted SHA into the live tree. /srv/godcrm/live has no .git,
-      //   so without this marker the only way to tell what Ring 0 is running is a file-by-file
-      //   diff against the edit-tree — which is how every promote audit has started so far.
-      //   Written AFTER the rsync (the artifact carries no such file) and BEFORE the restart,
-      //   so a crash between the two still leaves the tree correctly labelled. Not in .git,
-      //   and rsync runs without --delete, so nothing later removes it.
-      await runEvidence(
-        `printf '%s %s %s\\n' ${shaFull} "$(date -Is)" ${JSON.stringify(liveAfter)} > ${PROD_LIVE}/.promoted-sha`
-      ).catch(() => {});
-
-      // Step 5: restart godcrm. The BOT is the executor (A4) — this is exactly the step the
-      //   agent cannot do (IRON RULE 2). Restart last, after code + schema are in place.
-      await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Built\n${RUN_MIGRATIONS ? '✅ Migrations\n' : ''}✅ Synced <code>${esc(liveBefore)}</code> → <code>${esc(liveAfter)}</code>\n5️⃣ Restarting PM2 ${PROD_PM2}...`, {
-        chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
-      });
-      await runEvidence(`pm2 restart ${PROD_PM2}`);
-
-      outcome = 'completed';
-      const swapOk = liveAfter !== '(none)' && liveAfter === builtBundle;
+      const safe = String(out || '(no output)').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(-3000);
       await bot.editMessageText(
-        `✅ <b>PROD deployed (Ring 0)!</b>\n\n` +
-        `commit: <code>${sha}</code>\n` +
-        `bundle: <code>${esc(liveBefore)}</code> → <code>${esc(liveAfter)}</code>\n` +
-        `${swapOk ? '✅ live now serves the freshly-built artifact' : '⚠️ served bundle ≠ built bundle — check /logs'}\n` +
-        `${RUN_MIGRATIONS ? '✅ migrations applied\n' : ''}✅ PM2 restarted\n\n🔗 https://app.godcrm.ai`,
+        `✅ <b>DEV connector read-only: ${action} completed</b>\n<pre>${safe}</pre>\nPublic DEV remains godcrm:5000 → godcrm_test.`,
         { chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML' }
       );
     } catch (e) {
-      const errSafe = String(e.message || e).replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(-2000);
-      const tail = `❌ <b>PROD deploy failed:</b>\n<pre>${errSafe}</pre>`;
-      if (sent) bot.editMessageText(tail, { chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML' }).catch(() => bot.sendMessage(msg.chat.id, tail, { parse_mode: 'HTML' }));
-      else bot.sendMessage(msg.chat.id, tail, { parse_mode: 'HTML' });
+      bot.sendMessage(msg.chat.id, `❌ DEV connector ${action} failed: ${e.message}`);
     } finally {
-      // Evidence must seal before cleanup. If persistence fails, preserve the
-      // worktree for administrator recovery; never silently discard diagnostics.
-      if (evidence) {
-        try {
-          const archive = await evidence.finish(outcome);
-          evidenceSealed = true;
-          await bot.sendMessage(msg.chat.id, `Evidence: ${archive.dir}\nSHA256SUMS: ${archive.manifestSha256}`);
-        } catch {
-          await bot.sendMessage(msg.chat.id, 'Evidence seal failed; worktree retained for investigation.').catch(() => {});
+      releaseLock('connector_ro');
+    }
+  })();
+});
+
+async function resolveProductionSha(revision) {
+  const sha = (await runSSH(`git -C ${PROD_CODE} rev-parse --verify ${revision}^{commit}`)).trim();
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid resolved commit');
+  return sha;
+}
+
+async function readPromotedSha() {
+  const marker = await runSSH(`cat ${PROD_LIVE}/.promoted-sha`, 30000);
+  return marker.trim().split(/\s+/)[0] || '';
+}
+
+// Full Ring 0 promote into the ACTUAL served artifact. The caller owns the
+// production lock and must have transitioned the exact SHA's receipt to DEPLOYING.
+async function executeProductionDeploy(msg, shaFull) {
+  const esc = (s) => String(s == null ? '' : s).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let sent;
+  let worktreeMade = false;
+  let evidence;
+  let evidenceSealed = false;
+  let archive;
+  let outcome = 'failed';
+  let runEvidence = runSSH;
+  try {
+    const { buildIsolated, recoverRuntime } = await import('./build-inputs.mjs');
+    sent = await bot.sendMessage(msg.chat.id, '⏳ Deploying PROD (Ring 0 → /srv/godcrm/live)...\n1️⃣ Materializing clean artifact from the accepted commit...');
+    const sha = shaFull.slice(0, 8);
+    const { startReleaseEvidence } = await import('./release-evidence.mjs');
+    evidence = await startReleaseEvidence(runSSH, {
+      source: PROD_CODE, worktree: DEPLOY_WORKTREE, appSha: shaFull,
+      botFile: __filename, root: process.env.DEPLOY_EVIDENCE_ROOT,
+    });
+    runEvidence = evidence.run;
+    await runEvidence('node --version && npm --version');
+
+    const dirty = (await runEvidence(`git -C ${PROD_CODE} status --porcelain | wc -l`)).trim();
+    await runEvidence(
+      `test ! -e ${DEPLOY_WORKTREE} && test ! -L ${DEPLOY_WORKTREE} && ` +
+      `git -c core.hooksPath=/dev/null -C ${PROD_CODE} worktree add --detach ${DEPLOY_WORKTREE} ${shaFull}`,
+      120000
+    );
+    worktreeMade = true;
+    const materializedSha = (await runEvidence(`git -C ${DEPLOY_WORKTREE} rev-parse HEAD`)).trim();
+    if (materializedSha !== shaFull) throw new Error('Materialized commit differs from requested commit');
+
+    await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Clean artifact @ ${sha}${dirty !== '0' ? ` (${dirty} WIP files in edit-tree — <b>excluded</b>)` : ''}\n2️⃣ Building artifact...`, {
+      chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
+    });
+    const inputs = await buildIsolated(runEvidence, DEPLOY_WORKTREE, `${PROD_CODE}/deploy-bot/build-inputs.mjs`, { productionFrontend: true });
+    await bot.sendMessage(msg.chat.id, `📦 <b>Verified build inputs:</b>\n<pre>${esc(inputs.slice(0, 2500))}</pre>`, { parse_mode: 'HTML' });
+    const builtBundle = await servedBundle(runEvidence, DEPLOY_WORKTREE);
+    await runEvidence(`cd ${DEPLOY_WORKTREE} && find dist -type f -exec sha256sum {} \\;`);
+    const hasDist = (await runEvidence(`test -f ${DEPLOY_WORKTREE}/dist/index.html && echo OK || echo MISSING`)).includes('OK');
+    if (!hasDist) throw new Error('build produced no dist/index.html — aborting before touching live');
+
+    if (RUN_MIGRATIONS) {
+      await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Built <code>${esc(builtBundle)}</code>\n3️⃣ Migrating master A (knex migrate:latest)...`, {
+        chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
+      });
+      const mig = await runEvidence(
+        `cd ${DEPLOY_WORKTREE} && NODE_ENV=production DOTENV_CONFIG_PATH=${PROD_LIVE}/.env ` +
+        `node -r dotenv/config node_modules/.bin/knex migrate:latest --knexfile ${KNEXFILE} 2>&1`,
+        300000
+      );
+      await bot.sendMessage(msg.chat.id, `🗄 <b>Migrations (master A):</b>\n<pre>${esc(mig.slice(-1500))}</pre>`, { parse_mode: 'HTML' });
+    }
+
+    const liveBefore = await servedBundle(runEvidence, PROD_LIVE);
+    await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Built\n${RUN_MIGRATIONS ? '✅ Migrations applied\n' : ''}4️⃣ Syncing artifact → ${PROD_LIVE}...`, {
+      chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
+    });
+    await runEvidence(
+      `rsync -a --exclude='.env' --exclude='uploads/' --exclude='node_modules' ` +
+      `--exclude='.git' --exclude='docs/.snapshots/' --exclude='deploy-bot' --exclude='/.mcp.json' ` +
+      `--exclude='/pes-core/pes-data/***' --exclude='/data/***' ` +
+      `${DEPLOY_WORKTREE}/ ${PROD_LIVE}/`,
+      300000
+    );
+    const liveAfter = await servedBundle(runEvidence, PROD_LIVE);
+    if (liveAfter === '(none)' || liveAfter !== builtBundle) {
+      throw new Error('Served bundle does not match the accepted build; deployment outcome unknown');
+    }
+
+    await bot.sendMessage(msg.chat.id, '📦 Rebuilding and verifying live runtime dependencies...');
+    await recoverRuntime(runEvidence, PROD_LIVE, `${PROD_CODE}/deploy-bot/build-inputs.mjs`);
+    await runEvidence(
+      `printf '%s %s %s\\n' ${shaFull} "$(date -Is)" ${JSON.stringify(liveAfter)} > ${PROD_LIVE}/.promoted-sha`
+    );
+
+    await bot.editMessageText(`⏳ Deploying PROD (Ring 0)...\n✅ Built\n${RUN_MIGRATIONS ? '✅ Migrations\n' : ''}✅ Synced <code>${esc(liveBefore)}</code> → <code>${esc(liveAfter)}</code>\n5️⃣ Restarting PM2 ${PROD_PM2}...`, {
+      chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML'
+    });
+    await runEvidence(`pm2 restart ${PROD_PM2}`);
+    const promotedSha = (await runEvidence(`cat ${PROD_LIVE}/.promoted-sha`)).trim().split(/\s+/)[0];
+    if (promotedSha !== shaFull) throw new Error('Promoted SHA differs from the accepted commit');
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      try {
+        await runEvidence(`curl -fsS --max-time 5 ${PROD_HEALTH}`, 15000);
+        break;
+      } catch (error) {
+        if (attempt === 14) throw error;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    }
+
+    outcome = 'completed';
+    await bot.editMessageText(
+      `✅ <b>PROD deployed (Ring 0)!</b>\n\n` +
+      `commit: <code>${shaFull}</code>\n` +
+      `bundle: <code>${esc(liveBefore)}</code> → <code>${esc(liveAfter)}</code>\n` +
+      `✅ live now serves the freshly-built artifact\n` +
+      `${RUN_MIGRATIONS ? '✅ migrations applied\n' : ''}✅ PM2 restarted\n✅ health/smoke: GET /api/health\n\n🔗 https://app.godcrm.ai`,
+      { chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML' }
+    );
+  } catch (e) {
+    const errSafe = String(e.message || e).replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(-2000);
+    const tail = `❌ <b>PROD deploy failed:</b>\n<pre>${errSafe}</pre>`;
+    if (sent) bot.editMessageText(tail, { chat_id: msg.chat.id, message_id: sent.message_id, parse_mode: 'HTML' }).catch(() => bot.sendMessage(msg.chat.id, tail, { parse_mode: 'HTML' }));
+    else bot.sendMessage(msg.chat.id, tail, { parse_mode: 'HTML' });
+  } finally {
+    if (evidence) {
+      try {
+        archive = await evidence.finish(outcome);
+        evidenceSealed = true;
+        await bot.sendMessage(msg.chat.id, `Evidence: ${archive.dir}\nSHA256SUMS: ${archive.manifestSha256}`);
+      } catch {
+        await bot.sendMessage(msg.chat.id, 'Evidence seal failed; worktree retained for investigation.').catch(() => {});
+      }
+    }
+    if (worktreeMade && evidenceSealed) {
+      await runSSH(`git -C ${PROD_CODE} worktree remove --force ${DEPLOY_WORKTREE} 2>/dev/null; git -C ${PROD_CODE} worktree prune`, 60000).catch(() => {});
+    }
+  }
+  return { outcome: outcome === 'completed' && evidenceSealed ? 'completed' : 'unknown', evidence: archive };
+}
+
+async function deployAcceptedProduction(msg, shaFull) {
+  const { transitionProductionReceipt } = await import('./release-evidence.mjs');
+  transitionProductionReceipt(PROD_RELEASE_ROOT, shaFull, 'G9_PASSED', {
+    status: 'DEPLOYING', deployStartedAt: new Date().toISOString(),
+  });
+  const result = await executeProductionDeploy(msg, shaFull);
+  const receipt = transitionProductionReceipt(PROD_RELEASE_ROOT, shaFull, 'DEPLOYING', {
+    status: result.outcome === 'completed' ? 'COMPLETED' : 'DEPLOY_UNKNOWN',
+    deploy: result,
+    deployEndedAt: new Date().toISOString(),
+  });
+  return { result, receipt };
+}
+
+// /deploy_prod remains the low-level executor, but cannot bypass a green G9 receipt.
+bot.onText(/\/deploy_prod/, (msg) => {
+  if (!isAuthorized(msg)) return denied(msg);
+  if (!acquireLock(PROD_LOCK, msg.message_id)) {
+    return bot.sendMessage(msg.chat.id, '⚠️ PROD operation already in progress, skipping duplicate.');
+  }
+  (async () => {
+    try {
+      const { requestedRevision } = await import('./build-inputs.mjs');
+      const shaFull = await resolveProductionSha(requestedRevision(msg.text));
+      const { readProductionReceipt } = await import('./release-evidence.mjs');
+      const receipt = readProductionReceipt(PROD_RELEASE_ROOT, shaFull);
+      if (receipt?.status === 'COMPLETED') {
+        const promotedSha = await readPromotedSha();
+        if (promotedSha !== shaFull) throw Error('Completed receipt does not match .promoted-sha; reconciliation required');
+        await bot.sendMessage(msg.chat.id, `✅ Release ${shaFull} is already COMPLETED; no second deploy.`);
+        return;
+      }
+      if (receipt?.status !== 'G9_PASSED') {
+        throw Error(`Valid green G9 receipt for ${shaFull} required; current status: ${receipt?.status || 'missing'}`);
+      }
+      await deployAcceptedProduction(msg, shaFull);
+    } catch (e) {
+      const errSafe = String(e.message || e).replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(-2000);
+      await bot.sendMessage(msg.chat.id, `❌ <b>PROD deploy refused or incomplete:</b>\n<pre>${errSafe}</pre>`, { parse_mode: 'HTML' });
+    } finally {
+      releaseLock(PROD_LOCK);
+    }
+  })();
+});
+
+// One owner authorization covers G9 and, only after a validated PASS, Ring 0.
+bot.onText(/^\/release_prod(?:@[A-Za-z0-9_]+)?\s+([a-f0-9]{40})\s*$/, (msg, match) => {
+  if (!isAuthorized(msg)) return denied(msg);
+  if (!acquireLock(PROD_LOCK, msg.message_id)) {
+    return bot.sendMessage(msg.chat.id, '⚠️ PROD operation already in progress, skipping duplicate.');
+  }
+  (async () => {
+    const shaFull = match[1];
+    let receiptStarted = false;
+    let g9WorktreeMade = false;
+    let helpers;
+    try {
+      if (await resolveProductionSha(shaFull) !== shaFull) throw Error('Resolved commit differs from requested SHA');
+      helpers = await import('./release-evidence.mjs');
+      const started = helpers.startProductionReceipt(PROD_RELEASE_ROOT, shaFull, msg.from.id);
+      if (!started.created) {
+        if (started.receipt.status === 'COMPLETED') {
+          const promotedSha = await readPromotedSha();
+          if (promotedSha !== shaFull) throw Error('Completed receipt does not match .promoted-sha; reconciliation required');
+          await bot.sendMessage(msg.chat.id, `✅ Release ${shaFull} is already COMPLETED; G9 and deploy were not repeated.`);
+        } else {
+          await bot.sendMessage(msg.chat.id,
+            `⚠️ Release ${shaFull} has status ${started.receipt.status}. It is not resumed automatically; reconcile G9 evidence and .promoted-sha first.`);
         }
+        return;
       }
-      if (worktreeMade && evidenceSealed) {
-        await runSSH(`git -C ${PROD_CODE} worktree remove --force ${DEPLOY_WORKTREE} 2>/dev/null; git -C ${PROD_CODE} worktree prune`, 60000).catch(() => {});
+      receiptStarted = true;
+      await bot.sendMessage(msg.chat.id, `⏳ Release ${shaFull}: materializing a clean snapshot, then running full serial G9. Production remains unchanged.`);
+      await runSSH(
+        `test ! -e ${G9_WORKTREE} && test ! -L ${G9_WORKTREE} && ` +
+        `git -c core.hooksPath=/dev/null -C ${PROD_CODE} worktree add --detach ${G9_WORKTREE} ${shaFull}`,
+        120000
+      );
+      g9WorktreeMade = true;
+      const materializedSha = (await runSSH(`git -C ${G9_WORKTREE} rev-parse HEAD`)).trim();
+      if (materializedSha !== shaFull) throw Error('G9 worktree differs from the accepted commit');
+
+      const result = await helpers.runG9Baseline(runSSH, {
+        source: PROD_CODE, worktree: G9_WORKTREE, appSha: shaFull, timeout: G9_TIMEOUT,
+      });
+      if (result.status !== 'G9_PASSED') {
+        const status = ['G9_FAILED', 'INVALIDATED', 'UNKNOWN'].includes(result.status) ? result.status : 'UNKNOWN';
+        helpers.transitionProductionReceipt(PROD_RELEASE_ROOT, shaFull, 'G9_RUNNING', {
+          status, g9: result, g9EndedAt: new Date().toISOString(),
+        });
+        await bot.sendMessage(msg.chat.id,
+          `❌ G9 ${status} for ${shaFull}. Production unchanged: no migrations, rsync or restart. No automatic retry.\n${result.error || ''}`);
+        return;
       }
-      releaseLock('deploy_prod');
+      helpers.transitionProductionReceipt(PROD_RELEASE_ROOT, shaFull, 'G9_RUNNING', {
+        status: 'G9_PASSED', g9: result.evidence, g9EndedAt: new Date().toISOString(),
+      });
+      await bot.sendMessage(msg.chat.id,
+        `✅ G9 PASS for ${shaFull}.\nLog: ${result.evidence.log}\nReport: ${result.evidence.report}\nStarting Ring 0 deploy of the same SHA.`);
+      const deployed = await deployAcceptedProduction(msg, shaFull);
+      await bot.sendMessage(msg.chat.id,
+        `Release status: ${deployed.receipt.status}\nRequested/promoted SHA: ${shaFull}\nG9 evidence: ${result.evidence.log}\nDeploy evidence: ${deployed.result.evidence?.dir || 'missing — reconciliation required'}`);
+    } catch (e) {
+      if (receiptStarted && helpers) {
+        try {
+          const receipt = helpers.readProductionReceipt(PROD_RELEASE_ROOT, shaFull);
+          if (receipt?.status === 'G9_RUNNING') {
+            helpers.transitionProductionReceipt(PROD_RELEASE_ROOT, shaFull, 'G9_RUNNING', {
+              status: 'UNKNOWN', error: String(e.message || e).slice(-2000),
+            });
+          }
+        } catch { /* retain the original failure and the on-disk receipt for reconciliation */ }
+      }
+      const errSafe = String(e.message || e).replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(-2000);
+      await bot.sendMessage(msg.chat.id,
+        `❌ <b>Production release stopped:</b>\n<pre>${errSafe}</pre>\nNo automatic retry; reconcile evidence and .promoted-sha first.`, { parse_mode: 'HTML' });
+    } finally {
+      if (g9WorktreeMade) {
+        await runSSH(`git -C ${PROD_CODE} worktree remove --force ${G9_WORKTREE} 2>/dev/null; git -C ${PROD_CODE} worktree prune`, 60000)
+          .catch(error => bot.sendMessage(msg.chat.id, `⚠️ G9 worktree cleanup failed: ${error.message}`));
+      }
+      releaseLock(PROD_LOCK);
     }
   })();
 });

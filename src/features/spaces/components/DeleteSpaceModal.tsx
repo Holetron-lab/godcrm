@@ -2,9 +2,10 @@ import { useState, useEffect, useId, useRef } from 'react';
 import { logger } from '@/shared/utils/logger';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from '@/shared/components/ui/Modal';
-import { Button } from '@/shared/components/ui';
+import { Button, Select } from '@/shared/components/ui';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useDeleteSpaceMutation } from '@/features/spaces/hooks/useSpacesQuery';
+import { useSpaces } from '@/features/spaces/store/spacesStore';
 
 interface DeleteSpaceModalProps {
   open: boolean;
@@ -18,19 +19,27 @@ interface DeleteSpaceModalProps {
 export const DeleteSpaceModal = ({ open, onOpenChange, space }: DeleteSpaceModalProps) => {
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const spaces = useSpaces();
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [conversationAction, setConversationAction] = useState<'detach' | 'move'>('detach');
+  const [targetSpaceId, setTargetSpaceId] = useState('');
   const [error, setError] = useState('');
   const confirmationId = useId();
   const confirmationRef = useRef<HTMLInputElement>(null);
 
   const deleteSpace = useDeleteSpaceMutation();
-  
-  const canDelete = deleteConfirmText.toLowerCase() === 'delete';
+  const destinationOptions = spaces
+    .filter(candidate => candidate.id !== space.id)
+    .map(candidate => ({ value: String(candidate.id), label: candidate.name }));
+  const canDelete = deleteConfirmText.toLowerCase() === 'delete'
+    && (conversationAction === 'detach' || targetSpaceId !== '');
 
   // Reset form when modal opens/closes
   useEffect(() => {
     if (open) {
       setDeleteConfirmText('');
+      setConversationAction('detach');
+      setTargetSpaceId('');
       setError('');
     }
   }, [open]);
@@ -40,8 +49,12 @@ export const DeleteSpaceModal = ({ open, onOpenChange, space }: DeleteSpaceModal
     setError('');
     // Keep focus inside the dialog before the submit button becomes disabled.
     confirmationRef.current?.focus();
-    
-    deleteSpace.mutate(space.id, {
+    const options = {
+      conversationAction,
+      ...(conversationAction === 'move' ? { targetSpaceId: Number(targetSpaceId) } : {}),
+    };
+
+    deleteSpace.mutate({ spaceId: space.id, options }, {
       onSuccess: () => {
         onOpenChange(false);
         // Navigate to spaces list after deletion
@@ -73,6 +86,45 @@ export const DeleteSpaceModal = ({ open, onOpenChange, space }: DeleteSpaceModal
             {t('spaces.delete.warningText')} <strong className="text-red-700 dark:text-red-300">&quot;{space.name}&quot;</strong>{t('spaces.delete.warningTextSuffix')}
           </p>
         </div>
+
+        <fieldset className="space-y-3 rounded-lg border border-[var(--border-primary)] p-4">
+          <legend className="px-1 text-sm font-medium text-[var(--text-primary)]">
+            {t('spaces.delete.conversationsLegend')}
+          </legend>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {t('spaces.delete.conversationsPreserved')}
+          </p>
+          <label className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
+            <input
+              type="radio"
+              name={`${confirmationId}-conversation-action`}
+              checked={conversationAction === 'detach'}
+              onChange={() => setConversationAction('detach')}
+              disabled={deleteSpace.isPending}
+            />
+            {t('spaces.delete.detachConversations')}
+          </label>
+          <label className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
+            <input
+              type="radio"
+              name={`${confirmationId}-conversation-action`}
+              checked={conversationAction === 'move'}
+              onChange={() => setConversationAction('move')}
+              disabled={deleteSpace.isPending}
+            />
+            {t('spaces.delete.moveConversations')}
+          </label>
+          {conversationAction === 'move' && (
+            <Select
+              label={t('spaces.delete.destinationSpace')}
+              placeholder={t('spaces.delete.selectDestination')}
+              value={targetSpaceId}
+              onChange={setTargetSpaceId}
+              options={destinationOptions}
+              disabled={deleteSpace.isPending}
+            />
+          )}
+        </fieldset>
 
         <div className="space-y-2">
           <label htmlFor={confirmationId} className="block text-sm text-[var(--text-secondary)]">

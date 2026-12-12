@@ -114,6 +114,20 @@ describe('ADR-024: Chat API', () => {
       conversationId = response.body.data.id;
     });
 
+    it('inherits Space from the bound row table', async () => {
+      const token = `${Date.now()}-${Math.random()}`;
+      const space = await dbRun('INSERT INTO spaces (owner_id, name, type) VALUES (?, ?, ?)', [testUserId, `Row chat ${token}`, 'personal']);
+      const project = await dbRun('INSERT INTO projects (owner_id, space_id, name, type) VALUES (?, ?, ?, ?)', [testUserId, space.lastInsertRowid, `Row chat ${token}`, 'project']);
+      const table = await dbRun('INSERT INTO universal_tables (project_id, name) VALUES (?, ?)', [project.lastInsertRowid, `row_chat_${token}`]);
+      const row = await dbRun('INSERT INTO table_rows (table_id, base_id, data) VALUES (?, ?, ?)', [table.lastInsertRowid, token, '{}']);
+      const response = await request(app)
+        .post('/api/v3/chat/conversations')
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ type: 'chat', bound_table_id: table.lastInsertRowid, bound_row_id: row.lastInsertRowid });
+      expect(response.status).toBe(201);
+      expect(response.body.data.space_id).toBe(space.lastInsertRowid);
+    });
+
     it('should create a chat conversation between two users', async () => {
       const response = await request(app)
         .post('/api/v3/chat/conversations')

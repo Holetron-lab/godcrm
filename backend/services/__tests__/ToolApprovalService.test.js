@@ -299,6 +299,57 @@ describe('ToolApprovalService', () => {
     });
   });
 
+  describe('Google interactive approvals', () => {
+    it('stores only the safe elicitation form, never requestState', async () => {
+      mockDbRun.mockResolvedValue({ changes: 1 });
+      mockDbGet.mockResolvedValue({ id: 42, approval_status: 'pending' });
+      await createApprovalRequest(1, 42, 'google_drive__create_file', { name: 'A' }, 19, {
+        googleWrite: true,
+        elicitation: {
+          message: 'Create this file?',
+          requestedSchema: { type: 'object', properties: { approval_choice: { enum: ['ALLOW_ONCE'] } } },
+          requestState: 'must-not-be-persisted',
+        },
+      });
+      const metadata = JSON.parse(mockDbRun.mock.calls[0][1][1]);
+      expect(metadata.google_write).toBe(true);
+      expect(metadata.google_elicitation).toEqual({
+        message: 'Create this file?',
+        requestedSchema: { type: 'object', properties: { approval_choice: { enum: ['ALLOW_ONCE'] } } },
+      });
+      expect(JSON.stringify(metadata)).not.toContain('must-not-be-persisted');
+    });
+
+    it('persists and returns an approved elicitation response', async () => {
+      mockDbGet
+        .mockResolvedValueOnce({ id: 42, approval_status: 'pending', content_type: 'tool_call', metadata: null })
+        .mockResolvedValueOnce({
+          id: 42, approval_status: 'approved',
+          metadata: JSON.stringify({ elicitation_response: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } } }),
+        })
+        .mockResolvedValueOnce({
+          id: 42, approval_status: 'approved',
+          metadata: JSON.stringify({ elicitation_response: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } } }),
+        });
+      mockDbRun.mockResolvedValue({ changes: 1 });
+      await approveToolExecution(42, 1, false, { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } });
+      expect(JSON.stringify(mockDbRun.mock.calls)).toContain('elicitation_response');
+      await expect(waitForDecision(42, 5000, true)).resolves.toEqual({
+        decision: 'approved', response: { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } },
+      });
+    });
+
+    it('persists a cancellation response without executing the tool', async () => {
+      mockDbGet
+        .mockResolvedValueOnce({ id: 42, approval_status: 'pending' })
+        .mockResolvedValueOnce({ id: 42, approval_status: 'rejected' });
+      mockDbRun.mockResolvedValue({ changes: 1 });
+      await rejectToolExecution(42, 1, 'Cancelled by user', { action: 'cancel' });
+      expect(JSON.stringify(mockDbRun.mock.calls)).toContain('elicitation_response');
+      expect(JSON.stringify(mockDbRun.mock.calls)).toContain('cancel');
+    });
+  });
+
   // ─── getPendingApprovals ──────────────────────────────────────
 
   describe('getPendingApprovals()', () => {

@@ -10,7 +10,8 @@ import stat
 import time
 import uuid
 
-SUITES = ('computed-contrast-v1', 'axe-v1', 'trace-metrics-v1', 'clipboard-v1')
+SUITES = ('computed-contrast-v1', 'axe-v1', 'trace-metrics-v1', 'clipboard-v1', 'table-sorting-v1')
+WRITE_SUITES = frozenset({'table-sorting-v1'})
 PIN_KEYS = {'executor', 'image', 'dependencies', 'seccomp', 'egress', 'suites', 'installation'}
 ROLES = {'sysadmin', 'developer', 'developer-ralph', 'frontend-developer', 'frontend-qa'}
 ROOT = Path('/opt/godcrm-staging-browser')
@@ -148,21 +149,22 @@ def request(raw, key, now=None):
         if type(body['space_id']) is not int or body['space_id'] != 11 or body['role'] not in ROLES:
             raise ValueError('identity')
         match(body['repo'], '/root/wt-[A-Za-z0-9._-]+')
-        if type(body['cleanup_ms']) is not int or body['cleanup_ms'] != 10000 or body['writes'] is not False:
+        if (type(body['cleanup_ms']) is not int or body['cleanup_ms'] != 10000
+                or type(body['writes']) is not bool or body['writes'] != (body['suite_id'] in WRITE_SUITES)):
             raise ValueError('policy')
     return body
 
 
 def artifact(value):
     exact(value, {'kind', 'checks', 'trace'})
-    if value['kind'] not in {'contrast', 'axe', 'metrics', 'sanitized_trace', 'clipboard'}:
+    if value['kind'] not in {'contrast', 'axe', 'metrics', 'sanitized_trace', 'clipboard', 'table_sorting'}:
         raise ValueError('artifact_kind')
     if not isinstance(value['checks'], list) or not 1 <= len(value['checks']) <= 1000:
         raise ValueError('checks')
     for check in value['checks']:
         if not isinstance(check, dict) or set(check) - {'target', 'rule', 'passed', 'value', 'count'} or not {'target', 'rule', 'passed'} <= set(check):
             raise ValueError('check_shape')
-        if check['target'] not in {'table', 'schema_drawer', 'access', 'clipboard'} or check['rule'] not in {'contrast', 'axe', 'lcp', 'inp', 'cls', 'clipboard'} or type(check['passed']) is not bool:
+        if check['target'] not in {'table', 'schema_drawer', 'access', 'clipboard'} or check['rule'] not in {'contrast', 'axe', 'lcp', 'inp', 'cls', 'clipboard', 'sorting'} or type(check['passed']) is not bool:
             raise ValueError('check_enum')
         for field in ('value', 'count'):
             if field in check:
@@ -175,7 +177,7 @@ def artifact(value):
         raise ValueError('trace')
     for step in value['trace']:
         exact(step, {'action', 'start_ms', 'duration_ms'})
-        if step['action'] not in {'navigate', 'open_drawer', 'switch_tab', 'scroll', 'expand_access', 'clipboard_roundtrip'}:
+        if step['action'] not in {'navigate', 'open_drawer', 'switch_tab', 'scroll', 'expand_access', 'clipboard_roundtrip', 'save_sorting', 'readback_sorting', 'retry_sorting', 'settle'}:
             raise ValueError('action')
         for field in ('start_ms', 'duration_ms'):
             if type(step[field]) not in (int, float) or not math.isfinite(step[field]) or not 0 <= step[field] <= 300000:
@@ -185,12 +187,13 @@ def artifact(value):
     return value
 
 
-def staging_session(value, until=None):
+def staging_session(value, until=None, writes=False):
     exact(value, {'origin','database','expires_at','read_only','storageState'})
-    if value['origin'] != 'https://dev.godcrm.ai' or value['database'] != 'godcrm_test' or value['read_only'] is not True:
+    if (value['origin'] != 'https://dev.godcrm.ai' or value['database'] != 'godcrm_test'
+            or type(value['read_only']) is not bool or value['read_only'] is writes):
         raise ValueError('session_scope')
     now = int(time.time() * 1000)
-    integer(value['expires_at'], (now if until is None else until) + 1, now + 3600000)
+    integer(value['expires_at'], max(now, now if until is None else until) + 1, now + 3600000)
     state = value['storageState']
     exact(state, {'cookies','origins'})
     if not isinstance(state['cookies'],list) or not isinstance(state['origins'],list):

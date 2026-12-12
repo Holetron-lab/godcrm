@@ -96,9 +96,9 @@ export const ValidationRulesSettings: React.FC<ColumnSettingsProps> = ({
   return (
     <div className="space-y-3 pt-4 border-t border-[var(--border-primary)]">
       <div className="flex items-center justify-between">
-        <h4 className="font-medium text-[var(--text-primary)] flex items-center gap-2">
+        <h3 className="font-medium text-[var(--text-primary)] flex items-center gap-2">
           🛡️ {t('columnSettings.validation.title')}
-        </h4>
+        </h3>
         <Button
           type="button"
           variant="ghost"

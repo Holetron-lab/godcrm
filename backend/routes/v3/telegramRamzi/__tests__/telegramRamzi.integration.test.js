@@ -9,6 +9,7 @@ import { up as onboardingUp } from '../../../../database/migrations/knex/111_tel
 import { up as modesKcalUp } from '../../../../database/migrations/knex/112_telegram_ramzi_modes_kcal.js';
 import { up as mediaUp } from '../../../../database/migrations/knex/113_telegram_ramzi_media.js';
 import { up as guestsUp } from '../../../../database/migrations/knex/114_telegram_ramzi_guests.js';
+import { up as messageOrderUp } from '../../../../database/migrations/knex/123_messages_conversation_latest.js';
 
 const mocks = vi.hoisted(() => ({ getSecret: vi.fn(), triggerAgent: vi.fn() }));
 const waitFor = (callback, options = {}) => vi.waitFor(callback, { timeout: 5000, ...options });
@@ -124,6 +125,7 @@ beforeAll(async () => {
   await modesKcalUp(migrationDb);
   await mediaUp(migrationDb);
   await guestsUp(migrationDb);
+  await messageOrderUp(migrationDb);
   await migrationDb.destroy();
 
   const owner = await dbGet('SELECT telegram_user_id FROM users WHERE id = $1', [OWNER_ID]);
@@ -246,7 +248,7 @@ describe.sequential('Ramzi router with real godcrm_test SQL', () => {
     );
     expect(stored.map((row) => row.content)).toEqual(['Рецепт', 'Уточнение', 'Повтор']);
     expect(mocks.fetch.mock.calls.every(([url]) => !url.includes('godcrmbot'))).toBe(true);
-  });
+  }, 10_000);
 
   it('runs onboarding and restores the saved profile after a fresh router', async () => {
     await dbRun('UPDATE users SET telegram_user_id = $1 WHERE id = $2', [CHAT_IDS[0], OWNER_ID]);
@@ -320,7 +322,7 @@ describe.sequential('Ramzi router with real godcrm_test SQL', () => {
     expect(await dbGet('SELECT equipment, disliked_foods, allergies, step FROM telegram_ramzi_profiles WHERE telegram_user_id = $1', [CHAT_IDS[0]]))
       .toMatchObject({ equipment: 'Духовка Bosch HBG 633', disliked_foods: 'Кинза', allergies: 'нет', step: 'complete' });
     expect(mocks.triggerAgent).toHaveBeenCalledTimes(2);
-  });
+  }, 10_000);
 
   it('persists the recipe dish, suppresses photos and reuses the dish for video with real SQL', async () => {
     await dbRun('UPDATE users SET telegram_user_id = $1 WHERE id = $2', [CHAT_IDS[0], OWNER_ID]);

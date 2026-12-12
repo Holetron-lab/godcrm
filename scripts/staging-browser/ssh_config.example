@@ -1,6 +1,6 @@
 Host godcrm-browser-attest
-    HostName <DEV_IP>
-    Port 2222
+    HostName <LEGACY_IP>
+    Port 22
     User root
     IdentityFile /etc/godcrm-staging-browser/attestor.key
     IdentitiesOnly yes

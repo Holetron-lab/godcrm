@@ -4,9 +4,10 @@ import { EventEmitter } from 'node:events';
 
 const h = vi.hoisted(() => ({
   spawn: vi.fn(), kill: vi.fn(), track: vi.fn(), untrack: vi.fn(),
-  error: vi.fn(), info: vi.fn(), unlink: vi.fn(),
+  error: vi.fn(), info: vi.fn(), unlink: vi.fn(), dbGet: vi.fn(),
 }));
 vi.mock('child_process', () => ({ spawn: h.spawn }));
+vi.mock('../../../database/connection.js', () => ({ dbGet: h.dbGet }));
 vi.mock('fs', () => ({
   writeFileSync: vi.fn(), readFileSync: vi.fn(() => 'system context'), unlinkSync: h.unlink,
 }));
@@ -22,6 +23,7 @@ import { executeClaudeCode } from '../ai-execution/cli-providers.js';
 let child;
 beforeEach(() => {
   vi.useFakeTimers();
+  h.dbGet.mockResolvedValue({ name: 'Test Agent', email: 'test-agent@agents.godcrm.local' });
   vi.spyOn(process, 'kill').mockImplementation(() => true);
   child = Object.assign(new EventEmitter(), {
     pid: 12345, exitCode: null, signalCode: null, unref: vi.fn(),

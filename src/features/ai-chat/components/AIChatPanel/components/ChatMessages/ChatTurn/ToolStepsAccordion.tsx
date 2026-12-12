@@ -285,6 +285,8 @@ export const ToolStepsAccordion: React.FC<ToolStepsAccordionProps> = ({
               timeoutSeconds={section.step.timeoutSeconds}
               approvedBy={section.step.approvedBy}
               approvedAt={section.step.approvedAt}
+              googleWrite={section.step.googleWrite}
+              googleElicitation={section.step.googleElicitation}
               onApprove={onToolApprove}
               onReject={onToolReject}
             />

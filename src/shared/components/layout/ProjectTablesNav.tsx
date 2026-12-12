@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { 
   ChevronRight, ChevronDown, Database, Loader2, Zap, Webhook, 
@@ -495,21 +496,24 @@ export function ProjectTablesNav({ projectId, isExpanded = false, isPrivileged =
                               </SortableContext>
                             </div>
                             
-                            <DragOverlay dropAnimation={null}>
-                              {draggedTable && (
-                                <div 
-                                  className="flex items-center gap-2 px-2 py-1 rounded text-xs bg-[var(--bg-primary)] shadow-lg border border-[var(--border-primary)]"
-                                  style={{
-                                    cursor: 'grabbing',
-                                    width: 'fit-content',
-                                    maxWidth: '200px'
-                                  }}
-                                >
-                                  <Table className="w-3 h-3" />
-                                  <span className="truncate">{draggedTable.sourceName || draggedTable.name}</span>
-                                </div>
-                              )}
-                            </DragOverlay>
+                            {createPortal(
+                              <DragOverlay dropAnimation={null}>
+                                {draggedTable && (
+                                  <div
+                                    className="flex items-center gap-2 px-2 py-1 rounded text-xs bg-[var(--bg-primary)] shadow-lg border border-[var(--border-primary)]"
+                                    style={{
+                                      cursor: 'grabbing',
+                                      width: 'fit-content',
+                                      maxWidth: '200px'
+                                    }}
+                                  >
+                                    <Table className="w-3 h-3" />
+                                    <span className="truncate">{draggedTable.sourceName || draggedTable.name}</span>
+                                  </div>
+                                )}
+                              </DragOverlay>,
+                              document.body
+                            )}
                           </DndContext>
                         </>
                       )}

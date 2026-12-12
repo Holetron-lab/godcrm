@@ -33,6 +33,8 @@ interface ModalProject {
   theme_secondary?: string;
   theme_tertiary?: string;
   is_public?: boolean;
+  type?: string;
+  order_index?: number | null;
 }
 
 interface ModalSpace {
@@ -146,6 +148,7 @@ export const LayoutModals = ({
 }: LayoutModalsProps) => {
   const navigate = useNavigate();
   const deleteTableMutation = useDeleteTable();
+  const spaceForDelete = spaceForEdit ?? currentSpace;
 
   return (
     <>
@@ -172,7 +175,7 @@ export const LayoutModals = ({
           open={isEditProjectModalOpen}
           onOpenChange={handleEditProjectModalChange}
           onDeleteClick={() => openDeleteProjectModal(projectForEdit.id)}
-          project={{ id: projectForEdit.id, name: projectForEdit.name, icon: projectForEdit.icon, space_id: projectForEdit.space_id ?? undefined, owner_id: projectForEdit.owner_id, description: projectForEdit.description, theme_primary: projectForEdit.theme_primary, theme_secondary: projectForEdit.theme_secondary, theme_tertiary: projectForEdit.theme_tertiary, is_public: projectForEdit.is_public }}
+          project={{ id: projectForEdit.id, name: projectForEdit.name, icon: projectForEdit.icon, space_id: projectForEdit.space_id ?? undefined, owner_id: projectForEdit.owner_id, description: projectForEdit.description, theme_primary: projectForEdit.theme_primary, theme_secondary: projectForEdit.theme_secondary, theme_tertiary: projectForEdit.theme_tertiary, is_public: projectForEdit.is_public, type: projectForEdit.type, order_index: projectForEdit.order_index }}
         />
       )}
       {projectForDelete && (
@@ -223,13 +226,16 @@ export const LayoutModals = ({
           initialTab="structure"
         />
       )}
-      {currentSpace && currentSpace.id !== 1 && (
+      {spaceForDelete && spaceForDelete.id !== 1 && (
         <DeleteSpaceModal
           open={isDeleteSpaceModalOpen}
-          onOpenChange={setIsDeleteSpaceModalOpen}
+          onOpenChange={(open) => {
+            setIsDeleteSpaceModalOpen(open);
+            if (!open) setEditSpaceId(null);
+          }}
           space={{
-            id: currentSpace.id,
-            name: currentSpace.name
+            id: spaceForDelete.id,
+            name: spaceForDelete.name
           }}
         />
       )}

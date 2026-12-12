@@ -5,6 +5,8 @@
  * and statistical analysis.
  */
 
+import { COLUMN_TYPES } from '../../../../shared/column-types.js';
+
 export const DATA_TOOLS = [
   // === CONSULTING TOOLS ===
   {
@@ -101,8 +103,9 @@ export const DATA_TOOLS = [
             items: {
               type: 'object',
               properties: {
-                name: { type: 'string', description: 'Column name' },
-                type: { type: 'string', description: 'Column type: text, number, select, date, checkbox, url, email' },
+                name: { type: 'string', description: 'Column display name in any language' },
+                key: { type: 'string', pattern: '^[a-z0-9_]+$', maxLength: 255, description: 'Technical column key: lowercase Latin letters, digits and underscores only; derived from name when omitted' },
+                type: { type: 'string', enum: [...COLUMN_TYPES], description: 'Canonical column type' },
                 icon: { type: 'string', description: 'Emoji icon' },
                 required: { type: 'boolean', description: 'Is column required' }
               },
@@ -323,8 +326,9 @@ export const DATA_TOOLS = [
           table_id: { type: 'number', description: 'ID of the table' },
           action: { type: 'string', enum: ['create', 'update', 'delete'], description: 'Operation to perform' },
           column_id: { type: 'number', description: 'Column ID (required for update/delete)' },
-          name: { type: 'string', description: 'Column display name (for create/update)' },
-          type: { type: 'string', description: 'Column type: text, number, select, date, checkbox, url, email, relation' },
+          name: { type: 'string', description: 'Column display name in any language (for create/update)' },
+          key: { type: 'string', pattern: '^[a-z0-9_]+$', maxLength: 255, description: 'Technical column key for create: lowercase Latin letters, digits and underscores only; derived from name when omitted' },
+          type: { type: 'string', enum: [...COLUMN_TYPES], description: 'Canonical column type' },
           config: { type: 'object', description: 'Column configuration (icon, width, required, options, etc.)' }
         },
         required: ['table_id', 'action']

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { logger } from '@/shared/utils/logger';
 import { NavLink } from 'react-router-dom';
 import { GripVertical, Settings } from 'lucide-react';
@@ -29,6 +29,21 @@ export function SortableWidgetItem({ widget, isActive, isDragging }: SortableWid
     transition,
     isDragging: isSortableDragging,
   } = useSortable({ id: widget.id });
+  const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    if (isSortableDragging) {
+      suppressClickRef.current = true;
+      return;
+    }
+    if (!suppressClickRef.current) return;
+
+    // dnd-kit can emit the drop click after isDragging has already reset.
+    const timer = window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isSortableDragging]);
 
   const handleDeleteWidget = useCallback(async () => {
     if (confirm(t('Вы уверены, что хотите удалить этот модуль?', 'Are you sure you want to delete this module?'))) {
@@ -80,8 +95,7 @@ export function SortableWidgetItem({ widget, isActive, isDragging }: SortableWid
           title={widget.description || ''}
           className="flex items-center gap-2 flex-1 min-w-0"
           onClick={(e) => {
-            // Prevent navigation when dragging
-            if (isSortableDragging) {
+            if (suppressClickRef.current) {
               e.preventDefault();
             }
           }}

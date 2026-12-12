@@ -2,6 +2,9 @@
 // Agent table creation: validated keys and atomic sidebar registration.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DATA_TOOLS } from '../tool-definitions/data.js';
+import { getDefaultTools } from '../../../routes/v3/ai-agents/setupTablesData.js';
+import { COLUMN_TYPES } from '../../../../shared/column-types.js';
 
 const transaction = vi.fn();
 const createWidget = vi.fn();
@@ -17,6 +20,7 @@ vi.mock('../../../database/connection.js', () => ({
   isPostgres: () => true,
   sqlNow: () => 'NOW()',
   toBool: (v) => v ? 1 : 0,
+  safeJsonParse: (value) => JSON.parse(value),
   withTransactionAsync: (...a) => transaction(...a),
 }));
 
@@ -47,11 +51,13 @@ vi.mock('../../AutomationTriggerService.js', () => ({
 }));
 
 const { dataToolHandlers } = await import('../data-tools.js');
+const { columnToolHandlers } = await import('../column-tools.js');
 
 beforeEach(() => {
   dbGet.mockReset();
   dbRun.mockReset();
   dbAll.mockReset();
+  transaction.mockReset();
   fireRowCreateTriggers.mockClear();
   fireRowUpdateTriggers.mockClear();
 });
@@ -63,6 +69,37 @@ describe('create_table key validation', () => {
     await expect(dataToolHandlers.create_table({ project_id: 1, name, columns: [] }, 1)).rejects.toThrow();
     expect(dbRun).not.toHaveBeenCalled();
     expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it.each(['статус', 'Статус', 'Status', 'two words', 'status-key', 'status\n', '', 123, null])('rejects invalid explicit column key %j before writing', async (key) => {
+    await expect(dataToolHandlers.create_table({ project_id: 1, name: 'tickets', columns: [{ name: 'Статус', key }] }, 1)).rejects.toThrow();
+    expect(dbRun).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('manage_columns key validation', () => {
+  it.each(['статус', 'Статус', 'Status', 'two words', 'status-key'])('rejects invalid explicit column key %j before writing', async (key) => {
+    dbGet.mockResolvedValue({ id: 1 });
+    const result = await columnToolHandlers.manage_columns({ table_id: 1, action: 'create', name: 'Статус', key, type: 'text' }, 1);
+    expect(result.error).toMatch(/Column key/);
+    expect(dbRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps a localized display name separate from the explicit key', async () => {
+    dbGet.mockResolvedValue({ id: 1, max_order: 0 });
+    dbRun.mockResolvedValue({ lastInsertRowid: 7 });
+    const result = await columnToolHandlers.manage_columns({ table_id: 1, action: 'create', name: 'Статус заказа', key: 'status', type: 'text' }, 1);
+    expect(result.success).toBe(true);
+    expect(dbRun.mock.calls[0][1].slice(0, 3)).toEqual([1, 'status', 'Статус заказа']);
+  });
+
+  it('derives a Latin key from a localized display name when key is omitted', async () => {
+    dbGet.mockResolvedValue({ id: 1, max_order: 0 });
+    dbRun.mockResolvedValue({ lastInsertRowid: 7 });
+    const result = await columnToolHandlers.manage_columns({ table_id: 1, action: 'create', name: 'Статус заказа', type: 'text' }, 1);
+    expect(result.success).toBe(true);
+    expect(dbRun.mock.calls[0][1].slice(0, 3)).toEqual([1, 'status_zakaza', 'Статус заказа']);
   });
 });
 
@@ -99,6 +136,18 @@ describe('create_table sidebar widget', () => {
     }), expect.anything());
     expect(committed.filter(x => x.sql?.includes('INSERT INTO table_columns'))).toHaveLength(1);
     expect(dbRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps a localized column display name separate from its explicit key', async () => {
+    await dataToolHandlers.create_table({ project_id: 1, name: 'tickets', columns: [{ name: 'Статус заказа', key: 'status' }] }, 42);
+    const insert = committed.find(x => x.sql?.includes('INSERT INTO table_columns'));
+    expect(insert.params.slice(0, 3)).toEqual([21, 'status', 'Статус заказа']);
+  });
+
+  it('derives a Latin column key from a localized display name when key is omitted', async () => {
+    await dataToolHandlers.create_table({ project_id: 1, name: 'tickets', columns: [{ name: 'Статус заказа' }] }, 42);
+    const insert = committed.find(x => x.sql?.includes('INSERT INTO table_columns'));
+    expect(insert.params.slice(0, 3)).toEqual([21, 'status_zakaza', 'Статус заказа']);
   });
 
   it('allows an explicitly hidden table without a widget', async () => {
@@ -142,4 +191,33 @@ it('does not create a widget or commit when a column insert fails', async () => 
   transaction.mockImplementationOnce(fn => fn({ run, get: async () => ({ id: 1 }) }));
   await expect(dataToolHandlers.create_table({ project_id: 1, name: 'tickets', columns: [{ name: 'title' }] }, 42)).rejects.toThrow('column failure');
   expect(createWidget).not.toHaveBeenCalled();
+});
+
+
+describe('agent column type contracts', () => {
+  it('publishes only canonical types for native create_table and manage_columns', () => {
+    const createTable = DATA_TOOLS.find(tool => tool.function.name === 'create_table');
+    const manageColumns = DATA_TOOLS.find(tool => tool.function.name === 'manage_columns');
+    expect(createTable.function.parameters.properties.columns.items.properties.type.enum).toEqual([...COLUMN_TYPES]);
+    expect(manageColumns.function.parameters.properties.type.enum).toEqual([...COLUMN_TYPES]);
+  });
+
+  it('publishes only canonical types for the REST-backed create_table tool', () => {
+    const createTable = getDefaultTools().find(tool => tool.name === 'create_table');
+    const schema = JSON.parse(createTable.parameters_schema);
+    expect(schema.properties.columns.items.properties.type.enum).toEqual([...COLUMN_TYPES]);
+  });
+
+  it('separates localized display names from technical key contracts', () => {
+    const nativeCreate = DATA_TOOLS.find(tool => tool.function.name === 'create_table');
+    const nativeManage = DATA_TOOLS.find(tool => tool.function.name === 'manage_columns');
+    const restCreate = JSON.parse(getDefaultTools().find(tool => tool.name === 'create_table').parameters_schema);
+    const nativeColumn = nativeCreate.function.parameters.properties.columns.items.properties;
+    expect(nativeColumn.name.pattern).toBeUndefined();
+    expect(nativeColumn.key.pattern).toBe('^[a-z0-9_]+$');
+    expect(nativeManage.function.parameters.properties.name.pattern).toBeUndefined();
+    expect(nativeManage.function.parameters.properties.key.pattern).toBe('^[a-z0-9_]+$');
+    expect(restCreate.properties.columns.items.properties.name.pattern).toBe('^[a-z0-9_]+$');
+    expect(restCreate.properties.columns.items.properties.display_name.pattern).toBeUndefined();
+  });
 });

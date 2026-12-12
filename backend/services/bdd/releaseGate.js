@@ -17,20 +17,7 @@ import { generateBaseId } from '../../utils/baseId.js';
 import { apiLogger } from '../../utils/logger.js';
 import { onDocumentStatusTransition } from '../documents/SnapshotWriter.js';
 import { resolveStatusId, hasStatusIdColumn } from '../documents/statusResolver.js';
-
-const BDD_SPACE_ID = 11;
-
-const bddTableIds = new Map();
-async function bddTableId(name) {
-  if (bddTableIds.has(name)) return bddTableIds.get(name);
-  const row = await dbGet(`
-    SELECT ut.id FROM universal_tables ut
-    JOIN projects p ON p.id = ut.project_id
-    WHERE p.space_id = ? AND ut.name = ? LIMIT 1
-  `, [BDD_SPACE_ID, name]);
-  if (row?.id) bddTableIds.set(name, row.id);
-  return row?.id || null;
-}
+import { getBddTableId as bddTableId } from './tableResolver.js';
 
 /**
  * Find the documents_registry row that contains `docId`. We don't know the
@@ -39,9 +26,10 @@ async function bddTableId(name) {
  */
 async function findRegistryRow(docId) {
   const row = await dbGet(`
-    SELECT tr.id, tr.table_id, tr.data
+    SELECT tr.id, tr.table_id, tr.data, p.space_id
     FROM table_rows tr
     JOIN universal_tables ut ON ut.id = tr.table_id
+    JOIN projects p ON p.id = ut.project_id
     WHERE ut.table_type = 'documents_registry' AND tr.id = ?
     LIMIT 1
   `, [docId]);
@@ -76,7 +64,7 @@ async function readGate(docId) {
 
 async function writeAuditLog(entry) {
   try {
-    const tid = await bddTableId('bdd_audit_log');
+    const tid = await bddTableId('bdd_audit_log', entry.space_id);
     if (!tid) return;
     await dbRun(
       `INSERT INTO table_rows (table_id, base_id, data, created_at, updated_at)
@@ -99,7 +87,7 @@ async function updateRegistryStatus(reg, newStatus, extra = {}) {
     ...extra,
   };
   if (await hasStatusIdColumn(reg.table_id)) {
-    const sid = await resolveStatusId(newStatus);
+    const sid = await resolveStatusId(newStatus, reg.space_id);
     if (sid) newData.status_id = sid;
   }
   await dbRun(
@@ -136,6 +124,7 @@ export async function maybeTransitionDocumentStatus(docId, { causedBy = null, us
     await writeAuditLog({
       action: 'document_publish',
       doc_id: docId,
+      space_id: reg.space_id,
       table_id: reg.table_id,
       from_status: oldStatus,
       to_status: 'published',
@@ -169,6 +158,7 @@ export async function maybeTransitionDocumentStatus(docId, { causedBy = null, us
     await writeAuditLog({
       action: 'document_regress',
       doc_id: docId,
+      space_id: reg.space_id,
       table_id: reg.table_id,
       from_status: oldStatus,
       to_status: 'regressed-published',

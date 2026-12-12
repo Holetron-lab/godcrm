@@ -1,4 +1,11 @@
 // Conservative solid-color contrast; unsupported effects are inconclusive.
+export async function settleAnimations(scope) {
+  await scope.evaluate(async element => {
+    const animations = element.getAnimations({ subtree: true });
+    await Promise.all(animations.map(animation => animation.finished.catch(() => {})));
+  });
+}
+
 export function contrast({ color, backgrounds }) {
   const parse = value => {
     const m = /^rgba?\((\d+(?:\.\d+)?)[, ]+(\d+(?:\.\d+)?)[, ]+(\d+(?:\.\d+)?)(?:\s*[,/]\s*(\d*\.?\d+))?\)$/.exec(value);

@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, 'bot.js'), 'utf8');
 // Exercise the actual sync policy: Ring 0 in the bot, DEV in staging-sync.
 // Full helper/committed-manifest coverage lives in scripts/staging-sync.test.mjs.
 for (const command of ['deploy_prod', 'deploy_dev']) {
-  const start = source.indexOf(command === 'deploy_dev' ? 'bot.onText(/^\\/deploy_dev' : 'bot.onText(/\\/deploy_prod/');
+  const start = source.indexOf(command === 'deploy_dev' ? 'bot.onText(/^\\/deploy_dev' : 'async function executeProductionDeploy');
   assert.ok(start >= 0, `${command} handler exists`);
   const next = source.indexOf('bot.onText(', start + 1);
   const handler = source.slice(start, next < 0 ? undefined : next);
@@ -76,7 +76,7 @@ for (const command of ['deploy_prod', 'deploy_dev']) {
 
 // Reuse the production handler's exact flags for forward and reverse artifact copies.
 {
-  const start = source.indexOf('bot.onText(/\\/deploy_prod/');
+  const start = source.indexOf('async function executeProductionDeploy');
   const handler = source.slice(start, source.indexOf('bot.onText(', start + 1));
   const sync = handler.match(/`rsync [\s\S]*?`,\s*\d+/);
   assert.ok(sync);

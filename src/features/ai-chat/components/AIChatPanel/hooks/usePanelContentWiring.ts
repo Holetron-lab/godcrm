@@ -76,6 +76,8 @@ interface PanelContentWiringParams {
   setInboxAgentFilter: (v: string) => void;
   inboxTypeFilter: 'all' | 'ai' | 'group' | 'direct' | 'service';
   setInboxTypeFilter: (v: 'all' | 'ai' | 'group' | 'direct' | 'service') => void;
+  inboxSpaceOnly: boolean;
+  setInboxSpaceOnly: (v: boolean) => void;
   inboxDateFrom: string;
   setInboxDateFrom: (v: string) => void;
   inboxDateTo: string;
@@ -182,7 +184,7 @@ export function usePanelContentWiring(params: PanelContentWiringParams) {
     inboxConversations, isLoadingInbox, totalUnreadCount, refetchInbox,
     fetchNextInboxPage, hasNextInboxPage, isFetchingNextInboxPage,
     inboxSearch, setInboxSearch, inboxAgentFilter, setInboxAgentFilter,
-    inboxTypeFilter, setInboxTypeFilter,
+    inboxTypeFilter, setInboxTypeFilter, inboxSpaceOnly, setInboxSpaceOnly,
     inboxDateFrom, setInboxDateFrom, inboxDateTo, setInboxDateTo,
     showInboxFilters, setShowInboxFilters,
     inboxSortBy, setInboxSortBy, inboxSortDir, setInboxSortDir,
@@ -231,7 +233,7 @@ export function usePanelContentWiring(params: PanelContentWiringParams) {
     return ms && mf;
   });
 
-  const hasActiveInboxFilters = !!(inboxSearch || inboxAgentFilter || inboxUserFilter.length > 0 || inboxDateFrom || inboxDateTo);
+  const hasActiveInboxFilters = !!(inboxSearch || inboxAgentFilter || inboxSpaceOnly || inboxUserFilter.length > 0 || inboxDateFrom || inboxDateTo);
 
   // Compute agent options from conversations (agents that have chats)
   const inboxAgentOptions = useMemo(() => {
@@ -345,7 +347,7 @@ export function usePanelContentWiring(params: PanelContentWiringParams) {
     inboxConversations, isLoadingInbox, totalUnreadCount, refetchInbox,
     fetchNextInboxPage, hasNextInboxPage, isFetchingNextInboxPage,
     inboxSearch, setInboxSearch, inboxAgentFilter, setInboxAgentFilter,
-    inboxTypeFilter, setInboxTypeFilter,
+    inboxTypeFilter, setInboxTypeFilter, inboxSpaceOnly, setInboxSpaceOnly,
     inboxDateFrom, setInboxDateFrom, inboxDateTo, setInboxDateTo,
     showInboxFilters, setShowInboxFilters,
     hasActiveInboxFilters, inboxAgentOptions, inboxUserOptions, safeAgents: agents as any,

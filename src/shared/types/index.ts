@@ -1,4 +1,5 @@
 // Electron Desktop API types
+import { columnTypes } from '@/shared/i18n/modules/columnTypes';
 export * from './electron.types';
 
 export interface ApiError {
@@ -27,6 +28,7 @@ export type ColumnType =
   | 'multi-select'
   | 'relation'  // Link to rows in another table (with navigation to edit)
   | 'person'
+  | 'user'
   | 'file'
   | 'password'
   | 'formula'
@@ -35,6 +37,7 @@ export type ColumnType =
   | 'button'
   | 'image'
   | 'audio'    // Audio player with URL
+  | 'content'  // ADR-204: ordered image/video/audio attachments
   | 'vector'   // Vector embedding for AI search
   | 'color'    // ADR-028: Color picker with emoji/palette/CMYK/RAL/Pantone modes
   | 'verification' // ADR-0011: Multi-factor ownership verification
@@ -85,7 +88,8 @@ export const COLUMN_TYPE_METADATA: Record<ColumnType, {
   select: { label: 'Выбор (select)', labelEn: 'Select', emoji: '🎯', description: 'Один из списка', descriptionEn: 'One from list' },
   'multi-select': { label: 'Множественный выбор', labelEn: 'Multi-select', emoji: '🧩', description: 'Несколько из списка', descriptionEn: 'Multiple from list' },
   relation: { label: 'Связь', labelEn: 'Relation', emoji: '🔗', description: 'Ссылка на строки другой таблицы', descriptionEn: 'Link to rows in another table' },
-  person: { label: 'Пользователь', labelEn: 'Person', emoji: '👤', description: 'Ссылка на пользователя', descriptionEn: 'Link to user' },
+  person: { label: columnTypes.ru.user.label, labelEn: columnTypes.en.user.label, emoji: '👤', description: columnTypes.ru.user.description, descriptionEn: columnTypes.en.user.description },
+  user: { label: columnTypes.ru.user.label, labelEn: columnTypes.en.user.label, emoji: '👤', description: columnTypes.ru.user.description, descriptionEn: columnTypes.en.user.description },
   file: { label: 'Файл', labelEn: 'File', emoji: '📎', description: 'Прикрепленный файл', descriptionEn: 'Attached file' },
   password: { label: 'Пароль', labelEn: 'Password', emoji: '🔐', description: 'Зашифрованный текст', descriptionEn: 'Encrypted text' },
   formula: { label: 'Формула', labelEn: 'Formula', emoji: '∑', description: 'Вычисляемое поле', descriptionEn: 'Calculated field' },
@@ -94,6 +98,7 @@ export const COLUMN_TYPE_METADATA: Record<ColumnType, {
   button: { label: 'Кнопка', labelEn: 'Button', emoji: '🔘', description: 'Кнопка действия', descriptionEn: 'Action button' },
   image: { label: 'Изображение', labelEn: 'Image', emoji: '🖼️', description: 'Картинка', descriptionEn: 'Image' },
   audio: { label: 'Аудио', labelEn: 'Audio', emoji: '🎵', description: 'Аудио плеер', descriptionEn: 'Audio player' },
+  content: { label: columnTypes.ru.content.label, labelEn: columnTypes.en.content.label, emoji: '🖼️', description: columnTypes.ru.content.description, descriptionEn: columnTypes.en.content.description },
   vector: { label: 'Вектор', labelEn: 'Vector', emoji: '🧠', description: 'AI эмбеддинг для поиска', descriptionEn: 'AI embedding for search' },
   color: { label: 'Цвет', labelEn: 'Color', emoji: '🎨', description: 'Цвет (HEX/CMYK/RAL) или emoji', descriptionEn: 'Color (HEX/CMYK/RAL) or emoji picker' },
   verification: { label: 'Верификация', labelEn: 'Verification', emoji: '🛡️', description: 'Подтверждение владения (ADR-0011)', descriptionEn: 'Multi-factor ownership verification (ADR-0011)' },
@@ -109,7 +114,7 @@ export const COLUMN_TYPE_METADATA: Record<ColumnType, {
  * Column types that should be hidden from UI selectors
  * These types are deprecated or handled via config (e.g., relation is config on select/multi-select)
  */
-const HIDDEN_COLUMN_TYPES: ColumnType[] = ['relation', 'date', 'rollup'];
+const HIDDEN_COLUMN_TYPES: ColumnType[] = ['relation', 'date', 'rollup', 'person'];
 
 /**
  * Helper function to get column type options for Select components

@@ -45,6 +45,20 @@ handler. Nonzero make/SSH status produces failure, with no fallback or automatic
 retry. On timeout, inspect any remote activity before retrying. Success means
 `make dev` exited zero; full gate 1 and real API smoke remain separate checks.
 
+### Connector read-only profile
+
+`/connector_ro_status`, `/connector_ro_start` and `/connector_ro_stop` run only
+`bash /root/production/business-crm/scripts/dev-connector-ro.sh <action>` on
+`DEV_HOST`. They do not use `PROD_HOST`, accept no free-form arguments and share
+one operation lock. Start/stop timeout is 3 minutes; status timeout is 1 minute.
+
+These commands do not switch public DEV to production. Public `godcrm:5000`
+remains on `godcrm_test`; the optional profile is loopback-only on `:5002` and
+requires the separately provisioned `godcrm_dev_ro` role and root-only profile
+configuration. See `scripts/DEV-OPERATIONS.md` §Database profiles and smoke
+isolation. A successful bot response includes the manager's own health and
+identity checks; a nonzero remote command is reported as failure without retry.
+
 ## Run
 
 ```bash
@@ -58,8 +72,27 @@ pm2 logs deploy-bot --lines 20     # startup prints the resolved PROD/DEV target
 
 ## Commands
 
-`/status` · `/restart_prod` · `/pull_prod` · `/deploy_dev` · `/deploy_prod` ·
+`/status` · `/restart_prod` · `/pull_prod` · `/deploy_dev` · `/release_prod` ·
+`/deploy_prod` · `/connector_ro_status` · `/connector_ro_start` · `/connector_ro_stop` ·
 `/logs` · `/logs_dev` · `/claude_kill` · `/claude_restart` · `/whoami` · `/start`
+
+### Owner-authorized Ring 0 release
+
+`/release_prod <full-SHA>` is the normal production command. The owner's command
+authorizes one serial G9 run on a clean worktree of that commit and, only after a
+validated PASS, deployment of the same SHA to Ring 0. G9 uses the existing
+`scripts/dev-test.sh` runner on dev72 and its isolated `godcrm_test:5434` database.
+The default G9 timeout is one hour (`G9_TIMEOUT_MS` overrides it); the clean G9
+worktree defaults to `/root/wt-release-g9` (`G9_WORKTREE`).
+
+Receipts are stored as one JSON file per SHA in `PROD_RELEASE_ROOT` (default
+`/var/lib/godcrm/production-releases`). `/deploy_prod` refuses a missing, invalid,
+non-passing or different-SHA receipt. G9, deploy, restart, pull and DB swap share
+one production mutex. A repeated completed command only checks `.promoted-sha` and
+reports status. Persisted running, passed, deploying, failed or unknown states are
+never resumed automatically; reconcile the G9 evidence and `.promoted-sha` first.
+A completed deploy requires sealed deploy evidence, the exact promoted SHA and a
+post-restart `GET /api/health` health/smoke check.
 
 ## Local MCP configuration
 
@@ -73,7 +106,7 @@ Verify without Telegram, SSH, database access, or process restarts:
 
 ```bash
 node --test deploy-bot/mcp-preservation.test.cjs
-npm test -- --maxWorkers=1 deploy-bot/deploy-dev.test.mjs scripts/deploy-failure.test.mjs
+npm test -- --maxWorkers=1 deploy-bot/release-prod.test.mjs deploy-bot/build-inputs.test.mjs deploy-bot/release-evidence.test.mjs deploy-bot/deploy-dev.test.mjs deploy-bot/connector-ro.test.mjs scripts/dev-test.test.mjs scripts/deploy-failure.test.mjs
 ```
 
 After merging, the owner/executor must restart the **deploy-bot** process from

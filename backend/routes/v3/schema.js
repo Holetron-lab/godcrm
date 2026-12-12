@@ -78,29 +78,51 @@ router.get('/spaces/:spaceId/schema', async (req, res) => {
       ORDER BY t.created_at
     `, [spaceId]);
 
-    // Get columns for each table + sample values
-    for (const table of tables) {
+    // Get columns in one batch and sample values concurrently
+    const columnsByTable = new Map(tables.map(table => [table.id, []]));
+    const physicalTableNames = new Set();
+    if (tables.length > 0) {
+      const columns = await dbAll(
+        `SELECT * FROM table_columns WHERE table_id IN (${tables.map(() => '?').join(',')}) ORDER BY table_id, order_index, id`,
+        tables.map(table => table.id)
+      );
+      for (const column of columns) {
+        columnsByTable.get(column.table_id)?.push(column);
+      }
+
+      const physicalTables = await dbAll(
+        `SELECT DISTINCT c.relname AS name
+         FROM pg_catalog.pg_class c
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = ANY (current_schemas(false))
+           AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+           AND c.relname IN (${tables.map(() => '?').join(',')})`,
+        tables.map(table => table.name)
+      );
+      for (const table of physicalTables) {
+        physicalTableNames.add(table.name);
+      }
+    }
+
+    const sampleRows = await Promise.all(tables.map(async table => {
+      if (!physicalTableNames.has(table.name)) return null;
+      try {
+        const safeTableName = escapeIdentifier(table.name);
+        return await dbGet(`SELECT * FROM ${safeTableName} LIMIT 1`, []);
+      } catch (e) {
+        // Table might not exist yet
+        return null;
+      }
+    }));
+
+    for (const [index, table] of tables.entries()) {
       // Rows of external (data-source) tables live outside table_rows — no cheap count.
       table.row_count = table.data_source_id ? null : Number(table.row_count) || 0;
 
       // Same order as the universal table grid (order_index, then creation order)
-      const columns = await dbAll(
-        `SELECT * FROM table_columns WHERE table_id = ? ORDER BY order_index, id`,
-        [table.id]
-      );
+      const columns = columnsByTable.get(table.id);
+      const sampleRow = sampleRows[index];
 
-      // Get first row for sample values
-      let sampleRow = null;
-      try {
-        const safeTableName = escapeIdentifier(table.name);
-        sampleRow = await dbGet(
-          `SELECT * FROM ${safeTableName} LIMIT 1`,
-          []
-        );
-      } catch (e) {
-        // Table might not exist yet
-      }
-      
       // Parse JSON config for each column and add sample values
       // Add system 'id' column (row_id) first - only if not already defined
       const hasIdColumn = columns.some(col => col.column_name === 'id');

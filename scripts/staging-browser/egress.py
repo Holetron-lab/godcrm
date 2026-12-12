@@ -11,7 +11,7 @@ import threading
 import time
 
 HOST = 'dev.godcrm.ai'
-ADDRESS = '<DEV_IP>'
+ADDRESS = '<LEGACY_IP>'
 
 
 def authority(header):

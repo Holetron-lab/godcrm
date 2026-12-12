@@ -16,6 +16,8 @@ export interface LayoutContentProps {
     icon?: string | null;
     logo?: string | null;
     space_id?: number | null;
+    type?: string;
+    order_index?: number | null;
   }>;
   spaces: Array<{
     id: number;

@@ -16,7 +16,6 @@ import { success, error, notFound, badRequest } from '../../../utils/response.js
 import { maybeTransitionDocumentStatus } from '../../../services/bdd/releaseGate.js';
 import {
   totpLimiter,
-  criteriaTableId,
   getCriterionRow,
   patchLogicalRow,
   pgNotify,
@@ -63,7 +62,7 @@ async function verifyCriterionTotp(crit, { totp_code, recovery_code }) {
     patch.locked_until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     patch.failed_attempts = 0;
   }
-  const tid = await criteriaTableId();
+  const tid = crit.table_id;
   await patchLogicalRow(tid, crit.id, { totp: { ...totp, ...patch } });
 
   const remaining = Math.max(0, MAX - attempts);
@@ -79,7 +78,7 @@ async function verifyCriterionTotp(crit, { totp_code, recovery_code }) {
 }
 
 async function finalizeCriterion(crit, { status, reason, userId, totpCode = null, ip = null, action = null }) {
-  const tid = await criteriaTableId();
+  const tid = crit.table_id;
   const totp = crit.data?.totp || {};
   const fromStatus = crit.data?.status || null;
   const totpHash = totpCode ? hashTotpCode(totpCode) : null;

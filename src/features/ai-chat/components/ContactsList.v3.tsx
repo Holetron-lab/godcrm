@@ -261,15 +261,16 @@ export function ContactsList({
   const [contactFilter, setContactFilter] = useState<ContactFilter>('all');
   const [showHistory, setShowHistory] = useState(conversations.length > 0);
 
-  // Fetch ALL users
+  // Fetch users from the selected space, retaining the legacy unscoped fallback
   const { data: users = [], isLoading: isLoadingUsers } = useQuery({
-    queryKey: ['chat-users-all', spaceId],
+    queryKey: ['chat-users', spaceId ?? 'all'],
     queryFn: async () => {
       const response = await apiClient.get<{
         success: boolean;
-        data: UserData[];
-      }>('/users');
-      return response.success ? response.data : [];
+        data: UserData[] | { users: UserData[] };
+      }>(spaceId ? `/access/space/${spaceId}/available-users` : '/users');
+      if (!response.success) return [];
+      return Array.isArray(response.data) ? response.data : response.data.users;
     }
   });
 

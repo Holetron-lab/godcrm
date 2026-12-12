@@ -556,9 +556,9 @@ export const UserAccessPanel = ({
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <Shield className="w-5 h-5 text-[var(--accent-primary)]" />
-            <h4 className="text-sm font-medium text-[var(--text-primary)]">
+            <h3 className="text-sm font-medium text-[var(--text-primary)]">
               {t('Управление доступом пользователей', 'User access management')}
-            </h4>
+            </h3>
             {isEnabling && (
               <span className="text-xs text-[var(--text-secondary)]">{t('(создание таблицы пользователей...)', '(creating users table...)')}</span>
             )}

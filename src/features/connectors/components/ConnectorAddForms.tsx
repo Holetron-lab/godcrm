@@ -7,6 +7,7 @@
 import { useId, useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Loader2, ChevronDown, ChevronRight, KeyRound } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 import {
   connectorsApi,
   CatalogueType,
@@ -45,6 +46,7 @@ export function BrandedProviderForm({
   onCollapse: () => void;
   onOAuthLaunched: (typeSlug: string) => void;
 }) {
+  const { t } = useLanguage();
   const fieldId = useId();
   const [displayName, setDisplayName] = useState(selected.display_name);
   const [scopes, setScopes] = useState<string[]>(selected.scopes_default);
@@ -52,6 +54,10 @@ export function BrandedProviderForm({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [overrideClientId, setOverrideClientId] = useState('');
   const [overrideClientSecret, setOverrideClientSecret] = useState('');
+  const [oauthState, setOauthState] = useState<string | null>(null);
+  const [authorizeUrl, setAuthorizeUrl] = useState('');
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [confirmationCode, setConfirmationCode] = useState('');
 
   useEffect(() => {
     setDisplayName(selected.display_name);
@@ -59,6 +65,10 @@ export function BrandedProviderForm({
     setAdvancedOpen(false);
     setOverrideClientId('');
     setOverrideClientSecret('');
+    setOauthState(null);
+    setAuthorizeUrl('');
+    setConnectError(null);
+    setConfirmationCode('');
   }, [selected.slug, selected.display_name, selected.scopes_default]);
 
   const allScopeValues = useMemo(() => {
@@ -84,6 +94,13 @@ export function BrandedProviderForm({
       toast.error('Provide BOTH client_id and client_secret in Advanced, or leave both blank.');
       return;
     }
+    setConnectError(null);
+    const win = selected.slug === 'yandex' ? null : window.open('', '_blank');
+    if (!win && selected.slug !== 'yandex') {
+      toast.error(t('spaces.connectors.popupBlocked'));
+      return;
+    }
+    if (win) win.opener = null;
     setBusy(true);
     try {
       const body: Parameters<typeof connectorsApi.startOAuth>[1] = {
@@ -97,20 +114,84 @@ export function BrandedProviderForm({
           client_secret: clientSecretTrim,
         };
       }
-      const { authorize_url } = await connectorsApi.startOAuth(spaceId, body);
-      const win = window.open(authorize_url, '_blank', 'noopener,noreferrer');
-      if (!win) {
-        toast.error('Pop-up blocked. Allow pop-ups for this site and try again.');
+      const { authorize_url, state } = await connectorsApi.startOAuth(spaceId, body);
+      if (selected.slug === 'yandex') {
+        setOauthState(state);
+        setAuthorizeUrl(authorize_url);
         setBusy(false);
+        window.open(authorize_url, '_blank', 'noopener,noreferrer');
         return;
       }
+      win?.location.replace(authorize_url);
       onOAuthLaunched(selected.slug);
       onCollapse();
     } catch (err) {
-      toast.error(extractErrorMessage(err) || 'Failed to start OAuth flow');
+      win?.close();
+      const message = extractErrorMessage(err) || 'Failed to start OAuth flow';
+      setConnectError(message);
+      toast.error(message);
       setBusy(false);
     }
   };
+
+  const handleCodeSubmit = () => {
+    const code = confirmationCode.trim();
+    if (!code) {
+      toast.error(t('spaces.connectors.yandexCodeRequired'));
+      return;
+    }
+    if (!oauthState) return;
+    const query = new URLSearchParams({ state: oauthState, code });
+    onOAuthLaunched(selected.slug);
+    window.open(`/api/v3/connectors/oauth/callback?${query.toString()}`, '_self');
+  };
+
+  if (oauthState) {
+    return (
+      <div className="space-y-3 p-3 bg-[var(--bg-tertiary)]/50 rounded-b-lg border-x border-b border-[var(--border-primary)]">
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+          {t('spaces.connectors.yandexCodeHint')}
+        </p>
+        <a
+          href={authorizeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-block text-sm text-[var(--text-primary)] underline"
+        >
+          {t('spaces.connectors.yandexOpenAuthorization')}
+        </a>
+        <div>
+          <label htmlFor={`${fieldId}-code`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            {t('spaces.connectors.yandexConfirmationCode')}
+          </label>
+          <input
+            id={`${fieldId}-code`}
+            type="text"
+            autoComplete="one-time-code"
+            value={confirmationCode}
+            onChange={(e) => setConfirmationCode(e.target.value)}
+            className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
+          />
+        </div>
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onCollapse}
+            className="px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            onClick={handleCodeSubmit}
+            className="px-3 py-1.5 text-xs bg-primary-600 hover:bg-primary-700 text-white dark:text-slate-950 rounded-md"
+          >
+            {t('spaces.connectors.submitCode')}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3 p-3 bg-[var(--bg-tertiary)]/50 rounded-b-lg border-x border-b border-[var(--border-primary)]">
@@ -160,7 +241,7 @@ export function BrandedProviderForm({
         </div>
       )}
 
-      <div className="border border-[var(--border-primary)] rounded-md overflow-hidden">
+      {selected.slug !== 'google_agent' && <div className="border border-[var(--border-primary)] rounded-md overflow-hidden">
         <button
           type="button"
           onClick={() => setAdvancedOpen((v) => !v)}
@@ -176,7 +257,7 @@ export function BrandedProviderForm({
         </button>
         {advancedOpen && (
           <div className="p-3 space-y-2 border-t border-[var(--border-primary)] bg-[var(--bg-secondary)]/40">
-            <p className="text-[11px] text-[var(--text-tertiary)] leading-relaxed">
+            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
               Leave blank to use the server&apos;s pre-configured client.
               Provide BOTH fields together to override — credentials are encrypted at rest.
             </p>
@@ -208,14 +289,15 @@ export function BrandedProviderForm({
                 className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
               />
             </div>
-            <p className="text-[11px] text-[var(--text-tertiary)] leading-relaxed">
-              Register redirect URI <code className="font-mono">{redirectUriHint()}</code>{' '}
-              in your OAuth app dashboard.
+            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              {t('spaces.connectors.registerRedirectUri')} <code className="font-mono">{selected.slug === 'yandex' ? 'https://oauth.yandex.ru/verification_code' : redirectUriHint()}</code>{' '}
+              {t('spaces.connectors.oauthDashboardHint')}
             </p>
           </div>
         )}
-      </div>
+      </div>}
 
+      {connectError && <p role="alert" className="text-sm text-[var(--text-primary)]">{connectError}</p>}
       <FormActions onCollapse={onCollapse} onSubmit={handleConnect} busy={busy} oauth />
     </div>
   );
@@ -236,17 +318,37 @@ export function CustomTypeForm({
   onOAuthLaunched: (typeSlug: string) => void;
   onApiKeyCreated: (connector: SpaceConnector) => void;
 }) {
+  const { t: translate } = useLanguage();
   const fieldId = useId();
   const [displayName, setDisplayName] = useState('');
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(
+    selected.fields.filter(field => field.default !== undefined).map(field => [field.key, field.default ?? ''])
+  ));
+  const [scopes, setScopes] = useState<string[]>(selected.scopes_default);
   const [busy, setBusy] = useState(false);
+  const [vkCallbackUrl, setVkCallbackUrl] = useState<string | null>(null);
 
   useEffect(() => {
     setDisplayName('');
-    setValues({});
-  }, [selected.slug]);
+    setValues(Object.fromEntries(
+      selected.fields.filter(field => field.default !== undefined).map(field => [field.key, field.default ?? ''])
+    ));
+    setScopes(selected.scopes_default);
+    setVkCallbackUrl(null);
+  }, [selected.slug, selected.fields, selected.scopes_default]);
 
   const isOAuth = selected.auth_kind === 'oauth2';
+  const allScopeValues = useMemo(() => {
+    if (isOAuth) return [];
+    return Array.from(new Set([
+      ...selected.scopes_default,
+      ...selected.scopes_choices.map((choice) => choice.value),
+    ]));
+  }, [isOAuth, selected]);
+
+  const toggleScope = (value: string) => {
+    setScopes((prev) => prev.includes(value) ? prev.filter((scope) => scope !== value) : [...prev, value]);
+  };
 
   const handleConnect = async () => {
     if (!displayName.trim()) {
@@ -280,7 +382,7 @@ export function CustomTypeForm({
         });
         const win = window.open(authorize_url, '_blank', 'noopener,noreferrer');
         if (!win) {
-          toast.error('Pop-up blocked. Allow pop-ups for this site and try again.');
+          toast.error(translate('spaces.connectors.popupBlocked'));
           setBusy(false);
           return;
         }
@@ -296,9 +398,20 @@ export function CustomTypeForm({
           type_slug: selected.slug,
           display_name: displayName.trim(),
           fields,
+          ...(allScopeValues.length > 0 ? { scopes } : {}),
         });
         toast.success('Connector saved');
         onApiKeyCreated(connector);
+        if (selected.slug === 'vk') {
+          const setup = await connectorsApi.setupVk(spaceId, connector.id, {
+            provision: connector.scopes_granted?.includes('manage') ?? false,
+          });
+          setBusy(false);
+          if (setup.callback_url) {
+            setVkCallbackUrl(setup.callback_url);
+            return;
+          }
+        }
         onCollapse();
       }
     } catch (err) {
@@ -306,6 +419,34 @@ export function CustomTypeForm({
       setBusy(false);
     }
   };
+
+  if (vkCallbackUrl) {
+    return (
+      <div className="space-y-3 p-3 bg-[var(--bg-tertiary)]/50 rounded-b-lg border-x border-b border-[var(--border-primary)]">
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+          {translate('spaces.connectors.vkCallbackHint')}
+        </p>
+        <div>
+          <label htmlFor={`${fieldId}-vk-callback`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            {translate('spaces.connectors.vkCallbackUrl')}
+          </label>
+          <input
+            id={`${fieldId}-vk-callback`}
+            type="text"
+            readOnly
+            value={vkCallbackUrl}
+            onFocus={event => event.currentTarget.select()}
+            className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
+          />
+        </div>
+        <div className="flex justify-end">
+          <button type="button" onClick={onCollapse} className="px-3 py-1.5 text-xs bg-primary-600 text-white dark:text-slate-950 rounded-md">
+            {translate('common.done')}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3 p-3 bg-[var(--bg-tertiary)]/50 rounded-b-lg border-x border-b border-[var(--border-primary)]">
@@ -331,6 +472,31 @@ export function CustomTypeForm({
           onChange={(v) => setValues((prev) => ({ ...prev, [f.key]: v }))}
         />
       ))}
+
+      {allScopeValues.length > 0 && (
+        <div role="group" aria-labelledby={`${fieldId}-scopes`}>
+          <span id={`${fieldId}-scopes`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            {translate('spaces.connectors.scopes')}
+          </span>
+          <div className="space-y-0.5 p-2 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md max-h-40 overflow-y-auto">
+            {allScopeValues.map((value) => {
+              const choice = selected.scopes_choices.find((item) => item.value === value);
+              return (
+                <label key={value} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[var(--bg-tertiary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={scopes.includes(value)}
+                    onChange={() => toggleScope(value)}
+                    className="w-4 h-4"
+                  />
+                  <span className="text-sm text-[var(--text-primary)] flex-1">{choice?.label ?? value}</span>
+                  <code className="text-xs text-[var(--text-secondary)] font-mono">{value}</code>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <FormActions onCollapse={onCollapse} onSubmit={handleConnect} busy={busy} oauth={isOAuth} />
     </div>
@@ -359,14 +525,25 @@ function FieldInput({
         {field.label}
         {field.required && <span className="text-red-500 ml-0.5">*</span>}
       </label>
-      <input
-        id={fieldId}
-        type={inputType}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        autoComplete={field.type === 'password' ? 'new-password' : 'off'}
-        className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
-      />
+      {field.type === 'select' ? (
+        <select
+          id={fieldId}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm"
+        >
+          {field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      ) : (
+        <input
+          id={fieldId}
+          type={inputType}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete={field.type === 'password' ? 'new-password' : 'off'}
+          className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
+        />
+      )}
     </div>
   );
 }

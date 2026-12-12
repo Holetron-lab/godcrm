@@ -63,7 +63,7 @@ router.put('/tables/:tableId/rows/:rowId', requireTableWriteAccess, async (req, 
     apiLogger.debug({ dataKeys: Object.keys(data || {}) }, 'UPDATE received data keys');
 
     const table = await dbGet(`
-      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id
+      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id, name
       FROM universal_tables
       WHERE id = ?
     `, [tableId]);
@@ -599,7 +599,7 @@ router.put('/tables/:tableId/rows/:rowId', requireTableWriteAccess, async (req, 
     //     ticket_id (handles re-binding) and for status/priority flips.
     //   - Tickets row update: progress field stays in sync because we only
     //     change it via this very recompute path; nothing to do here.
-    if (Number(tableId) === 7256) {
+    if (table.name === 'bdd_criteria') {
       // Fire-and-forget — we never want a progress recompute to fail the row write.
       Promise.resolve().then(() => onCriterionChange(existingData, mergedData)).catch(() => {});
     }
@@ -694,7 +694,7 @@ router.delete('/tables/:tableId/rows/:rowId', requireTableWriteAccess, async (re
     }
 
     const table = await dbGet(`
-      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id
+      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id, name
       FROM universal_tables
       WHERE id = ?
     `, [tableId]);
@@ -847,9 +847,9 @@ router.delete('/tables/:tableId/rows/:rowId', requireTableWriteAccess, async (re
 
     // ADR-0002 §8 Phase 3 (G6) — capture pre-delete bdd_criteria data so we
     // can recompute criteria_progress for the previously-linked ticket after
-    // the row is gone. No-op for non-7256 tables.
+    // the row is gone. No-op for other logical tables.
     let preCapturedCriterionData = null;
-    if (Number(tableId) === 7256) {
+    if (table.name === 'bdd_criteria') {
       const critRow = await dbGet(
         `SELECT data FROM table_rows WHERE id = ? AND table_id = ?`,
         [rowId, tableId]

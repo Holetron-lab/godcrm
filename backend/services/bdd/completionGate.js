@@ -9,9 +9,9 @@
 //      `Tickets.data.criteria_progress` (string "M/N") so the kanban / list
 //      preset can render the badge without re-aggregating in the client.
 //
-// Storage shape (existing convention):
-//   `bdd_criteria` row data (table 7256) — `{ ticket_id, priority, status, ... }`
-//   `Tickets`      row data (table 1708) — `{ state, criteria_progress, ... }`
+// Storage shape (existing convention, resolved by logical table name in any space):
+//   `bdd_criteria` row data — `{ ticket_id, priority, status, ... }`
+//   `Tickets`      row data — `{ state, criteria_progress, ... }`
 //
 // Progress is stored as the string `"<must_verified>/<must_total>"` to match
 // the column type already on Tickets (text). Empty → no Must criteria linked.
@@ -23,8 +23,6 @@
 import { dbGet, dbAll, dbRun, isPostgres, safeJsonParse } from '../../database/connection.js';
 import { apiLogger } from '../../utils/logger.js';
 
-const TICKETS_TABLE_ID = 1708;
-const BDD_CRITERIA_TABLE_ID = 7256;
 const DONE_STATE_ID = 24278; // matches STATE.DONE in pipeline-config
 
 /**
@@ -33,9 +31,13 @@ const DONE_STATE_ID = 24278; // matches STATE.DONE in pipeline-config
 async function loadCriterion(critId) {
   const row = await dbGet(
     isPostgres()
-      ? `SELECT id, data FROM table_rows WHERE id = $1 AND table_id = $2`
-      : `SELECT id, data FROM table_rows WHERE id = ? AND table_id = ?`,
-    [critId, BDD_CRITERIA_TABLE_ID]
+      ? `SELECT tr.id, tr.data FROM table_rows tr
+         JOIN universal_tables ut ON ut.id = tr.table_id
+         WHERE tr.id = $1 AND ut.name = 'bdd_criteria'`
+      : `SELECT tr.id, tr.data FROM table_rows tr
+         JOIN universal_tables ut ON ut.id = tr.table_id
+         WHERE tr.id = ? AND ut.name = 'bdd_criteria'`,
+    [critId]
   );
   if (!row) return null;
   const data = safeJsonParse(row.data, {}) || {};
@@ -55,18 +57,20 @@ export async function aggregateMustCriteria(ticketId) {
   }
   const ticketIdStr = String(ticketId);
 
-  // Single SELECT, JS-side filter — keeps the SQLite path simple.
+  // Ticket row ids are global, so all logical bdd_criteria substrates can be read together.
   const rows = (await dbAll(
     isPostgres()
-      ? `SELECT id, data FROM table_rows
-           WHERE table_id = $1
-             AND data->>'ticket_id' = $2
-             AND data->>'priority' = 'must'`
-      : `SELECT id, data FROM table_rows
-           WHERE table_id = ?
-             AND json_extract(data, '$.ticket_id') = ?
-             AND json_extract(data, '$.priority') = 'must'`,
-    [BDD_CRITERIA_TABLE_ID, ticketIdStr]
+      ? `SELECT tr.id, tr.data FROM table_rows tr
+           JOIN universal_tables ut ON ut.id = tr.table_id
+           WHERE ut.name = 'bdd_criteria'
+             AND tr.data->>'ticket_id' = $1
+             AND tr.data->>'priority' = 'must'`
+      : `SELECT tr.id, tr.data FROM table_rows tr
+           JOIN universal_tables ut ON ut.id = tr.table_id
+           WHERE ut.name = 'bdd_criteria'
+             AND json_extract(tr.data, '$.ticket_id') = ?
+             AND json_extract(tr.data, '$.priority') = 'must'`,
+    [ticketIdStr]
   )) || [];
 
   let must_total = 0;
@@ -134,9 +138,13 @@ export async function recomputeAndPersistProgress(ticketId) {
   if (ticketId == null) return null;
   const ticketRow = await dbGet(
     isPostgres()
-      ? `SELECT id, data FROM table_rows WHERE id = $1 AND table_id = $2`
-      : `SELECT id, data FROM table_rows WHERE id = ? AND table_id = ?`,
-    [ticketId, TICKETS_TABLE_ID]
+      ? `SELECT tr.id, tr.data FROM table_rows tr
+         JOIN universal_tables ut ON ut.id = tr.table_id
+         WHERE tr.id = $1 AND ut.name = 'Tickets'`
+      : `SELECT tr.id, tr.data FROM table_rows tr
+         JOIN universal_tables ut ON ut.id = tr.table_id
+         WHERE tr.id = ? AND ut.name = 'Tickets'`,
+    [ticketId]
   );
   if (!ticketRow) return null;
 

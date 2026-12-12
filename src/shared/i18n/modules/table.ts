@@ -1,5 +1,7 @@
 export const table = {
   en: {
+    openTableView: "Open table view",
+    rawTable: "Raw table",
     export: 'Export table',
     import: 'Import CSV',
     importDescription: 'Add new rows and update existing ones',
@@ -50,6 +52,8 @@ export const table = {
     rowsVisible: 'Rows {from}–{to} of {total}',
   },
   ru: {
+    openTableView: "Открыть таблицу",
+    rawTable: "Исходная таблица",
     export: 'Экспорт CSV',
     import: 'Слияние CSV',
     importDescription: 'Добавление новых строк и обновление существующих',

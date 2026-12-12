@@ -25,10 +25,7 @@ vi.mock('../../database/connection.js', () => ({
   withTransactionAsync: (...a) => db.transaction(...a),
 }));
 
-vi.mock('../../utils/logger.js', () => ({
-  apiLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-}));
+vi.mock('../../utils/logger.js', async () => (await import('../../test/loggerMock.js')).loggerMock());
 
 // ADR-073 library indexing is a post-commit, non-critical side effect — asserted separately
 // (it must NOT run inside the transaction), never exercised against the fake schema.

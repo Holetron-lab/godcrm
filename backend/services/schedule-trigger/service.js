@@ -21,6 +21,7 @@ import {
   executeDoraMetrics,
   executeFailureAlerting,
 } from './pipeline-executors.js';
+import { executeMarketingSync } from '../marketing-sync/index.js';
 
 class ScheduleTriggerService {
   constructor() {
@@ -325,6 +326,10 @@ class ScheduleTriggerService {
 
         case 'radar_ingest':
           result = await executeRadarIngest(schedule.action_config, contextData);
+          break;
+
+        case 'marketing_sync':
+          result = await executeMarketingSync(schedule.action_config, { spaceId: schedule.spaceId });
           break;
 
         default:

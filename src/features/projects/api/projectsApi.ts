@@ -12,6 +12,7 @@ export interface ProjectModel {
   theme_primary?: string;
   theme_secondary?: string;
   theme_tertiary?: string;
+  order_index?: number | null;
   settings?: Record<string, unknown>;
   is_public?: boolean;
   created_at: string;
@@ -47,7 +48,7 @@ export const projectsApi = {
     const unwrapped = await unwrap<ProjectModel>(Promise.resolve(response));
     return unwrapped;
   },
-  update: (id: number, payload: { name?: string; description?: string | null; icon?: string | null; access_control?: object | null; theme_primary?: string; theme_secondary?: string; theme_tertiary?: string; is_public?: boolean }) =>
+  update: (id: number, payload: { name?: string; description?: string | null; icon?: string | null; access_control?: object | null; theme_primary?: string; theme_secondary?: string; theme_tertiary?: string; is_public?: boolean; order_index?: number }) =>
     unwrap<ProjectModel>(
       apiClient.request<{ data: ProjectModel }>(`/projects/${id}`, {
         method: 'PUT',

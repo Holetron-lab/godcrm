@@ -2,6 +2,8 @@ import { cloneElement, isValidElement, useId, useState, useCallback, type ReactE
 import { logger } from '@/shared/utils/logger';
 import { EyeOff, RefreshCw, Copy, Check, Eye, ExternalLink as ExternalLinkIcon } from 'lucide-react';
 import { Input } from '@/shared/components/ui';
+import { UserSelect } from '@/features/users/components/UserField';
+import { canonicalizeColumnType } from '../../../../../shared/column-types.js';
 import type { ColumnModel, ColumnOption, ColumnRelationConfig } from '../../types/table.types';
 import { useRelationOptions } from '../../hooks/useRelationOptions';
 import { FileUploaderField } from './FileUploaderField';
@@ -247,8 +249,17 @@ export function FieldRenderer({
   const relationOptions = isRelationColumn ? lookupOptions.map((opt) => (opt.label ? opt : { ...opt, label: opt.value })) : lookupOptions;
 
   // Persisted schemas can still contain legacy names such as textarea.
-  const displayType: string = column.type;
-  switch (displayType) {
+  const displayType = canonicalizeColumnType(column.type);
+  const isLegacyAssignee = displayType === 'text' && ['assignee', 'assigned_to', 'assigned'].includes(column.name.toLowerCase());
+  const effectiveType = isLegacyAssignee ? 'user' : displayType;
+  switch (effectiveType) {
+    case 'user': {
+      return withLabel(
+        <UserSelect config={column.config} id={fieldId} tableId={column.tableId} label={label} value={String(value ?? '')} onChange={onChange}
+          required={column.isRequired} disabled={disabled || isSystemColumn} />
+      );
+    }
+
     case 'select': {
       // Use relation options if available, otherwise static options
       const options = relation?.enabled && relationOptions.length > 0 ? relationOptions : staticOptions;

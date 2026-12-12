@@ -1,0 +1,142 @@
+name: godcrm-docling
+
+services:
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.21.0@sha256:c7d56cf78c45ab61406bc2dfebbac562c16e38538393f838991a949577cd3d0a
+    container_name: godcrm-docling
+    restart: unless-stopped
+    user: "1001:0"
+    read_only: true
+    cpus: 2.0
+    mem_limit: 8g
+    pids_limit: 512
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - docling
+    volumes:
+      - models:/models:ro
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /scratch:size=2g,mode=1777
+    environment:
+      UVICORN_HOST: "0.0.0.0"
+      UVICORN_PORT: "5001"
+      UVICORN_WORKERS: "1"
+      UVICORN_RELOAD: "false"
+      UVICORN_PROXY_HEADERS: "false"
+      DOCLING_DEVICE: cpu
+      DOCLING_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+      DOCLING_SERVE_API_KEY: "${DOCLING_SERVE_API_KEY:?DOCLING_SERVE_API_KEY is required}"
+      DOCLING_SERVE_ARTIFACTS_PATH: /models
+      DOCLING_SERVE_SCRATCH_PATH: /scratch
+      DOCLING_SERVE_LOAD_MODELS_AT_BOOT: "true"
+      DOCLING_SERVE_OPTIONS_CACHE_SIZE: "1"
+      DOCLING_SERVE_ENABLE_UI: "false"
+      DOCLING_SERVE_ENABLE_MANAGEMENT_ENDPOINTS: "false"
+      DOCLING_SERVE_SHOW_VERSION_INFO: "false"
+      DOCLING_SERVE_DEBUG_ERROR_DETAILS: "false"
+      DOCLING_SERVE_ENABLE_REMOTE_SERVICES: "false"
+      DOCLING_SERVE_ALLOW_EXTERNAL_PLUGINS: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_VLM_CONFIG: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_DESCRIPTION_CONFIG: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_CODE_FORMULA_CONFIG: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_TABLE_STRUCTURE_CONFIG: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_LAYOUT_CONFIG: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_CLASSIFICATION_CONFIG: "false"
+      DOCLING_SERVE_ALLOW_CUSTOM_OCR_CONFIG: "false"
+      DOCLING_SERVE_ALLOWED_VLM_PRESETS: "[]"
+      DOCLING_SERVE_ALLOWED_VLM_ENGINES: "[]"
+      DOCLING_SERVE_ALLOWED_PICTURE_DESCRIPTION_PRESETS: "[]"
+      DOCLING_SERVE_ALLOWED_PICTURE_DESCRIPTION_ENGINES: "[]"
+      DOCLING_SERVE_ALLOWED_CODE_FORMULA_PRESETS: "[]"
+      DOCLING_SERVE_ALLOWED_CODE_FORMULA_ENGINES: "[]"
+      DOCLING_SERVE_DEFAULT_OCR_KIND: easyocr
+      DOCLING_SERVE_ALLOWED_OCR_KINDS: auto,easyocr
+      DOCLING_SERVE_ALLOWED_TABLE_STRUCTURE_KINDS: docling_tableformer
+      DOCLING_SERVE_DEFAULT_TABLE_STRUCTURE_PRESET: tableformer_v1_accurate
+      DOCLING_SERVE_ALLOWED_LAYOUT_KINDS: docling_layout_default
+      DOCLING_SERVE_SINGLE_USE_RESULTS: "true"
+      DOCLING_SERVE_MAX_DOCUMENT_TIMEOUT: "600"
+      DOCLING_SERVE_MAX_NUM_PAGES: "200"
+      DOCLING_SERVE_MAX_FILE_SIZE: "26214400"
+      DOCLING_SERVE_QUEUE_MAX_SIZE: "4"
+      DOCLING_SERVE_CORS_ORIGINS: "[]"
+      DOCLING_SERVE_CORS_METHODS: "[]"
+      DOCLING_SERVE_CORS_HEADERS: "[]"
+      DOCLING_SERVE_ENG_KIND: local
+      DOCLING_SERVE_ENG_LOC_NUM_WORKERS: "1"
+      DOCLING_SERVE_ENG_LOC_SHARE_MODELS: "true"
+      DOCLING_SERVE_LOG_FORMAT: json
+      DOCLING_SERVE_LOG_LEVEL: INFO
+      DOCLING_SERVE_OTEL_ENABLE_METRICS: "false"
+      DOCLING_SERVE_OTEL_ENABLE_TRACES: "false"
+      DOCLING_SERVE_OTEL_ENABLE_PROMETHEUS: "false"
+      DOCLING_SERVE_OTEL_ENABLE_OTLP_METRICS: "false"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c 'import os, urllib.request; request = urllib.request.Request("http://127.0.0.1:5001/ready", headers={"X-Api-Key": os.environ["DOCLING_SERVE_API_KEY"]}); urllib.request.urlopen(request, timeout=5)'
+      interval: 10s
+      timeout: 10s
+      retries: 36
+      start_period: 60s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  gateway:
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    container_name: godcrm-docling-gateway
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      docling:
+        condition: service_healthy
+    networks:
+      - docling
+      - gateway
+    ports:
+      - "127.0.0.1:${DOCLING_GATEWAY_PORT:-5001}:5001"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+      - /var/cache/nginx:size=64m,mode=1777
+      - /var/run:size=16m,mode=1777
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  models:
+    name: godcrm-docling-models-v1-21-0
+
+networks:
+  docling:
+    name: godcrm-docling-internal
+    internal: true
+  gateway:
+    name: godcrm-docling-loopback
+    driver: bridge

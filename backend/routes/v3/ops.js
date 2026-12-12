@@ -15,6 +15,8 @@
  *      POST   /ops/grants          issue
  *      GET    /ops/grants?space_id list
  *      DELETE /ops/grants/:id      revoke
+ *      POST   /ops/browser-grants  provision after installed acceptance
+ *      DELETE /ops/browser-grants/:id revoke
  *      GET    /ops/runs?space_id   audit
  *      GET    /ops/runs/:id/log    bounded QA log (owner only, never the agent)
  *      GET    /ops/executor?space_id  executor trust status
@@ -30,6 +32,9 @@ import { verifyOpsGateToken } from '../../services/ops/opsGate.js';
 import {
   OpsDenied, issueGrant, revokeGrant, grantSummary, runCheck, verifyExecutor, reapOpsWorkers, readRunLog,
 } from '../../services/ops/opsBroker.js';
+import {
+  browserGrantRequestSchema, loadBrowserGrantJob, provisionBrowserGrant, revokeBrowserGrant,
+} from '../../services/ops/stagingBrowserProvisioner.js';
 import { apiLogger } from '../../utils/logger.js';
 import { success, created, error, badRequest, notFound, forbidden } from '../../utils/response.js';
 
@@ -135,6 +140,20 @@ router.post('/ops/grants', async (req, res) => {
   }
 });
 
+router.post('/ops/browser-grants', async (req, res) => {
+  const parsed = browserGrantRequestSchema.safeParse(req.body);
+  if (!parsed.success) return error(res, 'BAD_REQUEST', 'invalid browser grant request', 400, parsed.error.flatten());
+  try {
+    const job = await loadBrowserGrantJob(parsed.data.job_id);
+    if (!(await requireSpaceAdmin(req, res, job.space_id))) return;
+    const row = await provisionBrowserGrant({ actorUserId: req.user.id, request: parsed.data });
+    log.info({ grant_id: row.id, job_id: job.id, actor: req.user.id }, 'browser grant provisioned by administrator');
+    return created(res, { grant: row });
+  } catch (err) {
+    return denied(res, err);
+  }
+});
+
 router.get('/ops/grants', async (req, res) => {
   if (!(await requireSpaceAdmin(req, res, req.query.space_id))) return;
   const rows = await dbAll(`SELECT * FROM ops_grants WHERE space_id = ? ORDER BY id DESC LIMIT 200`, [Number(req.query.space_id)]);
@@ -150,6 +169,21 @@ router.delete('/ops/grants/:id', async (req, res) => {
   const row = await revokeGrant(id.data, req.user.id);
   log.info({ grant_id: id.data, actor: req.user.id }, 'ops grant revoked');
   return success(res, { grant: row || grant, revoked: true });
+});
+
+router.delete('/ops/browser-grants/:id', async (req, res) => {
+  const id = positiveInt.safeParse(req.params.id);
+  if (!id.success) return badRequest(res, 'invalid id');
+  const grant = await dbGet(`SELECT * FROM ops_browser_grants WHERE id = ?`, [id.data]);
+  if (!grant) return notFound(res, 'Grant');
+  if (!(await requireSpaceAdmin(req, res, grant.space_id))) return;
+  try {
+    const row = await revokeBrowserGrant(id.data);
+    log.info({ grant_id: id.data, actor: req.user.id }, 'browser grant revoked by administrator');
+    return success(res, { grant: row || grant, revoked: Boolean(row) });
+  } catch (err) {
+    return denied(res, err);
+  }
 });
 
 router.get('/ops/runs', async (req, res) => {

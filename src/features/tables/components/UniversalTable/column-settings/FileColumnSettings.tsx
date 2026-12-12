@@ -43,7 +43,7 @@ export const FileColumnSettings: React.FC<ColumnSettingsProps> = ({
       </div>
 
       {/* ADR-0016 Phase 2: per-column visibility (private / internal / public). */}
-      <div>
+      {draft.type !== 'content' && <div>
         <Select
           label={t('columnSettings.file.visibilityLabel')}
           value={visibility}
@@ -62,7 +62,7 @@ export const FileColumnSettings: React.FC<ColumnSettingsProps> = ({
         {visibilityHint && (
           <p className="text-xs text-[var(--text-tertiary)] mt-1">{visibilityHint}</p>
         )}
-      </div>
+      </div>}
 
       <Select
         label={t('columnSettings.file.saveFormat')}

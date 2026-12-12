@@ -22,7 +22,7 @@ apiClient.request = async <T,>(url: string, options?: RequestInit): Promise<T> =
   if (url === '/spaces/11/tree') return { data: [] } as T;
   if (url.endsWith('/settings')) return { data: { owner_id: 1, access_control: { enabled: true, users_table_id: 90, role_column_id: 'role', role_mappings: [] } } } as T;
   if (url.includes('/available-users')) return { data: { users: identities } } as T;
-  if (url === '/tables/90/rows') return { data: { rows } } as T;
+  if (url === '/tables/90/rows?page=1&limit=50') return { data: { rows } } as T;
   if (url === '/tables/90/columns') return { data: columns } as T;
   if (url.endsWith('/tables')) return { data: { tables: [], default_table_id: 90 } } as T;
   if (url.endsWith('/permissions') || url === '/users') return { data: [] } as T;

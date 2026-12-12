@@ -28,7 +28,7 @@ export const useUpdateProjectMutation = () => {
   const user = useAuthStore((state) => state.user);
 
   return useMutation({
-    mutationFn: ({ id, ...payload }: { id: number; name?: string; description?: string | null; icon?: string | null; access_control?: object | null; theme_primary?: string; theme_secondary?: string; theme_tertiary?: string; is_public?: boolean }) =>
+    mutationFn: ({ id, ...payload }: { id: number; name?: string; description?: string | null; icon?: string | null; access_control?: object | null; theme_primary?: string; theme_secondary?: string; theme_tertiary?: string; is_public?: boolean; order_index?: number }) =>
       projectsApi.update(id, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['projects', user?.id ?? 'anonymous'] });

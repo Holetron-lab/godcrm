@@ -18,28 +18,20 @@ import {
 // Single source of truth lives in backend/services/chat/rowAttachment.js.
 import { BOUND_TABLE_ID_CONVERSATIONS, getCommentThreadChildId } from '../../../services/chat/rowAttachment.js';
 
+import { findBddRow, getBddTableId, resolveDocumentSpaceId } from '../../../services/bdd/tableResolver.js';
+
 // ADR-0003 §C-8: scope → BDD logical-table name (resolved at request time)
-const BDD_SPACE_ID = 11;
 const SCOPE_TO_TABLE_NAME = {
   bdd_criterion: 'bdd_criteria',
   bdd_spec: 'bdd_specs',
   bdd_test: 'bdd_tests',
 };
-const _scopeTableIdCache = new Map();
-async function resolveScopeBoundTableId(scope) {
+async function resolveScopeBoundTableId(scope, { sourceDocId = null, rowId = null } = {}) {
   const tableName = SCOPE_TO_TABLE_NAME[scope];
   if (!tableName) return null;
-  if (_scopeTableIdCache.has(tableName)) return _scopeTableIdCache.get(tableName);
-  const row = await dbGet(
-    `SELECT ut.id FROM universal_tables ut JOIN projects p ON ut.project_id = p.id
-     WHERE p.space_id = $1 AND ut.name = $2 ORDER BY ut.id ASC LIMIT 1`,
-    [BDD_SPACE_ID, tableName]
-  );
-  if (row?.id) {
-    _scopeTableIdCache.set(tableName, row.id);
-    return row.id;
-  }
-  return null;
+  const row = rowId ? await findBddRow(tableName, rowId) : null;
+  const spaceId = row?.space_id || await resolveDocumentSpaceId(sourceDocId);
+  return getBddTableId(tableName, spaceId);
 }
 
 // Resolve a `participant_ids` entry to a real `users.id`.
@@ -71,6 +63,16 @@ async function _createConversationCore({ userId, body }) {
   if (type && !VALID_CONVERSATION_TYPES.includes(type)) {
     return { badRequest: `Invalid conversation type: ${type}. Valid types: ${VALID_CONVERSATION_TYPES.join(', ')}` };
   }
+  let resolvedSpaceId = space_id || null;
+  if (bound_table_id && bound_row_id) {
+    const boundTable = await dbGet(
+      `SELECT p.space_id FROM universal_tables t
+       JOIN projects p ON p.id = t.project_id
+       WHERE t.id = $1`,
+      [bound_table_id]
+    );
+    resolvedSpaceId = boundTable?.space_id ?? resolvedSpaceId;
+  }
   const settingsJson = settings ? JSON.stringify(settings) : '{}';
 
   let subAgentsJson = '[]';
@@ -94,7 +96,7 @@ async function _createConversationCore({ userId, body }) {
   const result = await dbRun(`
     INSERT INTO conversations (title, type, space_id, lab_id, created_by, settings, bound_table_id, bound_row_id, sub_agents, created_at, updated_at)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, NOW(), NOW())
-  `, [title || null, type, space_id || null, lab_id || null, userId, settingsJson, bound_table_id || null, bound_row_id || null, subAgentsJson]);
+  `, [title || null, type, resolvedSpaceId, lab_id || null, userId, settingsJson, bound_table_id || null, bound_row_id || null, subAgentsJson]);
 
   const conversationId = result.lastInsertRowid;
 
@@ -135,7 +137,7 @@ async function _createConversationCore({ userId, body }) {
             const agentData = safeJsonParse(agentRow.data, {});
             if (agentData.name) {
               const slug = agentData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-              const resolved = await resolveAgentUser(slug, space_id || null);
+              const resolved = await resolveAgentUser(slug, resolvedSpaceId);
               if (resolved && resolved.id) {
                 await autoJoinAgentToConversation(conversationId, resolved.id, { response_mode: responseMode, source: 'creation' });
               }
@@ -187,7 +189,10 @@ export default function registerConversationCrudRoutes(router) {
 
       // Resolve bound_table_id + bound_row_id from scope if scope is BDD-aware.
       if (scope && SCOPE_TO_TABLE_NAME[scope]) {
-        const resolvedTableId = await resolveScopeBoundTableId(scope);
+        const resolvedTableId = await resolveScopeBoundTableId(scope, {
+          sourceDocId: source_doc_id,
+          rowId: criterion_id ?? spec_id ?? test_id ?? bound_row_id,
+        });
         if (!resolvedTableId) {
           return badRequest(res, `BDD table for scope "${scope}" is not bootstrapped (run scripts/bootstrap-bdd-tables.js)`);
         }

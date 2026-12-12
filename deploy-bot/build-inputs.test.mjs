@@ -96,6 +96,7 @@ async function runHandler({ revision, failure, sealFailure } = {}) {
     else if (command.includes('sha256sum')) stdout = 'b'.repeat(64) + '  lock';
     else if (command.includes('sha1sum')) stdout = 'same-lock';
     else if (command.includes('grep -oE')) stdout = 'assets/index-fixture.js';
+    else if (command.includes('cat ') && command.includes('.promoted-sha')) stdout = `${sha} fixture`;
     return { stdout, stderr: '' };
   };
   const context = {
@@ -106,17 +107,24 @@ async function runHandler({ revision, failure, sealFailure } = {}) {
       : require(name),
     __filename: new URL('./bot.js', import.meta.url).pathname,
     done,
-    loadEvidence: async () => ({ startReleaseEvidence: async (transport) => ({
-      run: transport,
-      finish: async () => { calls.push('SEAL'); if (sealFailure) throw Error('disk failed'); return { dir: '/evidence', manifestSha256: 'c'.repeat(64) }; },
-    }) }),
+    loadEvidence: async () => ({
+      readProductionReceipt: (_root, requestedSha) => ({ version: 1, sha: requestedSha, status: 'G9_PASSED' }),
+      transitionProductionReceipt: (_root, requestedSha, _expected, patch) => ({ version: 1, sha: requestedSha, ...patch }),
+      startReleaseEvidence: async (transport) => ({
+        run: transport,
+        finish: async () => { calls.push('SEAL'); if (sealFailure) throw Error('disk failed'); return { dir: '/evidence', manifestSha256: 'c'.repeat(64) }; },
+      }),
+    }),
     process: { env: { BOT_TOKEN: 'fixture', OWNER_ID: '1', PROD_CODE: '/source', DEPLOY_WORKTREE: '/private', RUN_MIGRATIONS: '0' } },
     console: { log() {}, error() {} }, setInterval: () => 0, setTimeout, Buffer,
     loadBuildInputs: async () => ({ requestedRevision, inspectInputs, buildIsolated, recoverRuntime }),
   };
   const source = fs.readFileSync(new URL('./bot.js', import.meta.url), 'utf8');
   expect(source).toContain("await import('./build-inputs.mjs')");
-  vm.runInNewContext(source.replace("import('./build-inputs.mjs')", 'loadBuildInputs()').replace("import('./release-evidence.mjs')", 'loadEvidence()').replace("releaseLock('deploy_prod');", "releaseLock('deploy_prod'); done();"), context);
+  vm.runInNewContext(source
+    .replaceAll("import('./build-inputs.mjs')", 'loadBuildInputs()')
+    .replaceAll("import('./release-evidence.mjs')", 'loadEvidence()')
+    .replace('releaseLock(PROD_LOCK);', 'releaseLock(PROD_LOCK); done();'), context);
   const handler = handlers.find(([regex]) => regex.test('/deploy_prod'))[1];
   handler({ text: '/deploy_prod' + (revision ? ' ' + revision : ''), from: { id: 1 }, chat: { id: 1 }, message_id: 1 });
   await completion;

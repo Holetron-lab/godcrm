@@ -6,11 +6,13 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { tableKeySchema } from '../../../utils/tableKeySchema.js';
+import { columnKeySchema } from '../../../utils/columnKeySchema.js';
 import { dbAll, dbGet, toBool, sqlNow, withTransactionAsync } from '../../../database/connection.js';
 import { apiLogger } from '../../../utils/logger.js';
 import { success, notFound, badRequest, forbidden, unauthorized, error } from '../../../utils/response.js';
 import { checkTableAccess, checkTableWriteAccess } from './helpers.js';
 import { listTableColumns } from '../../../services/data-source/queries.js';
+import { VALID_COLUMN_TYPES, persistColumnType } from '../../../services/ColumnService.js';
 
 const router = express.Router();
 
@@ -188,6 +190,21 @@ router.post('/tables', async (req, res) => {
       return badRequest(res, 'Project ID is required');
     }
 
+    const columnsResult = z.array(z.object({
+      name: columnKeySchema,
+      displayName: z.string().optional(),
+      display_name: z.string().optional(),
+      type: z.enum(VALID_COLUMN_TYPES),
+    }).passthrough()).optional().safeParse(columns);
+    if (!columnsResult.success) {
+      return badRequest(res, columnsResult.error.issues[0].message);
+    }
+    const normalizedColumns = columnsResult.data?.map(col => ({
+      ...col,
+      displayName: col.displayName ?? col.display_name ?? col.name,
+      type: persistColumnType(col.type),
+    }));
+
     if (req.user?.projectId && Number(req.user.projectId) !== Number(effectiveProjectId)) {
       return forbidden(res, 'Your API key does not have access to this project');
     }
@@ -340,10 +357,10 @@ router.post('/tables', async (req, res) => {
           });
         }
         apiLogger.debug({ count: created.length }, "Imported columns from external table");
-      } else if (columns && Array.isArray(columns) && columns.length > 0) {
+      } else if (normalizedColumns?.length > 0) {
         // Local table with provided columns
-        for (let i = 0; i < columns.length; i++) {
-          const col = columns[i];
+        for (let i = 0; i < normalizedColumns.length; i++) {
+          const col = normalizedColumns[i];
           const columnResult = await trx.run(`
             INSERT INTO table_columns (
               table_id,

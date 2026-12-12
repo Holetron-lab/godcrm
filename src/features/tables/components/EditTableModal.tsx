@@ -8,8 +8,10 @@ import { useId, useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Modal } from '@/shared/components/ui/Modal';
 import { Input } from '@/shared/components/ui/Input';
-import { Button, Switch } from '@/shared/components/ui';
+import { Button, Select, Switch } from '@/shared/components/ui';
 import { tablesApi } from '../api/tablesApi';
+import { getDefaultTableSort } from '../utils/defaultTableSort';
+import type { ColumnConfig, Sort } from '../types/table.types';
 import { apiClient } from '@/shared/utils/apiClient';
 import { UserAccessPanel } from '@/shared/components/access/UserAccessPanel';
 import { useAuthStore } from '@/features/auth/store/authStore';
@@ -150,6 +152,19 @@ export const EditTableModal = ({ open, onOpenChange, onDeleteClick, tableId, pro
   const [menuWidgetId, setMenuWidgetId] = useState<number | null>(null);
   const [menuToggleTouched, setMenuToggleTouched] = useState(false);
   const columnsTabRef = useRef<ColumnsEditingTabHandle>(null);
+  // undefined keeps the saved value; null explicitly disables default sorting.
+  const [sortDraft, setSortDraft] = useState<Sort | null | undefined>();
+  const sortColumnsQuery = useQuery({
+    queryKey: ['columns', String(tableId), 'normal'],
+    queryFn: () => tablesApi.getColumns(String(tableId)),
+    enabled: open,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const sortColumns = sortColumnsQuery.data?.columns ?? [];
+  const defaultSort = sortDraft === undefined ? getDefaultTableSort(sortColumns) : sortDraft;
+
+  useEffect(() => { setSortDraft(undefined); }, [open, tableId]);
   
   // Row height settings
   const [minRowHeight, setMinRowHeight] = useState<number | ''>(40);
@@ -239,6 +254,37 @@ export const EditTableModal = ({ open, onOpenChange, onDeleteClick, tableId, pro
     mutationFn: async () => {
       // Column edits staged on the Editing tab are part of this Save too.
       await columnsTabRef.current?.savePendingEdits();
+      if (sortDraft !== undefined) {
+        // Read after staged edits so changing sort preserves the latest config.
+        const response = await apiClient.request<{ data: Array<{ id: number | string; config?: ColumnConfig | string | null }> }>(`/tables/${tableId}/columns`);
+        const columns = response.data.map(column => ({
+          id: String(column.id),
+          config: (typeof column.config === 'string' ? JSON.parse(column.config) : column.config) as ColumnConfig | null,
+        }));
+        try {
+          if (sortDraft && !columns.some(column => column.id === sortDraft.column)) {
+            throw new Error(t('tables.edit.sortColumnMissing'));
+          }
+          // Clear previous defaults first; retries also repair partial saves.
+          const ordered = [...columns.filter(column => column.id !== sortDraft?.column),
+            ...columns.filter(column => column.id === sortDraft?.column)];
+          for (const column of ordered) {
+            const direction = column.id === sortDraft?.column ? sortDraft.direction : undefined;
+            if (column.config?.defaultSort === direction) continue;
+            const config = { ...column.config };
+            delete config.defaultSort;
+            if (direction) config.defaultSort = direction;
+            await tablesApi.updateColumn(String(tableId), column.id, { config });
+          }
+        } finally {
+          // Refresh even after a partial failure; keep the draft available for retry.
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['columns', String(tableId)] }),
+            queryClient.invalidateQueries({ queryKey: ['table-columns', String(tableId)] }),
+            queryClient.invalidateQueries({ queryKey: ['rows', String(tableId)] }),
+          ]);
+        }
+      }
       return tablesApi.updateTable(String(tableId), {
         displayName: displayName.trim(),
         icon: icon,
@@ -265,8 +311,7 @@ export const EditTableModal = ({ open, onOpenChange, onDeleteClick, tableId, pro
                 method: 'PATCH',
                 body: JSON.stringify({
                   title: displayName.trim() || tableData?.displayName || tableData?.name || t('tables.create.tableDefault'),
-                  icon: icon || '📋',
-                  config: { table_id: Number(tableId) }
+                  icon: icon || '📋'
                 })
               });
             } else {
@@ -402,7 +447,7 @@ export const EditTableModal = ({ open, onOpenChange, onDeleteClick, tableId, pro
         ) : (
           <>
             {error && (
-              <div className="rounded-lg bg-red-500/10 border border-red-500/30 p-3 text-sm text-red-400 mb-4">
+              <div role="alert" className="rounded-lg bg-red-500/10 border border-red-500/30 p-3 text-sm text-red-400 mb-4">
                 {error}
               </div>
             )}
@@ -554,6 +599,39 @@ export const EditTableModal = ({ open, onOpenChange, onDeleteClick, tableId, pro
                     <p className="text-xs text-[var(--text-tertiary)] mt-2">
                       {t('tables.edit.rowHeightHint')}
                     </p>
+                  </div>
+
+                  {/* Default table sorting */}
+                  <div role="group" aria-labelledby={`${fieldId}-sort-title`} className="p-4 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-primary)]">
+                    <div className="flex items-center gap-2 mb-3">
+                      <ArrowUpDown aria-hidden="true" className="w-4 h-4 text-[var(--text-tertiary)]" />
+                      <span id={`${fieldId}-sort-title`} className="text-sm font-medium text-[var(--text-primary)]">{t('tables.edit.sorting')}</span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] mb-3">{t('tables.edit.sortHint')}</p>
+                    {sortColumnsQuery.isLoading && <p role="status" className="text-sm text-[var(--text-secondary)] mb-2">{t('tables.edit.loading')}</p>}
+                    {sortColumnsQuery.isError && (
+                      <div role="alert" className="text-sm text-[var(--text-secondary)] mb-2">
+                        {t('tables.edit.sortLoadError')}{' '}
+                        <Button variant="ghost" onClick={() => sortColumnsQuery.refetch()} disabled={sortColumnsQuery.isFetching}>{t('tables.edit.sortRetry')}</Button>
+                      </div>
+                    )}
+                    {sortColumnsQuery.isSuccess && !sortColumns.length && <p className="text-sm text-[var(--text-secondary)] mb-2">{t('tables.edit.sortEmpty')}</p>}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Select
+                        label={t('tables.edit.sortBy')}
+                        value={defaultSort?.column ?? 'none'}
+                        options={[{ value: 'none', label: t('tables.edit.sortNone') }, ...sortColumns.map(column => ({ value: column.id, label: column.displayName || column.name }))]}
+                        onChange={column => setSortDraft(column === 'none' ? null : { column, direction: defaultSort?.direction ?? 'asc' })}
+                        disabled={!sortColumnsQuery.isSuccess || updateMutation.isPending}
+                      />
+                      <Select
+                        label={t('tables.edit.sortDirection')}
+                        value={defaultSort?.direction ?? 'asc'}
+                        options={[{ value: 'asc', label: t('tables.edit.sortAsc') }, { value: 'desc', label: t('tables.edit.sortDesc') }]}
+                        onChange={direction => { if (defaultSort && (direction === 'asc' || direction === 'desc')) setSortDraft({ ...defaultSort, direction }); }}
+                        disabled={!defaultSort || !sortColumnsQuery.isSuccess || updateMutation.isPending}
+                      />
+                    </div>
                   </div>
 
                   {/* Show in navigation */}

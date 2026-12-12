@@ -69,7 +69,7 @@ class ProtocolTests(unittest.TestCase):
             b=body();now=b['issued_at'];b['issued_at']+=offset
             with self.subTest(offset=offset),self.assertRaises(ValueError):request(envelope(b),KEY,now)
     def test_bounds(self):
-        for key,value in [('deadline_at',int(time.time()*1000)+300001),('space_id',1),('space_id',True),('agent_id',False),('cleanup_ms',True),('cleanup_ms',10001),('writes',True),('role','admin'),('repo','/root/wt-x/../production'),('suite_id','shell'),('job_id','1;sh'),('worker_id','godcrm')]:
+        for key,value in [('deadline_at',int(time.time()*1000)+300001),('space_id',1),('space_id',True),('agent_id',False),('cleanup_ms',True),('cleanup_ms',10001),('writes',True),('role','admin'),('repo','/root/wt-x/../production'),('suite_id','shell'),('suite_id','inspection-qualification-v1'),('job_id','1;sh'),('worker_id','godcrm')]:
             b=body();b[key]=value
             with self.subTest(key=key,value=value),self.assertRaises(ValueError):request(envelope(b),KEY,b['issued_at'])
     def test_pin_shape(self):
@@ -80,6 +80,9 @@ class ProtocolTests(unittest.TestCase):
         for extra in ['url','token','headers','screenshot','selector','clipboard']:
             a=sample();a[extra]='secret'
             with self.subTest(extra=extra),self.assertRaises(ValueError):artifact(a)
+    def test_settle_trace_artifact(self):
+        value=sample();value['trace']=[{'action':'settle','start_ms':1,'duration_ms':1}]
+        self.assertEqual(artifact(value),value)
     def test_nonfinite_and_pii(self):
         for key,value in [('value',float('nan')),('value',-1),('count',1.5),('target','person@example.org'),('rule','secret')]:
             a=sample();a['checks'][0][key]=value

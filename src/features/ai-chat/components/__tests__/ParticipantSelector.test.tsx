@@ -8,6 +8,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders as render } from '@/tests/renderWithProviders';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ParticipantSelector, Participant } from '../ParticipantSelector';
+import { useSpacesStore } from '@/features/spaces/store/spacesStore';
 
 // Mock apiClient
 vi.mock('@/shared/utils/apiClient', () => ({
@@ -35,6 +36,7 @@ describe('ParticipantSelector', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useSpacesStore.setState({ activeSpaceId: null });
     queryClient = new QueryClient({
       defaultOptions: {
         queries: { retry: false }
@@ -45,6 +47,9 @@ describe('ParticipantSelector', () => {
     (apiClient.get as any).mockImplementation((url: string) => {
       if (url === '/users') {
         return Promise.resolve({ success: true, data: mockUsers });
+      }
+      if (url === '/access/space/37/available-users') {
+        return Promise.resolve({ success: true, data: { users: mockUsers } });
       }
       if (url === '/ai-agents') {
         return Promise.resolve({ success: true, data: mockAgents });
@@ -110,6 +115,18 @@ describe('ParticipantSelector', () => {
     await waitFor(() => {
       expect(screen.getByText('John Doe')).toBeInTheDocument();
       expect(screen.getByText('Jane Smith')).toBeInTheDocument();
+    });
+  });
+
+  it('should load users from the active space users table', async () => {
+    useSpacesStore.setState({ activeSpaceId: 37 });
+    renderComponent({ filterType: 'user' });
+
+    fireEvent.click(screen.getByText('Выберите участника...'));
+
+    await waitFor(() => {
+      expect(apiClient.get).toHaveBeenCalledWith('/access/space/37/available-users');
+      expect(screen.getByText('John Doe')).toBeInTheDocument();
     });
   });
 

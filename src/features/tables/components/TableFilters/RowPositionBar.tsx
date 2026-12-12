@@ -32,16 +32,25 @@ const FORWARD_KEYS = ['ArrowRight', 'ArrowDown', 'PageDown'];
 /** Thin strip under the row count: the loaded window and the visible rows as fractions of the whole table. Click or arrow keys jump. */
 export const RowPositionBar = ({ pagination, scrollContainerRef, blocked, onGoToRow }: RowPositionBarProps) => {
   const { t, language } = useLanguage();
-  const [viewport, setViewport] = useState<Viewport>(() => readViewport(scrollContainerRef.current));
+  // Measure after layout, once all table rows are in the DOM. A render-time
+  // read forces layout of the previous table while React is still updating it.
+  const [viewport, setViewport] = useState<Viewport>({ top: 0, size: 1 });
 
   // Scroll moves the thumb; a change in loaded rows changes the content height, so re-read then too.
   useEffect(() => {
     const element = scrollContainerRef.current;
     if (!element) return;
     const update = () => setViewport(readViewport(element));
-    update();
+    // The initial observer notification follows layout; measuring immediately
+    // here would still block the first paint of a dense table.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    if (observer) observer.observe(element);
+    else update();
     element.addEventListener('scroll', update, { passive: true });
-    return () => element.removeEventListener('scroll', update);
+    return () => {
+      observer?.disconnect();
+      element.removeEventListener('scroll', update);
+    };
   }, [scrollContainerRef, pagination]);
 
   const { totalRows, rowsLimit, rowsCount, minLoadedPage } = pagination;

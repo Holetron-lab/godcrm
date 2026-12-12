@@ -30,6 +30,37 @@ import {
 import { getModelPriceUsd, deriveCostUsd } from './pricing.js';
 import { resolveRunTimeoutMs } from './run-timeout.js';
 
+function createGoogleApprovalHandler({ conversationId, messageId, toolName, args, agentRowId, senderId, stepMetadata }) {
+  return async (request) => {
+    if (!messageId) throw new Error('Google approval requires a persisted tool call');
+    const elicitation = request.elicitation ? {
+      message: request.elicitation.message,
+      requestedSchema: request.elicitation.requestedSchema,
+    } : undefined;
+    const timeoutSec = await getTimeoutForTool(toolName);
+    await createApprovalRequest(conversationId, messageId, toolName, args, agentRowId, {
+      googleWrite: request.googleWrite,
+      elicitation,
+    });
+    await saveStepMessage(conversationId, {
+      content: elicitation?.message || `Google tool "${toolName}" requires approval`,
+      contentType: 'tool_approval', role: 'system', senderType: 'system',
+      agentId: agentRowId, senderId,
+      toolResults: {
+        tool: toolName, args, messageId,
+        googleWrite: request.googleWrite === true,
+        googleElicitation: elicitation,
+      },
+      metadata: JSON.stringify({
+        ...JSON.parse(stepMetadata),
+        approval_status: 'pending',
+        timeout_seconds: timeoutSec,
+      }),
+    });
+    return waitForDecision(messageId, timeoutSec * 1000, true);
+  };
+}
+
 // ADR-117: dynamic import of invocation-dispatcher to avoid circular load
 // (loop.js -> dispatcher -> chatAgentExecution -> chatShared -> AgentLoopService -> loop.js).
 async function _maybeDispatchFromThinking(content, dispatchCtx) {
@@ -313,7 +344,7 @@ export async function agentLoop(params) {
     // Copilot CLI does not support tool-use loops — it returns a single text response.
     _updateStatus('generating', 'Generating response...');
     const cliResult = await aiExecutionService.executeCopilotCli({
-      model, messages, systemPrompt, maxTokens: resolvedMaxTokens
+      model, messages, systemPrompt, maxTokens: resolvedMaxTokens, agentId: agentRowId
     });
     responseText = cliResult.content;
     if (responseText) {
@@ -393,7 +424,6 @@ export async function agentLoop(params) {
       model, messages, systemPrompt, maxTokens: resolvedMaxTokens, onEvent,
       // ADR-0053 Phase C3: hook context for _command_policies resolver.
       agentId: agentRowId, spaceId,
-      // Bug 1552/228714: per-agent `run_timeout_min`; this path never carries a /command.
       runTimeoutMs: resolveRunTimeoutMs(agentConfig, null),
     });
     responseText = cliResult.content;
@@ -695,7 +725,10 @@ export async function agentLoop(params) {
         const _toolStart = Date.now();
         const result = sanitizeToolResult(await executeTool(toolName, args, userId, {
           conversationId, agentName: agentConfig.name, agentId: agentRowId,
-          ticketData, triggerMessageId,
+          ticketData, triggerMessageId, spaceId,
+          requestGoogleApproval: createGoogleApprovalHandler({
+            conversationId, messageId: toolCallMsgId, toolName, args, agentRowId, senderId, stepMetadata,
+          }),
           // ADR-165 WP-1: agent capability scope for the executeTool() gate.
           allowedTools,
           counters,
@@ -1002,7 +1035,10 @@ export async function agentLoop(params) {
         const _toolStartOAI = Date.now();
         const result = sanitizeToolResult(await executeTool(toolName, args, userId, {
           conversationId, agentName: agentConfig.name, agentId: agentRowId,
-          ticketData, triggerMessageId,
+          ticketData, triggerMessageId, spaceId,
+          requestGoogleApproval: createGoogleApprovalHandler({
+            conversationId, messageId: toolCallMsgIdOAI, toolName, args, agentRowId, senderId, stepMetadata,
+          }),
           // ADR-165 WP-1: agent capability scope for the executeTool() gate.
           allowedTools,
           counters,

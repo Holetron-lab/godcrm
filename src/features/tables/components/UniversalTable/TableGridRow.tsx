@@ -160,6 +160,7 @@ export const TableGridRow = ({
           // double-click on the cell background still opens the editor.
           const cellOwnsControls = Boolean(groupByColumn) || (!rawMode && (
             column?.type === 'table' ||
+            column?.type === 'vector' ||
             (column?.type === 'json' && column.config?.json?.cellView === 'table')
           ));
 
@@ -279,7 +280,7 @@ export const TableGridRow = ({
                 >
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </ScrollableTextCell>
-              ) : column?.type === 'image' && !rawMode ? (
+              ) : (column?.type === 'image' || column?.type === 'content' || column?.type === 'file') && !rawMode ? (
                 // A gallery overflows like long text: same scroll region and hold-to-scroll control.
                 <ScrollableTextCell
                   height={fixedRowHeight ?? undefined}
@@ -292,7 +293,7 @@ export const TableGridRow = ({
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </ScrollableTextCell>
               ) : cellOwnsControls ? (
-                // Table and JSON-grid cells own their controls; do not nest them inside a button.
+                // These cells own their controls; do not nest them inside a button.
                 <div
                   className={`h-full w-full px-4 py-2 overflow-hidden ${
                     column?.config?.appearance?.align === 'center' ? 'text-center' :
@@ -368,6 +369,7 @@ export const TableGridRow = ({
                     if (column?.type === 'checkbox' && onCheckboxToggle) {
                       onCheckboxToggle(row.original.id, cell.column.id, cell.getValue(), column?.config?.checkbox);
                     } else if (
+                      (!rawMode && !readOnly && !column?.isReadonly && (column?.type === 'user' || column?.type === 'person')) ||
                       (column?.type === 'select' && (column.config?.options || column.config?.relation?.enabled)) ||
                       (column?.type === 'relation' && column.config?.relation?.enabled) ||
                       (column?.config?.relation?.enabled && column.config?.relation?.type === 'lookup')

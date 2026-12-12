@@ -19,6 +19,7 @@ export interface RenderCellOptions {
   onNavigateToRow?: (tableId: string, rowId: string, valueColumn?: string) => void;
   onAutomationTrigger?: (automationId: string, rowId: string, rowData: Record<string, unknown>) => Promise<void>;
   tableId?: number | string;
+  readOnly?: boolean;
   /** ADR-205: server lens map of this table (column_name → key → related row). */
   relations?: RelationsMap;
 }
