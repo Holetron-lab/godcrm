@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { hasPendingCellUpdate, useRowMutations } from '../useRowMutations';
+import { hasPendingCellUpdate, refreshRowFromServer, useRowMutations } from '../useRowMutations';
 import { tablesApi } from '../../api/tablesApi';
 import { useTablesStore } from '../../store/tablesStore';
 import type { RowModel } from '../../types/table.types';
@@ -66,5 +66,37 @@ describe('useRowMutations — one cell saved, the whole row refreshed', () => {
     expect(tablesApi.updateRow).toHaveBeenCalledTimes(1);
     expect(rowData().status).toBe('done');
     expect(useTablesStore.getState().error).toBeNull();
+  });
+
+  it('ignores a live read that arrives after the save refresh', async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(tablesApi.getRow).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ row: { id: 1, data: { status: 'done' } } });
+    const read = refreshRowFromServer(TABLE, ROW);
+    const { result } = mount();
+    await result.current.mutateAsync({ rowId: ROW, columnId: 'status', value: 'done', data: {} });
+    await tick(1000);
+    finish({ row: { id: 1, data: { status: 'todo' } } });
+    expect(await read).toBe(false);
+    expect(rowData().status).toBe('done');
+  });
+
+  it('queues the second edit behind a slow save and rolls back both rejections', async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(tablesApi.updateRow).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+      .mockRejectedValueOnce(new Error('invalid'));
+    const { result } = mount();
+    for (const value of ['A', 'B']) {
+      await result.current.mutateAsync({ rowId: ROW, columnId: 'status', value, data: {} });
+      await tick(1000);
+    }
+    expect(tablesApi.updateRow).toHaveBeenCalledTimes(1);
+    expect(rowData().status).toBe('B');
+    reject(new Error('failed'));
+    await tick(0);
+    expect(tablesApi.updateRow).toHaveBeenLastCalledWith(TABLE, ROW, { status: 'B' });
+    expect(rowData().status).toBe('todo');
+    expect(hasPendingCellUpdate(TABLE, ROW, 'status')).toBe(false);
+    expect(useTablesStore.getState().error).toBe('invalid');
   });
 });

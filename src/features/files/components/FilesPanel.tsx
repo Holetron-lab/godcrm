@@ -47,7 +47,7 @@ export function FilesPanel({ projectId }: FilesPanelProps) {
   // Fetch files for stats
   const { data } = useQuery({
     queryKey: ['files', { projectId }],
-    queryFn: () => filesApi.list({ projectId, limit: 5000 }),
+    queryFn: () => filesApi.list({ projectId, limit: 100 }),
     enabled: !!projectId,
   });
   
@@ -78,7 +78,7 @@ export function FilesPanel({ projectId }: FilesPanelProps) {
       {/* Quick Stats */}
       <div className="grid grid-cols-3 gap-4">
         <div className="bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg p-4">
-          <div className="text-2xl font-bold text-[var(--text-primary)]">{files.length}</div>
+          <div className="text-2xl font-bold text-[var(--text-primary)]">{data?.pagination?.total ?? files.length}</div>
           <div className="text-sm text-[var(--text-tertiary)]">{t('Всего файлов', 'Total Files')}</div>
         </div>
         <div className="bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg p-4">
@@ -92,7 +92,8 @@ export function FilesPanel({ projectId }: FilesPanelProps) {
       </div>
       
       {/* File Browser Component */}
-      <FileBrowser 
+      <FileBrowser
+        key={projectId}
         projectId={projectId}
         showUploader={true}
         hideHeader={true}

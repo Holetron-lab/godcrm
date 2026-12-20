@@ -9,6 +9,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const yandexMetrikaConfigSchema = z.object({
   provider: z.literal('yandex_metrika'),
   counter_id: z.string().regex(/^\d+$/),
+  connector_id: id.optional(),
   target_table_id: id,
   sync_log_table_id: id,
   date1: date.optional(),
@@ -163,7 +164,7 @@ async function fetchMetrikaPages(token, config, period) {
 
 export async function loadYandexMetrika(rawConfig, { spaceId, now = new Date() }) {
   const config = yandexMetrikaConfigSchema.parse(rawConfig);
-  const connector = await getSpaceConnector(spaceId, 'yandex');
+  const connector = await getSpaceConnector(spaceId, 'yandex', config.connector_id);
   if (!connector?.access_token || connector.status !== 'active') {
     throw new Error(`No active Yandex connector in space ${spaceId}`);
   }

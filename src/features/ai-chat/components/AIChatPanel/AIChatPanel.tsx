@@ -5,7 +5,6 @@ import { useLanguage } from '@/shared/i18n/LanguageContext';
 import React, { lazy, Suspense, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/shared/utils/cn';
-import { Button } from '@/shared/components/ui/Button';
 import type { AIChatPanelProps } from '../AIChatPanel.types';
 import type { ChatMessage } from '../../types';
 import type { ChatSummary } from '../../hooks/useChatSummary';
@@ -51,7 +50,7 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
     isOpen, closeChat, currentAgent, agents, messages, isLoading, error,
     sendMessage, loadAgents, stopAgent,
     currentConversationId, deleteConversation, renameConversation,
-    isAgentProcessing, processingAgentName, processingStartedAt,
+    isAgentProcessing, processingAgentName,
 
     chatMode, setChatMode, chatPartner, setChatPartner,
     activePanel, setActivePanel,
@@ -539,8 +538,7 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
                 chatMode={chatMode} chatPartner={chatPartner as any}
                 displayMessages={displayMessages} markdownEnabled={markdownEnabled}
                 isAgentProcessing={isAgentProcessing}
-                processingAgentName={processingAgentName}
-                processingStartedAt={processingStartedAt} stopAgent={stopAgent}
+                stopAgent={stopAgent}
                 messageReactions={messageReactions} quickEmojis={quickEmojis}
                 currentUserId={currentUser?.id ? Number(currentUser.id) : undefined}
                 currentUser={messagesCurrentUser}
@@ -568,10 +566,10 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
                 activeAgents={activeAgents}
                 error={error} localError={localError}
                 isLoadingMessages={chatMode === 'ai' ? (isLoadingAIMessages || isLoading) : isLoadingUserMessages}
-                fetchThinkingSteps={chatMode === 'ai' ? aiFetchThinkingSteps : userFetchThinkingSteps}
-                fetchToolStepsPreview={chatMode === 'ai' ? aiFetchToolStepsPreview : userFetchToolStepsPreview}
-                fetchFullMessage={chatMode === 'ai' ? aiFetchFullMessage : userFetchFullMessage}
-                fetchToolSteps={chatMode === 'ai' ? aiFetchToolSteps : userFetchToolSteps}
+                fetchThinkingSteps={chatPartner?.type === 'agent' ? aiFetchThinkingSteps : userFetchThinkingSteps}
+                fetchToolStepsPreview={chatPartner?.type === 'agent' ? aiFetchToolStepsPreview : userFetchToolStepsPreview}
+                fetchFullMessage={chatPartner?.type === 'agent' ? aiFetchFullMessage : userFetchFullMessage}
+                fetchToolSteps={chatPartner?.type === 'agent' ? aiFetchToolSteps : userFetchToolSteps}
                 forwardMessageIds={forwardMessages.length > 0 ? new Set(forwardMessages.map(m => m.id).filter(Boolean)) : undefined}
                 moveMessageIds={moveMessages.length > 0 ? new Set(moveMessages.map(m => m.id).filter(Boolean)) : undefined}
                 setForwardMessages={setForwardMessages as any}
@@ -625,18 +623,6 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
               />
             )}
 
-            {logic.voiceNote.sendError && (
-              <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-                <p role="alert" className="w-full text-sm text-[var(--color-error)]">{logic.voiceNote.sendError}</p>
-                <Button type="button" size="sm" disabled={isTranscribing} onClick={() => void logic.voiceNote.retry()}>
-                  {t('aiChat.ui.retryVoiceNote')}
-                </Button>
-                <Button type="button" size="sm" variant="ghost" disabled={isTranscribing} onClick={logic.voiceNote.discard}>
-                  {t('aiChat.ui.discardVoiceNote')}
-                </Button>
-              </div>
-            )}
-
             <InputArea
               inputValue={inputValue} setInputValue={setInputValue as any}
               attachments={attachments} setAttachments={setAttachments as any}
@@ -655,11 +641,10 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
               markdownEnabled={markdownEnabled} setMarkdownEnabled={setMarkdownEnabled as any}
               showTerminal={showTerminal} setShowTerminal={setShowTerminal as any}
               isRecording={isRecording} isTranscribing={isTranscribing}
-              recordingDisabled={!!logic.voiceNote.pendingFile} isSendingVoiceNote={logic.voiceNote.isSending}
               voiceError={voiceError} recordingDuration={recordingDuration} recordingStream={recordingStream}
               startRecording={startRecording} stopRecording={stopRecording} cancelRecording={cancelRecording}
               voiceMode={voiceMode}
-              isLoading={isLoading} isAgentProcessing={isAgentProcessing} stopAgent={stopAgent}
+              isLoading={isLoading}
               handleSubmit={events.handleSubmit} handleFileSelect={events.handleFileSelect}
               fileInputRef={fileInputRef as any}
               availableMentionUsers={availableMentionUsers} availableSlashAgents={availableSlashAgents}

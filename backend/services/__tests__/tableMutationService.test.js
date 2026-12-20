@@ -296,14 +296,26 @@ describe('tableMutationService.emitRowMutationEvents — P4 lazy criterion chat'
   });
 
   it('9) ensureRowChat: idempotent — existing chat returned without INSERT', async () => {
-    setupCriterionRegression({ id: 7777 });
+    setupCriterionRegression({ id: 7777, space_id: 11 });
     const { ensureRowChat } = await loadModule();
     const conv = await ensureRowChat({ tableId: 7256, rowId: 555, actorId: 17 });
     expect(conv?.id).toBe(7777);
     const convInserts = dbRunMock.mock.calls.filter(([sql]) => /INSERT INTO conversations/.test(sql));
     expect(convInserts).toHaveLength(0);
+    expect(dbRunMock.mock.calls.filter(([sql]) => /UPDATE conversations SET space_id/.test(sql))).toHaveLength(0);
     // Participant must still be ensured for the visiting user.
     const partInserts = dbRunMock.mock.calls.filter(([sql]) => /INSERT INTO conversation_participants/.test(sql));
     expect(partInserts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('10) ensureRowChat: repairs missing Space on an existing row chat', async () => {
+    setupCriterionRegression({ id: 7777, space_id: null });
+    const { ensureRowChat } = await loadModule();
+    const conv = await ensureRowChat({ tableId: 7256, rowId: 555, actorId: 17 });
+
+    expect(conv).toMatchObject({ id: 7777, space_id: 11 });
+    const updates = dbRunMock.mock.calls.filter(([sql]) => /UPDATE conversations SET space_id/.test(sql));
+    expect(updates).toHaveLength(1);
+    expect(updates[0][1]).toEqual([11, 7777]);
   });
 });

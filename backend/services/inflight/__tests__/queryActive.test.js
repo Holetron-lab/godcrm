@@ -22,7 +22,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import pg from 'pg';
-import { queryActiveInflight } from '../queryActive.js';
+import { queryActiveInflight, queryActiveInflightBatch } from '../queryActive.js';
 import { markPaused } from '../markPaused.js';
 import { dbGet, dbRun } from '../../../database/connection.js';
 
@@ -34,6 +34,8 @@ const SUFFIX = `wpd-${Date.now()}`;
 describe.skipIf(!runPostgresTests)('inflight/queryActive — UNION integration (WP-D)', () => {
   /** @type {number|null} */
   let convId = null;
+  /** @type {number|null} */
+  let otherConvId = null;
   /** @type {Array<{ id: number, slug: string }>} */
   const agents = [];
 
@@ -60,13 +62,16 @@ describe.skipIf(!runPostgresTests)('inflight/queryActive — UNION integration (
       )
     `);
 
-    // 2. Fresh conversation to anchor FK on agent_jobs.
-    const conv = await dbGet(
-      `INSERT INTO conversations (type, title, created_by)
-       VALUES ('ai_chat', ?, NULL) RETURNING id`,
-      [`wpd-integration-${SUFFIX}`]
-    );
-    convId = conv.id;
+    // 2. Fresh conversations to anchor FK on agent_jobs.
+    for (const title of [`wpd-integration-${SUFFIX}`, `wpd-integration-other-${SUFFIX}`]) {
+      const conv = await dbGet(
+        `INSERT INTO conversations (type, title, created_by)
+         VALUES ('ai_chat', ?, NULL) RETURNING id`,
+        [title]
+      );
+      if (convId == null) convId = conv.id;
+      else otherConvId = conv.id;
+    }
 
     // 3. Two test-agent rows; unique slugs so the JOIN in queryActive
     //    deterministically resolves agent_row_id.
@@ -86,11 +91,12 @@ describe.skipIf(!runPostgresTests)('inflight/queryActive — UNION integration (
   });
 
   afterAll(async () => {
-    if (convId != null) {
-      await dbRun(`DELETE FROM _inflight_runs WHERE conversation_id = ?`, [convId]);
-      await dbRun(`DELETE FROM agent_jobs WHERE conversation_id = ?`, [convId]);
-      await dbRun(`DELETE FROM messages WHERE conversation_id = ?`, [convId]);
-      await dbRun(`DELETE FROM conversations WHERE id = ?`, [convId]);
+    for (const id of [convId, otherConvId]) {
+      if (id == null) continue;
+      await dbRun(`DELETE FROM _inflight_runs WHERE conversation_id = ?`, [id]);
+      await dbRun(`DELETE FROM agent_jobs WHERE conversation_id = ?`, [id]);
+      await dbRun(`DELETE FROM messages WHERE conversation_id = ?`, [id]);
+      await dbRun(`DELETE FROM conversations WHERE id = ?`, [id]);
     }
     for (const a of agents) {
       await dbRun(`DELETE FROM table_rows WHERE id = ?`, [a.id]);
@@ -98,8 +104,10 @@ describe.skipIf(!runPostgresTests)('inflight/queryActive — UNION integration (
   });
 
   beforeEach(async () => {
-    await dbRun(`DELETE FROM _inflight_runs WHERE conversation_id = ?`, [convId]);
-    await dbRun(`DELETE FROM agent_jobs WHERE conversation_id = ?`, [convId]);
+    for (const id of [convId, otherConvId]) {
+      await dbRun(`DELETE FROM _inflight_runs WHERE conversation_id = ?`, [id]);
+      await dbRun(`DELETE FROM agent_jobs WHERE conversation_id = ?`, [id]);
+    }
   });
 
   it('Case 1 — only agent_jobs row → source=jobs', async () => {
@@ -183,6 +191,34 @@ describe.skipIf(!runPostgresTests)('inflight/queryActive — UNION integration (
     const bySource = Object.fromEntries(result2.map((r) => [r.source, r]));
     expect(bySource.inflight.agent_row_id).toBe(a.id);
     expect(bySource.jobs.agent_row_id).toBe(b.id);
+  });
+
+  it('Batch — groups rows and deduplicates per conversation', async () => {
+    const a = agents[0];
+    const b = agents[1];
+    await dbRun(
+      `INSERT INTO _inflight_runs (conversation_id, agent_slug, status, started_at)
+       VALUES (?, ?, 'running', NOW())`,
+      [convId, a.slug]
+    );
+    await dbRun(
+      `INSERT INTO agent_jobs (conversation_id, agent_row_id, agent_name, status, started_at)
+       VALUES (?, ?, ?, 'processing', NOW())`,
+      [otherConvId, a.id, `WP-D Test ${a.slug}`]
+    );
+    await dbRun(
+      `INSERT INTO agent_jobs (conversation_id, agent_row_id, agent_name, status, started_at)
+       VALUES (?, ?, ?, 'pending', NOW())`,
+      [otherConvId, b.id, `WP-D Test ${b.slug}`]
+    );
+
+    const result = await queryActiveInflightBatch([convId, otherConvId]);
+
+    expect(result.get(convId)).toHaveLength(1);
+    expect(result.get(convId)[0]).toMatchObject({ source: 'inflight', agent_row_id: a.id, status: 'running' });
+    expect(result.get(otherConvId)).toHaveLength(2);
+    expect(result.get(otherConvId).map(row => row.agent_row_id).sort()).toEqual([a.id, b.id].sort());
+    expect(await queryActiveInflightBatch([])).toEqual(new Map());
   });
 
   it('Case 4 — inflight status=paused → reason/resume_at/paused_at populated', async () => {

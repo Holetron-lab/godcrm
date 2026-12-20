@@ -1,8 +1,10 @@
+import { tableToolbar } from '@/shared/i18n/modules/tableToolbar';
 import { useId, useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import { logger } from '@/shared/utils/logger';
 import { Modal } from '@/shared/components/ui';
 import { automationsApi } from '@/features/automations/api/automationsApi';
+import { useConnectorActions, MarketingSyncFields, buildMarketingSyncConfig, createMarketingSyncConfig, isMarketingSyncConfigValid } from '@/features/automations/components/MarketingSyncFields';
 
 interface AutomationModalProps {
   open: boolean;
@@ -33,6 +35,8 @@ export const AutomationModal = ({
   const [apiSyncHeaders, setApiSyncHeaders] = useState('');
   const [apiSyncDataPath, setApiSyncDataPath] = useState('data');
   const [apiSyncMapping, setApiSyncMapping] = useState('');
+  const connectors = useConnectorActions(open && automationAction === 'marketing_sync' ? Number(tableId) : 0);
+  const [marketingConfig, setMarketingConfig] = useState(createMarketingSyncConfig);
   const [isCreatingAutomation, setIsCreatingAutomation] = useState(false);
   // Server time display
   const [serverTime, setServerTime] = useState('');
@@ -65,6 +69,7 @@ export const AutomationModal = ({
     setApiSyncHeaders('');
     setApiSyncDataPath('data');
     setApiSyncMapping('');
+    setMarketingConfig(createMarketingSyncConfig());
   };
 
   const handleCreate = async () => {
@@ -78,13 +83,14 @@ export const AutomationModal = ({
         triggerConfig.cron = scheduleCron;
         triggerConfig.interval = scheduleInterval;
         triggerConfig.time = scheduleTime;
+        if (automationAction === 'marketing_sync') triggerConfig.timezone = 'Europe/Moscow';
       } else if (automationTrigger === 'row_update' && watchField.trim()) {
         // Engine gate: fires only when this column key changes (AutomationTriggerService).
         triggerConfig.watch_field = watchField.trim();
       }
 
       // Build action config
-      const actionConfig: Record<string, unknown> = {};
+      let actionConfig: Record<string, unknown> = {};
       if (automationAction === 'webhook' || automationAction === 'n8n') {
         actionConfig.url = webhookUrl;
         actionConfig.method = webhookMethod;
@@ -93,6 +99,8 @@ export const AutomationModal = ({
         actionConfig.headers = apiSyncHeaders ? JSON.parse(apiSyncHeaders) : {};
         actionConfig.dataPath = apiSyncDataPath;
         actionConfig.mapping = apiSyncMapping ? JSON.parse(apiSyncMapping) : {};
+      } else if (automationAction === 'marketing_sync') {
+        actionConfig = buildMarketingSyncConfig(marketingConfig, Number(tableId));
       }
 
       const response = await automationsApi.create({
@@ -153,6 +161,7 @@ export const AutomationModal = ({
           <label htmlFor={`${fieldId}-field-3`} className="block text-sm text-[var(--text-secondary)] mb-1">Триггер (когда запускать)</label>
           <select id={`${fieldId}-field-3`}
             value={automationTrigger}
+            disabled={automationAction === 'marketing_sync'}
             onChange={(e) => setAutomationTrigger(e.target.value)}
             className="w-full bg-[var(--bg-tertiary)] border border-[var(--border-primary)] rounded-lg px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-primary-500/50"
           >
@@ -168,11 +177,15 @@ export const AutomationModal = ({
           <label htmlFor={`${fieldId}-field-4`} className="block text-sm text-[var(--text-secondary)] mb-1">Действие (что делать)</label>
           <select id={`${fieldId}-field-4`}
             value={automationAction}
-            onChange={(e) => setAutomationAction(e.target.value)}
+            onChange={(e) => {
+              setAutomationAction(e.target.value);
+              if (e.target.value === 'marketing_sync') setAutomationTrigger('schedule');
+            }}
             className="w-full bg-[var(--bg-tertiary)] border border-[var(--border-primary)] rounded-lg px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-primary-500/50"
           >
             <option value="webhook" className="bg-[var(--bg-secondary)]">Вызов Webhook</option>
             <option value="api_sync" className="bg-[var(--bg-secondary)]">Синхронизация из API</option>
+            <option value="marketing_sync" className="bg-[var(--bg-secondary)]">{tableToolbar.ru.connectorAction.title}</option>
             <option value="update_field" className="bg-[var(--bg-secondary)]">Обновить поле</option>
             <option value="create_row" className="bg-[var(--bg-secondary)]">Создать запись</option>
             <option value="delete_row" className="bg-[var(--bg-secondary)]">Удалить запись</option>
@@ -180,6 +193,10 @@ export const AutomationModal = ({
             <option value="n8n" className="bg-[var(--bg-secondary)]">n8n Workflow</option>
           </select>
         </div>
+
+        {automationAction === 'marketing_sync' && (
+          <MarketingSyncFields connectors={connectors} config={marketingConfig} onChange={setMarketingConfig} />
+        )}
 
         {automationTrigger === 'row_update' && (
           <div className="space-y-1 p-3 bg-[var(--bg-tertiary)] rounded-lg">
@@ -357,7 +374,7 @@ export const AutomationModal = ({
             Отмена
           </button>
           <button
-            disabled={!automationName.trim() || isCreatingAutomation}
+            disabled={!automationName.trim() || isCreatingAutomation || (automationAction === 'marketing_sync' && !isMarketingSyncConfigValid(marketingConfig, connectors))}
             onClick={handleCreate}
             className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-2"
           >

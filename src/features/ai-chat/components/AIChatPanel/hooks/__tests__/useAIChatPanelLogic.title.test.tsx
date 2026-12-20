@@ -44,12 +44,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(['user', 'group', 'agent'] as const)('keeps %s identity and drafts aligned after a deep link and Inbox selection', async type => {
+it.each(['user', 'group', 'agent'] as const)('updates %s identity while preserving the shared composer after deep-link and Inbox selection', async type => {
   window.history.replaceState({}, '', '/?chat=201');
   context.selectConversation.mockResolvedValue({ title: 'Chat A' });
   const { result } = renderHook(() => useAIChatPanelLogic(), { wrapper: ProvidersWrapper });
   await act(async () => {});
-  act(() => result.current.setInputValue('Private A'));
+  act(() => result.current.setInputValue('Shared draft A'));
   act(() => {
     result.current.setChatPartner({ type, id: 7, name: 'Same partner' });
     if (type === 'agent') context.currentConversationId = 202;
@@ -58,14 +58,14 @@ it.each(['user', 'group', 'agent'] as const)('keeps %s identity and drafts align
   expect(result.current.resolvedConvTitle).toBe('Chat B');
   expect(result.current.currentConversationId ?? result.current.userConversationId).toBe(202);
   expect(result.current.userConversationId ?? result.current.currentConversationId).toBe(202);
-  expect(result.current.inputValue).toBe('');
-  act(() => result.current.setInputValue('Private B'));
+  expect(result.current.inputValue).toBe('Shared draft A');
+  act(() => result.current.setInputValue('Shared draft B'));
   act(() => {
     result.current.setChatPartner({ type: 'group', id: 201, name: 'Chat A' });
     result.current.setUserConversationId(201);
   });
   expect(result.current.resolvedConvTitle).toBe('Chat A');
-  expect(result.current.inputValue).toBe('Private A');
+  expect(result.current.inputValue).toBe('Shared draft B');
 });
 
 it('does not expose the previous agent chat to a new human draft', () => {
@@ -121,10 +121,10 @@ it.each(['bad','-1','1.5','9007199254740992'])('ignores invalid conversation lin
   expect(context.selectConversation).not.toHaveBeenCalled();
 });
 
-it.each(['resolve', 'reject', 'reselect'] as const)('keeps title and draft aligned when selection will %s', async outcome => {
+it.each(['resolve', 'reject', 'reselect'] as const)('resolves the title and preserves the shared composer when selection will %s', async outcome => {
   const { result } = renderHook(() => useAIChatPanelLogic(), { wrapper: ProvidersWrapper });
   act(() => result.current.setChatPartner({ type: 'agent', id: 7, name: 'Agent' }));
-  act(() => result.current.setInputValue('Private A'));
+  act(() => result.current.setInputValue('Shared draft'));
   let finish!: () => void;
   context.selectConversation.mockImplementation((id: number) => new Promise<void>((resolve, reject) => {
     finish = () => {
@@ -136,10 +136,10 @@ it.each(['resolve', 'reject', 'reselect'] as const)('keeps title and draft align
   let pending!: Promise<unknown>;
   act(() => { pending = result.current.selectConversation(targetId).catch(error => error); });
   expect(result.current.resolvedConvTitle).toBe(outcome === 'reselect' ? 'Chat A' : 'Chat B');
-  expect(result.current.inputValue).toBe(outcome === 'reselect' ? 'Private A' : '');
+  expect(result.current.inputValue).toBe('Shared draft');
   await act(async () => { finish(); await pending; });
   expect(result.current.resolvedConvTitle).toBe(outcome === 'resolve' ? 'Chat B' : 'Chat A');
-  expect(result.current.inputValue).toBe(outcome === 'resolve' ? '' : 'Private A');
+  expect(result.current.inputValue).toBe('Shared draft');
 });
 
 it('uses the pending inbox title and never falls back to the previous conversation for an unknown target', async () => {

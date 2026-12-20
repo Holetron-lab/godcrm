@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { apiClient } from '@/shared/utils/apiClient';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -57,7 +58,7 @@ Object.defineProperty(window, 'open', {
 // Mock apiClient for SSO URL
 vi.mock('@/shared/utils/apiClient', () => ({
   apiClient: {
-    get: vi.fn().mockResolvedValue({ data: { url: 'https://wa.hltrn.cc/sso-token' } }),
+    get: vi.fn().mockResolvedValue({ data: { url: 'https://office.godcrm.ai' } }),
   },
 }));
 
@@ -230,7 +231,7 @@ describe('VirtualOfficeWidget', () => {
 
       renderWithProviders(
         <VirtualOfficeWidget
-          widget={mockVirtualOfficeWidget}
+          widget={{ ...mockVirtualOfficeWidget, config: { workadventure_url: 'https://fallback.example.com' } }}
           data={[]}
           status={mockDefaultState}
         />
@@ -239,45 +240,30 @@ describe('VirtualOfficeWidget', () => {
       const joinButton = screen.getByTestId('join-office-button');
       await user.click(joinButton);
 
-      // Wait for mutation to complete
+      expect(apiClient.get).toHaveBeenCalledWith('/wa/sso-url');
       await waitFor(() => {
         expect(mockWindowOpen).toHaveBeenCalledWith(
-          'https://wa.hltrn.cc/sso-token',
+          'https://office.godcrm.ai',
           '_blank',
           'noopener,noreferrer'
         );
       });
     });
 
-    it.skip('uses correct WorkAdventure URL from config (fallback when SSO fails)', async () => {
-      // This test requires mocking API error, skipping for now
-      const user = userEvent.setup();
-      const customWidget = {
-        ...mockVirtualOfficeWidget,
-        config: {
-          ...mockVirtualOfficeWidget.config,
-          workadventure_url: 'https://custom.wa.example.com',
-        },
-      };
+    it.each([
+      [undefined, 'https://office.godcrm.ai'],
+      ['https://wa.hltrn.cc', 'https://office.godcrm.ai'],
+      ['https://wa.hltrn.cc/', 'https://office.godcrm.ai'],
+      ['https://custom.wa.example.com', 'https://custom.wa.example.com'],
+    ])('falls back to the office URL with config %s when SSO fails', async (configured, expected) => {
+      vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('SSO unavailable'));
+      const widget = { ...mockVirtualOfficeWidget, config: { workadventure_url: configured } };
+      renderWithProviders(<VirtualOfficeWidget widget={widget} status={mockDefaultState} />);
 
-      renderWithProviders(
-        <VirtualOfficeWidget
-          widget={customWidget}
-          data={[]}
-          status={mockDefaultState}
-        />
-      );
-
-      const joinButton = screen.getByTestId('join-office-button');
-      await user.click(joinButton);
-
+      await userEvent.setup().click(screen.getByTestId('join-office-button'));
       await waitFor(() => {
-        expect(mockWindowOpen).toHaveBeenCalledWith(
-          'https://custom.wa.example.com',
-          '_blank',
-          'noopener,noreferrer'
-        );
-      });
+        expect(mockWindowOpen).toHaveBeenCalledWith(expected, '_blank', 'noopener,noreferrer');
+      }, { timeout: 2000 });
     });
 
     it.todo('is disabled when not connected');
@@ -527,7 +513,7 @@ describe('VirtualOfficeWidget - Implemented Tests', () => {
     await user.click(joinButton);
     
     expect(mockWindowOpen).toHaveBeenCalledWith(
-      'https://wa.hltrn.cc',
+      'https://office.godcrm.ai',
       '_blank',
       'noopener,noreferrer'
     );

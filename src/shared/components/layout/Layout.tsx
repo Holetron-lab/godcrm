@@ -6,7 +6,7 @@ import { useAuthStore } from '@/features/auth/store/authStore';
 import { useProjectsQuery } from '@/features/projects/hooks/useProjectsQuery';
 import { useCurrentProject, useProjectStore } from '@/features/projects/store/projectStore';
 import { useSpacesQuery } from '@/features/spaces/hooks/useSpacesQuery';
-import { useSpaces } from '@/features/spaces/store/spacesStore';
+import { useSpaces, useCurrentSpace } from '@/features/spaces/store/spacesStore';
 import { useSpacesOrder } from '@/features/spaces/hooks/useSpacesOrder';
 import { useTablesStore } from '@/features/tables/store/tablesStore';
 import { useWidgetsStore } from '@/features/widgets/store/widgetsStore';
@@ -81,6 +81,7 @@ const LayoutContent = ({
 }: LayoutContentProps) => {
   const user = useAuthStore((state) => state.user);
   const navigate = useNavigate();
+  const mailSpace = useCurrentSpace();
 
   const { isSettingsOpen, closeSettings } = useDesktopApp();
   const { getSpaceOrder } = useSpacesOrder();
@@ -311,6 +312,8 @@ const LayoutContent = ({
 
   // Determine current space from URL, widget, or current project
   const currentSpace = useMemo(() => {
+    // Standalone Mail uses this same store value to scope its requests.
+    if (location.pathname === '/mail') return mailSpace;
     const spaceMatch = location.pathname.match(/^\/spaces\/(\d+)/);
     if (spaceMatch) {
       const spaceId = parseInt(spaceMatch[1], 10);
@@ -332,15 +335,19 @@ const LayoutContent = ({
     }
 
     return null;
-  }, [location.pathname, currentProject, spaces, currentWidget]);
+  }, [location.pathname, currentProject, spaces, currentWidget, mailSpace]);
 
   // Space for edit modal
   const spaceForEdit = useMemo(() => {
     if (editSpaceId) {
-      return spaces.find((space) => space.id === editSpaceId) || currentSpace;
+      return spaces.find((space) => space.id === editSpaceId) || null;
     }
     return currentSpace;
   }, [editSpaceId, spaces, currentSpace]);
+
+  useEffect(() => {
+    setIsDeleteSpaceModalOpen(false);
+  }, [location.pathname, editSpaceId, currentSpace?.id]);
 
   // Determine current table ID from URL
   const currentTableId = useMemo(() => {
@@ -497,15 +504,13 @@ const LayoutContent = ({
     }
 
     if (targetSpaceIdToExpand !== null) {
-      setExpandedSpaces(new Set([targetSpaceIdToExpand]));
-    } else {
-      setExpandedSpaces(new Set());
+      const spaceId = targetSpaceIdToExpand;
+      setExpandedSpaces(prev => prev.has(spaceId) ? prev : new Set([...prev, spaceId]));
     }
 
     if (targetProjectIdToExpand !== null) {
-      setExpandedProjects(new Set([targetProjectIdToExpand]));
-    } else {
-      setExpandedProjects(new Set());
+      const projectId = targetProjectIdToExpand;
+      setExpandedProjects(prev => prev.has(projectId) ? prev : new Set([...prev, projectId]));
     }
   }, [location.pathname, spaces, projects, tables, currentWidget]);
 

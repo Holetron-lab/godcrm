@@ -5,6 +5,7 @@
 //
 // Rules:
 //   - Most specific role wins (view > table > project > space)
+//   - A linked Users table supplies the space role when access control is enabled
 //   - 'denied' at ANY level blocks access regardless of other roles
 //   - For 'open' visibility spaces: default to 'viewer' if no explicit role
 //
@@ -16,6 +17,7 @@
 
 import { dbGet, dbAll, safeJsonParse } from '../database/connection.js';
 import { isOpenSpace } from './SpaceVisibilityService.js';
+import { checkUserAccessViaTableV2 } from './space/access.js';
 import { apiLogger } from '../utils/logger.js';
 
 // ============================================================
@@ -161,6 +163,23 @@ async function isProjectOwnerOwner(userId, projectId) {
   return project.owner_id === userId || project.owner_owner_id === userId;
 }
 
+/**
+ * Resolve the space-level role from its linked Users table, if configured.
+ *
+ * @param {number} userId
+ * @param {number} spaceId
+ * @returns {Promise<string|null>}
+ */
+async function queryLinkedSpaceRole(userId, spaceId) {
+  const space = await dbGet('SELECT access_control FROM spaces WHERE id = ?', [spaceId]);
+  const accessControl = safeJsonParse(space?.access_control, null);
+  if (!accessControl?.enabled || !(accessControl.users_table_id || accessControl.usersTableId)) {
+    return null;
+  }
+  const { accessLevel } = await checkUserAccessViaTableV2(userId, accessControl);
+  return normaliseAccessLevel(accessLevel);
+}
+
 // ============================================================
 // Public API
 // ============================================================
@@ -233,6 +252,13 @@ export async function getEffectiveRole(userId, { spaceId, projectId, tableId, vi
     levels.push('space');
   }
 
+  // Match space listing: a linked Users role wins over a regular space grant,
+  // while an explicit denial remains authoritative.
+  const linkedSpaceRole = await queryLinkedSpaceRole(userId, hierarchy.spaceId);
+  if (linkedSpaceRole && permissions.space !== 'denied') {
+    permissions.space = linkedSpaceRole;
+  }
+
   // 4. 'denied' at ANY level blocks the user immediately
   for (const level of levels) {
     if (permissions[level] === 'denied') {
@@ -244,7 +270,7 @@ export async function getEffectiveRole(userId, { spaceId, projectId, tableId, vi
     }
   }
 
-  // 5. Most specific explicit role wins
+  // 5. Most specific role wins
   for (const level of levels) {
     if (permissions[level]) {
       return {

@@ -148,7 +148,7 @@ export const LayoutModals = ({
 }: LayoutModalsProps) => {
   const navigate = useNavigate();
   const deleteTableMutation = useDeleteTable();
-  const spaceForDelete = spaceForEdit ?? currentSpace;
+  const spaceForDelete = spaceForEdit;
 
   return (
     <>

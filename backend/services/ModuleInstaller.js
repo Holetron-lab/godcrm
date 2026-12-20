@@ -2002,6 +2002,10 @@ async function provisionBoundTables({ blueprint, spaceId, projectId, projectIds 
       const newColumns = new Set(
         planned.columns.filter((column) => column.target === '__new').map((column) => column.module_column)
       );
+      if (newColumns.size === 0) {
+        mapping[planned.key] = { table_id: live.id, name: live.name, created: false, columns: [], columns_added: [] };
+        continue;
+      }
       tableSpec = {
         ...spec,
         name: live.name,

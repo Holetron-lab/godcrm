@@ -119,8 +119,10 @@ function formatRoomName(roomId: string): string {
  */
 function getConfig(widget: Widget): VirtualOfficeConfig {
   const config = widget.config || {};
+  const url = config.workadventure_url;
   return {
-    workadventureUrl: (config.workadventure_url as string) || 'https://wa.hltrn.cc',
+    workadventureUrl: typeof url === 'string' && url && !/^https:\/\/wa\.hltrn\.cc\/?$/i.test(url)
+      ? url : 'https://office.godcrm.ai',
     refreshInterval: (config.refresh_interval as number) || 30000,
     showUserList: config.show_user_list !== false,
     showRoomList: config.show_room_list !== false,

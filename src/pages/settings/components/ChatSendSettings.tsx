@@ -1,11 +1,9 @@
 import { useChatSendShortcut, type ChatDevice } from '@/shared/hooks/useChatSendShortcut';
-import { useChatInputMode } from '@/shared/hooks/useChatInputMode';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 
 export function ChatSendSettings() {
   const { t } = useLanguage();
   const { preferences, setMode, error } = useChatSendShortcut();
-  const input = useChatInputMode();
   return (
     <fieldset className="space-y-3 md:col-span-2">
       <legend className="text-sm font-medium text-[var(--text-secondary)]">{t('settings.chatSend.title')}</legend>
@@ -28,18 +26,7 @@ export function ChatSendSettings() {
           </div>
         ))}
       </div>
-      <div className="space-y-2 text-sm text-[var(--text-secondary)]">
-        <label htmlFor="chat-input-mode" className="block">{t('settings.chatInput.title')}</label>
-        <select id="chat-input-mode" value={input.mode}
-          onChange={event => input.setMode(event.target.value === 'per-chat' ? 'per-chat' : 'shared')}
-          aria-describedby="chat-input-help"
-          className="w-full rounded-lg border border-[var(--border-primary)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary-500)]">
-          <option value="shared">{t('settings.chatInput.shared')}</option>
-          <option value="per-chat">{t('settings.chatInput.perChat')}</option>
-        </select>
-        <p id="chat-input-help" className="text-xs">{t('settings.chatInput.hint')}</p>
-      </div>
-      {(error || input.error) && <p role="alert" className="text-sm text-red-500">{t('settings.chatSend.saveError')}</p>}
+      {error && <p role="alert" className="text-sm text-red-500">{t('settings.chatSend.saveError')}</p>}
     </fieldset>
   );
 }

@@ -1,5 +1,5 @@
 import { useState, useEffect, type ReactNode, type RefObject } from 'react';
-import { Search, X, Filter, Plus, RefreshCw, Zap, Table2, Printer, Settings, Settings2, Replace } from 'lucide-react';
+import { Search, X, Plus, RefreshCw, Zap, Table2, Printer, Settings, Settings2, Replace } from 'lucide-react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { Input } from '@/shared/components/ui';
 import { cn } from '@/shared/utils/cn';
@@ -9,6 +9,7 @@ import type { PaginationInfo } from '../UniversalTable/UniversalTable';
 import { AutomationModal } from './AutomationModal';
 import { GoToRowInput } from './GoToRowInput';
 import { RowPositionBar } from './RowPositionBar';
+import { SearchColumnsFilter } from './SearchColumnsFilter';
 import { rowCountKey, useRelationOptions } from './utils';
 
 interface DateRange {
@@ -95,7 +96,6 @@ export const TableFilters = ({
   const navigate = useNavigate();
   const { tableId } = useParams<{ tableId: string }>();
   const [inputValue, setInputValue] = useState(searchQuery);
-  const [showColumnSelector, setShowColumnSelector] = useState(false);
   const [showAddFilter, setShowAddFilter] = useState(false);
   const [showAutomationModal, setShowAutomationModal] = useState(false);
   const [showEditColumnPicker, setShowEditColumnPicker] = useState(false);
@@ -173,14 +173,6 @@ export const TableFilters = ({
     clearDateFilter(columnId);
   };
 
-  const toggleSearchColumn = (columnId: string) => {
-    if (searchColumns.includes(columnId)) {
-      onSearchColumnsChange(searchColumns.filter(id => id !== columnId));
-    } else {
-      onSearchColumnsChange([...searchColumns, columnId]);
-    }
-  };
-
   const toggleSelectFilter = (columnId: string, optionValue: string) => {
     const currentFilters = selectFilters[columnId] || [];
     const newFilters = currentFilters.includes(optionValue)
@@ -222,9 +214,6 @@ export const TableFilters = ({
     ? t(rowCountKey(language, paginationInfo.totalRows), { count: paginationInfo.totalRows.toLocaleString(language) })
     : '';
 
-  const allColumnsActive =
-    searchColumns.length === 0 || searchColumns.length === searchableColumns.length;
-  const searchScopeBadge = allColumnsActive ? null : searchColumns.length;
   const addRowTitle = addRowText || t('tableToolbar.addRow') || 'Add row';
 
   return (
@@ -303,66 +292,8 @@ export const TableFilters = ({
           <Search className="w-4 h-4" />
         </button>
 
-        {/* Column Selector — icon with optional count badge */}
-        <div className="relative">
-          <button
-            onClick={() => setShowColumnSelector(!showColumnSelector)}
-            title={t('table.searchInColumns') || 'Search in columns'}
-            className={cn(
-              "relative p-1.5 rounded-md transition-colors",
-              searchScopeBadge !== null
-                ? "bg-[var(--color-primary-500)] text-white"
-                : "hover:bg-[var(--bg-tertiary)]"
-            )}
-          >
-            <Filter className="w-4 h-4" />
-            {searchScopeBadge !== null && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--color-primary-700)] text-white text-[10px] font-medium flex items-center justify-center leading-none">
-                {searchScopeBadge}
-              </span>
-            )}
-          </button>
-
-              {showColumnSelector && (
-                <div className="absolute top-full mt-2 left-0 z-50 min-w-[200px] rounded-xl border border-[var(--border-primary)] bg-[var(--bg-primary)] shadow-lg overflow-hidden">
-                  <div className="p-2 border-b border-[var(--border-primary)] bg-[var(--bg-secondary)]">
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">{t('table.searchInColumns')}</div>
-                  </div>
-                  <div className="max-h-[300px] overflow-y-auto p-2 space-y-1">
-                    <label className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-[var(--bg-secondary)] cursor-pointer transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={searchColumns.length === 0 || searchColumns.length === searchableColumns.length}
-                        onChange={() => {
-                          if (searchColumns.length === 0 || searchColumns.length === searchableColumns.length) {
-                            onSearchColumnsChange([]);
-                          } else {
-                            onSearchColumnsChange(searchableColumns.map(c => c.id));
-                          }
-                        }}
-                        className="rounded"
-                      />
-                      <span className="text-sm font-medium">{t('table.allColumns')}</span>
-                    </label>
-                    <div className="h-px bg-[var(--border-primary)] my-1" />
-                    {(searchableColumns.length > 0 ? searchableColumns : (columns || [])).map(column => (
-                      <label key={column.id} className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-[var(--bg-secondary)] cursor-pointer transition-colors">
-                        <input aria-label={column.displayName}
-                          type="checkbox"
-                          checked={searchColumns.length === 0 || searchColumns.includes(column.id)}
-                          onChange={() => toggleSearchColumn(column.id)}
-                          className="rounded"
-                        />
-                        <span className="text-sm flex items-center gap-1">
-                          <span className="flex-shrink-0 leading-none">{column.config?.appearance?.indicator?.value || '📋'}</span>
-                          <span className="leading-none">{column.displayName}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-        </div>
+        <SearchColumnsFilter columns={searchableColumns.length ? searchableColumns : columns}
+          selected={searchColumns} onChange={onSearchColumnsChange} />
 
         {/* Add Filter Button */}
         {availableFilterColumns.length > 0 && (

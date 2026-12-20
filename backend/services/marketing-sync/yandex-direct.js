@@ -12,6 +12,7 @@ const PAGE_SIZE = 100000;
 export const yandexDirectConfigSchema = z.object({
   provider: z.literal('yandex_direct'),
   account_login: z.string().regex(/^[A-Za-z0-9._@-]+$/).max(128).optional(),
+  connector_id: id.optional(),
   target_table_id: id,
   campaigns_table_id: id,
   diagnostics_table_id: id,
@@ -303,7 +304,7 @@ function diagnosticRows(slice, rows, accountKey, accountId, reference) {
 
 export async function loadYandexDirect(rawConfig, { spaceId, now = new Date() }) {
   const parsed = yandexDirectConfigSchema.parse(rawConfig);
-  const connector = await getSpaceConnector(spaceId, 'yandex');
+  const connector = await getSpaceConnector(spaceId, 'yandex', parsed.connector_id);
   if (!connector?.access_token || connector.status !== 'active') {
     throw new Error(`No active Yandex connector in space ${spaceId}`);
   }

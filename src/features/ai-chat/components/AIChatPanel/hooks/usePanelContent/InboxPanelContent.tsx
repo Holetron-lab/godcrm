@@ -489,6 +489,10 @@ export function InboxPanelContent(d: PanelContentDeps) {
             const avatarColor = chatColor(conv.settings);
             const totalMessages = (conv as any).participant_msg_counts?.reduce((sum: number, mc: any) => sum + mc.count, 0) || 0;
             const hasUnread = conv.unread_count > 0;
+            const workingNames = [...new Set((conv.active_agents || [])
+              .filter(agent => agent.status === 'running' || agent.status === 'processing')
+              .map(agent => agent.agent_name?.trim())
+              .filter((name): name is string => !!name))];
             const spaceName = conv.space_id != null
               ? conv.space_name || spaceNames.get(Number(conv.space_id)) || `#${conv.space_id}`
               : null;
@@ -578,6 +582,19 @@ export function InboxPanelContent(d: PanelContentDeps) {
                     <div className="flex items-center gap-1 text-[10px] text-blue-400/70 mt-0.5">
                       <Link2 className="w-2.5 h-2.5 flex-shrink-0" />
                       <span className="truncate">{conv.bound_table_icon || ''}{' '}{conv.bound_table_name ? `${conv.bound_table_name}: ` : ''}{conv.bound_row_title || `#${conv.bound_row_id}`}</span>
+                    </div>
+                  )}
+                  {workingNames.length > 0 && (
+                    <div className="text-[10px] text-green-700 dark:text-green-400 mt-0.5 truncate" title={workingNames.join(', ')}>
+                      {workingNames.map((name, index) => (
+                        <React.Fragment key={name}>
+                          {index > 0 && ', '}
+                          <span>
+                            <span aria-hidden="true" className="inline-block w-1.5 h-1.5 mr-1 rounded-full bg-current motion-safe:animate-pulse" />
+                            {name}<span className="sr-only"> {t('aiChat.ui.working')}</span>
+                          </span>
+                        </React.Fragment>
+                      ))}
                     </div>
                   )}
                   {/* Per-participant message counts */}

@@ -3,14 +3,11 @@
  * Centralized state management for all 47+ useState hooks from AIChatPanel
  */
 
-import { useChatInputMode } from '@/shared/hooks/useChatInputMode';
 import { useState, useEffect, useCallback, type SetStateAction } from 'react';
 import { ChatState, ChatActions, PanelTab, ChatPartner, TasksSourceConfig, FilesSourceConfig, FavoritesConfig, AttachTabId, PanelMode, AgentMode, SettingsTab, UserTypeFilter, SortOption, VoiceInputMode, AgentChat, MessageReaction, ReplyTo } from '../types';
 import { MentionUser } from '../../../components/MentionInput';
 import { BoundRow } from '../../../components/RowBindingV2';
 import { Participant } from '../../../components/ParticipantSelector';
-
-const EMPTY_DRAFT = { text: '', attachments: [] as File[], mentionedUsers: [] as MentionUser[], messageBoundRows: [] as BoundRow[], replyTo: null as ReplyTo | null };
 
 const DEFAULT_QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '💯', '🙏', '😍', '😮'];
 
@@ -196,50 +193,24 @@ export function useChatState(opts?: {
   const conversationId = chatPartner?.type === 'agent'
     ? opts?.pendingConversationId ?? opts?.currentConversationId ?? null : userConversationId;
   const partnerKey = chatPartner ? `${chatPartner.type}:${chatPartner.id}` : 'none';
-  const { mode: inputMode } = useChatInputMode();
-  const [sharedText, setSharedText] = useState('');
-  const [previousInputMode, setPreviousInputMode] = useState(inputMode);
-  const [drafts, setDrafts] = useState([{ conversationId, partnerKey, ...EMPTY_DRAFT }]);
-  let draftIndex = drafts.findIndex(draft => conversationId !== null
-    ? draft.conversationId === conversationId
-    : draft.conversationId === null && draft.partnerKey === partnerKey);
+  // The composer belongs to the panel, not its selected recipient.
+  const [inputValue, setInputValue] = useState('');
+  const [attachments, setAttachments] = useState<File[]>([]);
+  const [mentionedUsers, setMentionedUsers] = useState<MentionUser[]>([]);
+  const [messageBoundRows, setMessageBoundRows] = useState<BoundRow[]>([]);
 
-  // Allocate before commit: no frame may show another conversation's text.
-  if (draftIndex === -1) {
-    draftIndex = drafts.length;
-    setDrafts([...drafts, { conversationId, partnerKey, ...EMPTY_DRAFT }]);
-  }
-
-  const draft = drafts[draftIndex] ?? EMPTY_DRAFT;
-  // Keep existing per-chat drafts when changing modes; seed only an empty slot.
-  if (previousInputMode !== inputMode) {
-    setPreviousInputMode(inputMode);
-    if (inputMode === 'shared') {
-      if (!sharedText) setSharedText(draft.text);
-    } else if (!draft.text) setDrafts(previous => previous.map((item, index) =>
-      index === draftIndex ? { ...item, text: sharedText } : item));
-  }
-  const updateDraft = useCallback(<K extends keyof typeof EMPTY_DRAFT>(key: K, value: SetStateAction<(typeof EMPTY_DRAFT)[K]>) => {
-    setDrafts(previous => previous.map((item, index) => index === draftIndex
-      ? { ...item, [key]: typeof value === 'function' ? value(item[key]) : value }
-      : item));
-  }, [draftIndex]);
-  const setInputValue = useCallback((value: SetStateAction<string>) => {
-    if (inputMode === 'shared') setSharedText(value);
-    else updateDraft('text', value);
-  }, [inputMode, updateDraft]);
-  const setAttachments = useCallback((value: SetStateAction<File[]>) => updateDraft('attachments', value), [updateDraft]);
-  const setMentionedUsers = useCallback((value: SetStateAction<MentionUser[]>) => updateDraft('mentionedUsers', value), [updateDraft]);
-  const setMessageBoundRows = useCallback((value: SetStateAction<BoundRow[]>) => updateDraft('messageBoundRows', value), [updateDraft]);
-  const setReplyTo = useCallback((value: SetStateAction<ReplyTo | null>) => updateDraft('replyTo', value), [updateDraft]);
-  const { attachments, mentionedUsers, messageBoundRows, replyTo } = draft;
-  // Only creation can promote a draft. Navigation to an existing chat must not.
-  // Preserve the slot so pending sends/transcriptions still address their draft.
-  const bindDraftToConversation = useCallback((id: number) => {
-    setDrafts(previous => previous.map((draft, index) => index === draftIndex
-      ? { ...draft, conversationId: id } : draft));
-  }, [draftIndex]);
-  const inputValue = inputMode === 'shared' ? sharedText : draft.text;
+  // A reply is a server-side reference valid only inside its source conversation.
+  // Keep it while browsing, but never send that reference to another conversation.
+  const replyScope = `${partnerKey}:${conversationId}`;
+  const [replyDraft, setReplyDraft] = useState<{ scope: string; value: ReplyTo | null } | null>(null);
+  const replyTo = replyDraft?.scope === replyScope ? replyDraft.value : null;
+  const setReplyTo = useCallback((value: SetStateAction<ReplyTo | null>) => {
+    setReplyDraft(previous => {
+      if (value === null && previous?.scope !== replyScope) return previous;
+      const current = previous?.scope === replyScope ? previous.value : null;
+      return { scope: replyScope, value: typeof value === 'function' ? value(current) : value };
+    });
+  }, [replyScope]);
 
   // Mobile detection effect
   useEffect(() => {
@@ -408,5 +379,5 @@ export function useChatState(opts?: {
     setReplyTo
   };
 
-  return { state, actions, bindDraftToConversation };
+  return { state, actions };
 }

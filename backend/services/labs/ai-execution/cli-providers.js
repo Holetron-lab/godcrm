@@ -668,9 +668,10 @@ export async function executeCopilotCli(params) {
  * ~/.codex/auth.json) — NOT an api.openai.com key, so this path never touches
  * the vault's openai_api_key and never bills the platform account.
  *
- * Model: ChatGPT auth currently accepts `gpt-6-astra`, `gpt-6.1-sol`,
- * `gpt-6.1-terra`, and `gpt-6-luna`. Unrecognised ids are dropped rather than
- * forwarded so the CLI uses its configured default. CODEX_CLI_MODEL overrides.
+ * Model: picker-visible GPT-6.x Astra/Sol/Terra/Luna ids and GPT-5.6 Luna are
+ * accepted; the account-rejected GPT-6.2 Astra is deliberately excluded.
+ * Unrecognised ids are dropped rather than forwarded so the CLI uses its
+ * configured default. CODEX_CLI_MODEL overrides.
  *
  * Events: `codex exec --json` emits its own JSONL vocabulary (thread.started /
  * item.started / item.completed / turn.completed). This adapter TRANSLATES it
@@ -767,7 +768,7 @@ export async function executeCodexCli(params) {
     }
 
     const codexModel = process.env.CODEX_CLI_MODEL
-      || (model && /^(?:gpt-6-astra|gpt-6\.1-sol|gpt-6\.1-terra|gpt-6-luna)$/i.test(model) ? model : null);
+      || (model && /^(?:gpt-6\.3-astra|gpt-6\.2-sol|gpt-6-astra|gpt-6\.1-sol|gpt-6\.1-terra|gpt-6-sol|gpt-6-luna|gpt-5\.6-luna)$/i.test(model) ? model : null);
     if (codexModel) {
       args.push('-m', codexModel);
     }

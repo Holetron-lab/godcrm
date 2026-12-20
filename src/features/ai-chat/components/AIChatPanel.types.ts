@@ -15,6 +15,12 @@ export interface InboxConversation {
   agent_id?: number;
   agent_name?: string | null;
   agent_icon?: string | null;
+  /** Current presence, using the same status values as the messages API. */
+  active_agents?: Array<{
+    agent_user_id: number | null;
+    agent_name: string | null;
+    status: string;
+  }>;
   unread_count: number;
   updated_at: string;
   participants: Array<{

@@ -1,3 +1,5 @@
+import { MemoryRouter } from 'react-router-dom';
+import { FilesPanel } from '../FilesPanel';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -94,4 +96,28 @@ describe('file controls keyboard access', () => {
     expect(select).toHaveBeenCalledTimes(2);
     expect(choose.querySelector('button')).toBeNull();
   });
+});
+
+it('uses the current project for both upload paths and limits single-file drops', async () => {
+  const { container, rerender } = render(<FileUploader projectId={1} />);
+  rerender(<FileUploader projectId={2} multiple={false} />);
+  const first = new File(['a'], 'first.txt');
+  const second = new File(['b'], 'second.txt');
+  fireEvent.drop(screen.getByRole('button', { name: /выберите файлы/ }), { dataTransfer: { files: [first, second] } });
+  fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [second] } });
+  await waitFor(() => expect(filesApi.upload).toHaveBeenCalledTimes(2));
+  expect(filesApi.upload).toHaveBeenNthCalledWith(1, [first], expect.objectContaining({ projectId: 2 }));
+  expect(filesApi.upload).toHaveBeenNthCalledWith(2, [second], expect.objectContaining({ projectId: 2 }));
+});
+
+it('counts files beyond the first page and closes deletion when changing projects', async () => {
+  vi.mocked(filesApi.list).mockResolvedValue({ files: [file], pagination: { page: 1, limit: 100, total: 101, pages: 2 } });
+  const panel = (id: number) => <MemoryRouter><FilesPanel projectId={id} /></MemoryRouter>;
+  const { rerender } = render(panel(1));
+  expect(await screen.findByText('101')).toBeInTheDocument();
+  fireEvent.click(await screen.findByTitle('Удалить'));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  rerender(panel(2));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(filesApi.delete).not.toHaveBeenCalled();
 });

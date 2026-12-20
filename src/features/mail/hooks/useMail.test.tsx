@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/shared/utils/apiClient';
-import { useMailMessagesMulti, useUpdateMessage } from './useMail';
+import { useMailAutoSync, useMailMessagesMulti, useUpdateMessage } from './useMail';
 import { mailApi } from '../api/mailApi';
 import type { MailFolderId, MailMessage } from '../types';
 
@@ -102,5 +102,62 @@ describe('mail pagination', () => {
     await waitFor(() => expect(result.current.list.data[50].starred).toBe(true));
     act(() => rejectUpdate(new Error('offline')));
     await waitFor(() => expect(result.current.list.data[50].starred).not.toBe(true));
+  });
+});
+
+describe('mail concurrency', () => {
+  it('updates both reader flags without a mark-read GET and rolls back only the failed row', async () => {
+    const { client, wrapper } = setup();
+    const a = message(1), b = message(2);
+    const list = ['mail', 'messages', 11, 'inbox', 7];
+    const reader = ['mail', 'message', 11, b.id];
+    client.setQueryData(list, [a, b]);
+    client.setQueryData(reader, b);
+    let fail!: (error: Error) => void;
+    vi.spyOn(mailApi, 'update')
+      .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+      .mockResolvedValue({ ...b, read: true, starred: true });
+    const { result } = renderHook(() => useUpdateMessage(11), { wrapper });
+    act(() => result.current.mutate({ id: a.id, patch: { starred: true } }));
+    await waitFor(() => expect(client.getQueryData<MailMessage[]>(list)?.[0].starred).toBe(true));
+    await act(async () => {
+      await result.current.mutateAsync({ id: b.id, patch: { starred: true, is_read: true } });
+      fail(new Error('offline'));
+    });
+    const updated = { ...b, read: true, starred: true };
+    expect(client.getQueryData(reader)).toEqual(updated);
+    expect(client.getQueryData(list)).toEqual([a, updated]);
+  });
+
+  it('queues newly selected folders, serializes manual pulls and skips busy ticks', async () => {
+    vi.useFakeTimers();
+    try {
+      const { wrapper } = setup();
+      const finish: Array<() => void> = [];
+      const sync = vi.spyOn(mailApi, 'sync').mockImplementation((_, folder) =>
+        new Promise(resolve => finish.push(() => resolve({ folder, synced: 1 }))));
+      const { result, rerender } = renderHook((folders: string[]) => useMailAutoSync(11, 7, folders, 100),
+        { wrapper, initialProps: ['inbox'] });
+      const advance = (ms = 1) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await advance();
+      rerender(['sent']);
+      await advance();
+      expect(sync).toHaveBeenCalledTimes(1);
+      finish[0]();
+      await advance();
+      expect(sync).toHaveBeenLastCalledWith(11, 'sent', 7);
+      finish[1]();
+      await advance();
+      act(() => { result.current.mutate('inbox'); result.current.mutate('sent'); });
+      await advance(100);
+      expect(sync).toHaveBeenCalledTimes(3);
+      finish[2]();
+      await advance();
+      finish[3]();
+      await advance();
+      expect(sync.mock.calls.map(call => call[1])).toEqual(['inbox', 'sent', 'inbox', 'sent']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

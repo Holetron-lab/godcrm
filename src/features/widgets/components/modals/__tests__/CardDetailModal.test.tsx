@@ -1,9 +1,11 @@
+import { MemoryRouter } from 'react-router-dom';
+import { renderWithProviders } from '@/tests/renderWithProviders';
 // src/features/widgets/components/modals/__tests__/CardDetailModal.test.tsx
 // ADR-069 TASK-016: Tests for CardDetailModal component
 // Tests: rendering, field display, inline editing, file operations, close behavior
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { CardDetailModal } from '../CardDetailModal';
 import type { ColumnModel } from '@/features/tables/types/table.types';
 
@@ -123,7 +125,7 @@ describe('CardDetailModal', () => {
 
     it('should render select field with correct option', () => {
       render(<CardDetailModal {...defaultProps} />);
-      expect(screen.getByText('open')).toBeInTheDocument();
+      expect(screen.getByText('Open')).toBeInTheDocument();
     });
 
     it('should render checkbox field', () => {
@@ -168,7 +170,7 @@ describe('CardDetailModal', () => {
     it('should render status badge in header when groupByField is set', () => {
       render(<CardDetailModal {...defaultProps} groupByField="status" />);
       // Status badge rendered in header
-      const statusBadges = screen.getAllByText('open');
+      const statusBadges = screen.getAllByText('Open');
       expect(statusBadges.length).toBeGreaterThanOrEqual(1);
     });
   });
@@ -213,11 +215,11 @@ describe('CardDetailModal', () => {
       render(<CardDetailModal {...defaultProps} onSave={onSave} />);
 
       // Double-click on the status field value
-      const statusDisplay = screen.getByText('open');
+      const statusDisplay = screen.getByText('Open');
       fireEvent.doubleClick(statusDisplay);
 
       // A select element should appear for the select field, or an OK button
-      expect(screen.getByText('OK')).toBeInTheDocument();
+      expect(screen.getByText('Подтвердить')).toBeInTheDocument();
       expect(screen.getByText('Отмена')).toBeInTheDocument();
     });
 
@@ -226,7 +228,7 @@ describe('CardDetailModal', () => {
       render(<CardDetailModal {...defaultProps} onSave={onSave} />);
 
       // Double-click on the status field
-      const statusDisplay = screen.getByText('open');
+      const statusDisplay = screen.getByText('Open');
       fireEvent.doubleClick(statusDisplay);
 
       // Click cancel
@@ -241,11 +243,11 @@ describe('CardDetailModal', () => {
       render(<CardDetailModal {...defaultProps} onSave={onSave} />);
 
       // Double-click to edit
-      const statusDisplay = screen.getByText('open');
+      const statusDisplay = screen.getByText('Open');
       fireEvent.doubleClick(statusDisplay);
 
       // Click OK to save
-      fireEvent.click(screen.getByText('OK'));
+      fireEvent.click(screen.getByText('Подтвердить'));
 
       await waitFor(() => {
         expect(onSave).toHaveBeenCalledTimes(1);
@@ -265,7 +267,7 @@ describe('CardDetailModal', () => {
       if (descContainer) {
         fireEvent.doubleClick(descContainer);
         // Textarea should appear
-        expect(screen.getByText('OK')).toBeInTheDocument();
+        expect(screen.getByText('Подтвердить')).toBeInTheDocument();
       }
     });
 
@@ -327,7 +329,7 @@ describe('CardDetailModal', () => {
       );
 
       // Status should be visible
-      expect(screen.getByText('open')).toBeInTheDocument();
+      expect(screen.getByText('Open')).toBeInTheDocument();
       // Due Date label should NOT be visible
       expect(screen.queryByText('Due Date')).not.toBeInTheDocument();
     });
@@ -397,11 +399,11 @@ describe('CardDetailModal', () => {
 
   // ========== RELATION SELECT ==========
   describe('relation select', () => {
-    it('should render relation data from relationData map', () => {
+    it.each(['select', 'relation'] as const)('should render %s data from relationData map', (type) => {
       const relationColumn: ColumnModel = {
         id: '8',
         name: 'assignee',
-        type: 'select',
+        type,
         displayName: 'Assignee',
         orderIndex: 7, ...columnDefaults,
         config: { relation: { tableId: '100' } },
@@ -469,11 +471,11 @@ describe('CardDetailModal', () => {
       render(<CardDetailModal {...defaultProps} onSave={onSave} />);
 
       // Double-click to edit status
-      const statusDisplay = screen.getByText('open');
+      const statusDisplay = screen.getByText('Open');
       fireEvent.doubleClick(statusDisplay);
 
       // Click OK
-      fireEvent.click(screen.getByText('OK'));
+      fireEvent.click(screen.getByText('Подтвердить'));
 
       await waitFor(() => {
         expect(onSave).toHaveBeenCalled();
@@ -496,3 +498,7 @@ describe('CardDetailModal', () => {
     });
   });
 });
+
+function render(ui: React.ReactElement) {
+  return renderWithProviders(<MemoryRouter>{ui}</MemoryRouter>);
+}

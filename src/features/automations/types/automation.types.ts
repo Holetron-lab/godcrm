@@ -18,7 +18,8 @@ export type ActionType =
   | 'n8n'              // Запустить n8n workflow
   | 'api_sync'         // Синхронизация с API
   | 'ai_enrich'        // AI обогащение через Claude (Ticket #43305)
-  | 'formula';         // Вычислить формулу и записать в поле
+  | 'formula'          // Вычислить формулу и записать в поле
+  | 'marketing_sync';  // Синхронизация маркетинговой аналитики
 
 // Операторы условий
 export type ConditionOperator = 

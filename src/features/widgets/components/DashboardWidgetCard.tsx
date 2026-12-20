@@ -1,3 +1,4 @@
+import { QuickLinksWidget } from './presets/QuickLinksWidget';
 import { WidgetColumnVisibility } from '@/features/widgets/components/presets/WidgetColumnVisibility';
 import { useWidgetTableControls } from '@/features/widgets/hooks/useWidgetTableControls';
 import { WidgetTableLink } from '@/features/widgets/components/presets/WidgetTableLink';
@@ -325,6 +326,8 @@ export function DashboardWidgetCard({ widgetId, borderRadius = 12, isMobile = fa
     // Keep rendering persisted legacy preset names such as table_widget.
     const presetName: string | null = widget.preset_name;
     switch (presetName) {
+      case 'quick_links':
+        return <QuickLinksWidget {...props} />;
       case 'kanban_board': {
         // Get active status filters for the kanban group column
         const kanbanGroupColumnId = kanbanGroupColumn?.id;

@@ -81,6 +81,14 @@ describe('WorkAdventure Admin API - ADR-063', () => {
     await destroyAdapter();
   });
 
+  test('Join Office opens the office root and space maps use the same host', async () => {
+    const auth = `Bearer ${createToken(testUser)}`;
+    const sso = await request(app).get('/api/v3/wa/sso-url').set('Authorization', auth).expect(200);
+    expect(sso.body.data.url).toBe('https://office.godcrm.ai');
+    const room = await request(app).get(`/api/v3/wa/space-room/${spaceId}`).set('Authorization', auth).expect(200);
+    expect(room.body.data.roomUrl).toBe(`https://office.godcrm.ai/_/global/office.godcrm.ai/maps/space/${spaceId}/office.json`);
+  });
+
   // ============================================================
   // GET /api/v3/wa/map
   // ============================================================

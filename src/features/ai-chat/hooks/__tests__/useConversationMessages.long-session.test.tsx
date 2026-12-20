@@ -33,6 +33,7 @@ it.each(['running', 'processing', 'pending', 'paused', 'legacy'])(
         if (types[0] === 'agent_status') statusRefreshes++;
         return { data: { messages: types[0] === 'agent_status' ? [agentStatus] : [] } };
       }
+      if (!params.has('after')) return { data: { messages: [user], hasMore: false } };
       const after = Number(params.get('after'));
       if (finished && after === 103 && !types.includes('thinking')) idlePoll = true;
       return { data: {

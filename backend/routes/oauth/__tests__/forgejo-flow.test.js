@@ -4,7 +4,7 @@ import express from 'express';
 import request from 'supertest';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
-import { createPublicKey } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 
 vi.mock('fs', async (original) => {
   const fs = await original();
@@ -67,6 +67,32 @@ test('confidential form exchange preserves state, nonce and issuer; code is sing
     iss: 'https://id.godcrm.ai', aud: 'forgejo', sub: '7', nonce: 'NONCE+123',
   });
   await exchange(code).expect(400);
+});
+
+test('office checks the exact callback, Basic secret and S256 before returning matching subjects', async () => {
+  const client_id = 'workadventure-office';
+  const redirect_uri = 'https://office.godcrm.ai/openid-callback';
+  const variant = 'https://office.godcrm.ai//openid-callback';
+  dbGet.mockImplementation(async (sql) => sql.includes('oidc_clients')
+    ? { ...client, client_id, redirect_uris: JSON.stringify([redirect_uri]),
+      secret_ref: 'oidc_workadventure_office_client_secret', token_endpoint_auth_method: 'client_secret_basic' }
+    : { id: 7, name: 'Office', email: 'office@example.test' });
+  await authorize({ client_id, redirect_uri: 'https://wa.hltrn.cc/openid-callback' }).expect(400);
+  await authorize({ client_id, redirect_uri: variant }).expect(400);
+  const verifier = 'x'.repeat(43);
+  const auth = await authorize({ client_id, redirect_uri, code_challenge_method: 'S256',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url') }).expect(302);
+  const code = new URL(auth.headers.location).searchParams.get('code');
+  const redeem = (overrides = {}, secret = 'vault-secret') => request(app).post('/oauth/token')
+    .auth(client_id, secret).type('form').send({ grant_type: 'authorization_code', code,
+      redirect_uri, code_verifier: verifier, ...overrides });
+  await redeem({}, 'wrong').expect(401);
+  await redeem({ code_verifier: 'y'.repeat(43) }).expect(400);
+  await redeem({ redirect_uri: variant }).expect(400);
+  const { body } = await redeem().expect(200);
+  const info = await request(app).get('/oauth/userinfo').auth(body.access_token, { type: 'bearer' }).expect(200);
+  expect(info.body.sub).toBe('7');
+  expect(jwt.decode(body.id_token)).toMatchObject({ sub: info.body.sub, aud: client_id, nonce: 'NONCE+123' });
 });
 
 test('legacy client without nonce still receives a valid token without nonce', async () => {

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { apiClient } from '@/shared/utils/apiClient';
 
 export interface Automation {
@@ -8,7 +9,7 @@ export interface Automation {
   is_active: boolean;
   trigger_type: 'row_create' | 'row_update' | 'row_delete' | 'button_click' | 'schedule';
   trigger_config: Record<string, unknown>;
-  action_type: 'webhook' | 'api_sync' | 'update_field' | 'create_row' | 'delete_row' | 'notification' | 'n8n';
+  action_type: 'webhook' | 'api_sync' | 'update_field' | 'create_row' | 'delete_row' | 'notification' | 'n8n' | 'marketing_sync';
   action_config: Record<string, unknown>;
   conditions?: Record<string, unknown>;
   created_at: string;
@@ -56,7 +57,21 @@ const unwrap = async <T>(promise: Promise<{ data: T }>) => {
   return response.data;
 };
 
+const connectorOptions = z.array(z.object({
+  id: z.number().int().positive(),
+  display_name: z.string(),
+  account_label: z.string().nullish(),
+  actions: z.array(z.object({ provider: z.string(), ru: z.string(), en: z.string() })),
+}));
+
+export type ConnectorOptions = z.infer<typeof connectorOptions>;
+
 export const automationsApi = {
+  getConnectorActions: async (tableId: number) => {
+    const response = await apiClient.get<{ data: unknown }>(`/automations/table/${tableId}/connector-actions`);
+    return connectorOptions.parse(response.data);
+  },
+
   // Get automations for a table
   getByTable: async (tableId: number): Promise<Automation[]> => {
     const response = await apiClient.get<{ success: boolean; data: Automation[] }>(
@@ -81,8 +96,7 @@ export const automationsApi = {
 
   // Create automation
   create: async (data: CreateAutomationPayload): Promise<Automation> => {
-    const response = await apiClient.post<{ success: boolean; data: Automation }>('/v3/automations', data);
-    return response.data;
+    return apiClient.post<Automation>('/automations', data);
   },
 
   // Update automation

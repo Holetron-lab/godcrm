@@ -60,19 +60,22 @@ const AGENTS_TABLE_ID = 1784;
  */
 export async function queryActiveInflight(conversationId) {
   if (conversationId == null) return [];
-  if (!isPostgres()) {
-    // PG-only feature; non-PG environments fall back to empty (caller has
-    // legacy agent_jobs path for that case).
-    return [];
-  }
+  const grouped = await queryActiveInflightBatch([conversationId]);
+  return grouped.get(Number(conversationId)) || [];
+}
 
-  const id = conversationId;
+export async function queryActiveInflightBatch(conversationIds) {
+  const ids = [...new Set((Array.isArray(conversationIds) ? conversationIds : [])
+    .map(Number)
+    .filter(id => Number.isSafeInteger(id) && id > 0))];
+  const grouped = new Map(ids.map(id => [id, []]));
+  if (ids.length === 0 || !isPostgres()) return grouped;
 
-  // One round-trip via UNION ALL — Postgres handles the anti-join inside.
   const rows = await dbAll(
     `
     WITH inflight_raw AS (
-      SELECT ifr.id            AS inflight_id,
+      SELECT ifr.conversation_id AS conversation_id,
+             ifr.id            AS inflight_id,
              ifr.agent_slug    AS agent_slug,
              ifr.status        AS status,
              ifr.reason        AS reason,
@@ -87,16 +90,17 @@ export async function queryActiveInflight(conversationId) {
         LEFT JOIN table_rows tr
           ON tr.table_id = ?
          AND tr.data->>'agent_slug' = ifr.agent_slug
-       WHERE ifr.conversation_id = ?
+       WHERE ifr.conversation_id = ANY(?::bigint[])
          AND ifr.status IN ('running','paused')
     ),
     inflight_slugs AS (
-      SELECT DISTINCT agent_row_id
+      SELECT DISTINCT conversation_id, agent_row_id
         FROM inflight_raw
        WHERE agent_row_id IS NOT NULL
     ),
     jobs_filtered AS (
-      SELECT aj.id              AS db_id,
+      SELECT aj.conversation_id AS conversation_id,
+             aj.id              AS db_id,
              aj.job_id           AS job_id,
              aj.agent_row_id     AS agent_row_id,
              aj.agent_user_id    AS agent_user_id,
@@ -111,12 +115,17 @@ export async function queryActiveInflight(conversationId) {
                  AND m.content_type    = 'agent_status'
                  AND m.metadata->>'job_db_id' = aj.id::text) AS last_status_message_id
         FROM agent_jobs aj
-       WHERE aj.conversation_id = ?
+       WHERE aj.conversation_id = ANY(?::bigint[])
          AND aj.status IN ('pending','processing')
          AND (aj.agent_row_id IS NULL
-              OR aj.agent_row_id NOT IN (SELECT agent_row_id FROM inflight_slugs))
+              OR NOT EXISTS (
+                SELECT 1 FROM inflight_slugs active
+                 WHERE active.conversation_id = aj.conversation_id
+                   AND active.agent_row_id = aj.agent_row_id
+              ))
     )
-    SELECT 'inflight'::text  AS source,
+    SELECT conversation_id,
+           'inflight'::text  AS source,
            NULL::int          AS job_db_id,
            NULL::uuid         AS job_id,
            agent_row_id,
@@ -132,7 +141,8 @@ export async function queryActiveInflight(conversationId) {
            CASE WHEN status = 'paused' THEN updated_at ELSE NULL END AS paused_at
       FROM inflight_raw
     UNION ALL
-    SELECT 'jobs'::text       AS source,
+    SELECT conversation_id,
+           'jobs'::text       AS source,
            db_id              AS job_db_id,
            job_id,
            agent_row_id,
@@ -149,23 +159,28 @@ export async function queryActiveInflight(conversationId) {
       FROM jobs_filtered
      ORDER BY started_at ASC NULLS LAST
     `,
-    [AGENTS_TABLE_ID, id, id]
+    [AGENTS_TABLE_ID, ids, ids]
   );
 
-  return (rows || []).map((r) => ({
-    source: r.source,
-    job_db_id: r.job_db_id ?? null,
-    job_id: r.job_id ?? null,
-    agent_row_id: r.agent_row_id ?? null,
-    agent_user_id: r.agent_user_id ?? null,
-    agent_name: r.agent_name ?? null,
-    agent_slug: r.agent_slug ?? null,
-    status: r.status,
-    started_at: r.started_at,
-    invocation_type: r.invocation_type || null,
-    last_status_message_id: r.last_status_message_id ?? null,
-    reason: r.reason ?? null,
-    resume_at: r.resume_at ?? null,
-    paused_at: r.paused_at ?? null,
-  }));
+  for (const r of rows || []) {
+    const agents = grouped.get(Number(r.conversation_id));
+    if (!agents) continue;
+    agents.push({
+      source: r.source,
+      job_db_id: r.job_db_id ?? null,
+      job_id: r.job_id ?? null,
+      agent_row_id: r.agent_row_id ?? null,
+      agent_user_id: r.agent_user_id ?? null,
+      agent_name: r.agent_name ?? null,
+      agent_slug: r.agent_slug ?? null,
+      status: r.status,
+      started_at: r.started_at,
+      invocation_type: r.invocation_type || null,
+      last_status_message_id: r.last_status_message_id ?? null,
+      reason: r.reason ?? null,
+      resume_at: r.resume_at ?? null,
+      paused_at: r.paused_at ?? null,
+    });
+  }
+  return grouped;
 }

@@ -65,7 +65,7 @@ export const useSpacesStore = create<SpacesState>()(
       // Bulk operations
       addSpace: (space) => {
         set(state => ({
-          spaces: [...state.spaces, space]
+          spaces: state.spaces.some(s => s.id === space.id) ? state.spaces : [...state.spaces, space]
         }));
       },
       

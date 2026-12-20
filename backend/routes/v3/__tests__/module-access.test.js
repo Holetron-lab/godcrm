@@ -4,6 +4,7 @@ import request from 'supertest';
 import { dbGet, dbRun, resetAdapter, destroyAdapter } from '../../../database/connection.js';
 import { createEphemeralWorkspace, fixtureToken } from '../../../tests/helpers/workspace-fixture.js';
 import { createModule, getModulesBySpace } from '../../../services/ModuleService.js';
+import { getDefaultModuleBlueprints } from '../../../services/module-blueprint/defaultBlueprints.js';
 import widgetRoutes from '../widgets.js';
 import installRoutes from '../module-install.js';
 
@@ -143,6 +144,17 @@ describe('ADR-207 W1.4 module visibility', () => {
 });
 
 describe('ADR-207 standalone application navigation', () => {
+  it('returns the installation space when opening Mail without a dashboard', async () => {
+    const mail = getDefaultModuleBlueprints().find((blueprint) => blueprint.key === 'preset_mail');
+    const installed = await installAs(ws.userId, mail, false);
+    expect(installed.status).toBe(200);
+
+    const widgetId = installed.body.data.widgets[0].widget_id;
+    const response = await request(app).get(`/api/v3/widgets/${widgetId}`);
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ preset_name: 'mail', dashboard_id: null, space_id: ws.spaceId });
+  });
+
   it('lists an installed app in its target project and not in a sibling project', async () => {
     const blueprint = {
       key: 'standalone-app', version: '2.0.0', schema: 2,

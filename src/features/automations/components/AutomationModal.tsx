@@ -1,3 +1,4 @@
+import { tableToolbar } from '@/shared/i18n/modules/tableToolbar';
 import { useId, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useProjectTables } from '@/features/projects/hooks/useProjectTables';
@@ -5,6 +6,7 @@ import { useSpacesQuery } from '@/features/spaces/hooks/useSpacesQuery';
 import { useProjectStore } from '@/features/projects/store/projectStore';
 import type { AutomationModel, TriggerType, ActionType } from '../types/automation.types';
 import { TRIGGER_LABELS, ACTION_LABELS } from './automationConstants';
+import { useConnectorActions, MarketingSyncFields, buildMarketingSyncConfig, createMarketingSyncConfig, isMarketingSyncConfigValid } from './MarketingSyncFields';
 
 interface AutomationModalProps {
   automation?: AutomationModel | null;
@@ -73,6 +75,10 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
   const formulaConfig = automation?.actionConfig as { column_id?: string; formula?: string } | undefined;
   const [formulaColumn, setFormulaColumn] = useState(formulaConfig?.column_id || '');
   const [formulaExpr, setFormulaExpr] = useState(formulaConfig?.formula || '');
+  const connectors = useConnectorActions(actionType === 'marketing_sync' ? Number(selectedTableId) : 0);
+  const [marketingConfig, setMarketingConfig] = useState(() => createMarketingSyncConfig(
+    automation?.actionType === 'marketing_sync' ? automation.actionConfig as Record<string, unknown> : {}
+  ));
 
   // Schedule / row_update config
   const triggerConfig = automation?.triggerConfig ?? defaults?.triggerConfig;
@@ -101,11 +107,17 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
       }
     } else if (actionType === 'formula') {
       finalActionConfig = { column_id: formulaColumn.trim(), formula: formulaExpr.trim() };
+    } else if (actionType === 'marketing_sync') {
+      finalActionConfig = buildMarketingSyncConfig(marketingConfig, Number(selectedTableId));
     }
 
     let finalTriggerConfig: Record<string, unknown> = {};
     if (triggerType === 'schedule') {
-      finalTriggerConfig = { cron: scheduleCron };
+      finalTriggerConfig = {
+        ...(triggerConfig as Record<string, unknown> | undefined),
+        cron: scheduleCron,
+        ...(actionType === 'marketing_sync' ? { timezone: 'Europe/Moscow' } : {}),
+      };
     } else if (triggerType === 'row_update') {
       // Keep keys the engine reads but this form has no UI for (e.g. `equals`),
       // so editing an existing automation doesn't silently strip them.
@@ -235,6 +247,7 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
               <select
                 id={`${fieldId}-trigger`}
                 value={triggerType}
+                disabled={actionType === 'marketing_sync'}
                 onChange={(e) => setTriggerType(e.target.value as TriggerType)}
                 className="w-full bg-[var(--bg-tertiary)] border border-[var(--border-primary)] rounded-lg px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-primary-500/50"
               >
@@ -247,10 +260,15 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
             </div>
 
             <div>
-              <label className="block text-sm text-[var(--text-secondary)] mb-1">{t('Действие (что делать)', 'Action (what to do)')}</label>
+              <label htmlFor={`${fieldId}-action`} className="block text-sm text-[var(--text-secondary)] mb-1">{tableToolbar[language === 'ru' ? 'ru' : 'en'].automationActionLabel}</label>
               <select
+                id={`${fieldId}-action`}
                 value={actionType}
-                onChange={(e) => setActionType(e.target.value as ActionType)}
+                onChange={(e) => {
+                  const value = e.target.value as ActionType;
+                  setActionType(value);
+                  if (value === 'marketing_sync') setTriggerType('schedule');
+                }}
                 className="w-full bg-[var(--bg-tertiary)] border border-[var(--border-primary)] rounded-lg px-3 py-2 text-[var(--text-primary)] focus:outline-none focus:border-primary-500/50"
               >
                 {Object.entries(ACTION_LABELS).map(([value, label]) => (
@@ -260,6 +278,10 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
                 ))}
               </select>
             </div>
+
+            {actionType === 'marketing_sync' && (
+              <MarketingSyncFields connectors={connectors} config={marketingConfig} onChange={setMarketingConfig} language={language} />
+            )}
 
             {actionType === 'webhook' && (
               <div className="space-y-3 p-3 bg-[var(--bg-tertiary)] rounded-lg">
@@ -403,10 +425,11 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
             {triggerType === 'schedule' && (
               <div className="space-y-3 p-3 bg-[var(--bg-tertiary)] rounded-lg">
                 <div>
-                  <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                  <label htmlFor={`${fieldId}-cron`} className="block text-sm text-[var(--text-secondary)] mb-1">
                     {t('Расписание (Cron)', 'Schedule (Cron)')}
                   </label>
                   <input
+                    id={`${fieldId}-cron`}
                     type="text"
                     value={scheduleCron}
                     onChange={(e) => setScheduleCron(e.target.value)}
@@ -433,7 +456,7 @@ export function AutomationModal({ automation, defaults, tableId: initialTableId,
             </button>
             <button
               onClick={handleSave}
-              disabled={!name.trim() || !selectedTableId}
+              disabled={!name.trim() || !selectedTableId || (actionType === 'marketing_sync' && !isMarketingSyncConfigValid(marketingConfig, connectors))}
               className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
             >
               {automation ? t('Сохранить', 'Save') : t('Создать', 'Create')}

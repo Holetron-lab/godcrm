@@ -1,3 +1,4 @@
+import { tableToolbar } from '@/shared/i18n/modules/tableToolbar';
 import React from 'react';
 import {
   Plus,
@@ -42,6 +43,7 @@ export const ACTION_LABELS: Record<ActionType, { ru: string; en: string }> = {
   api_sync: { ru: 'Синхронизация с API', en: 'API Sync' },
   ai_enrich: { ru: 'AI обогащение', en: 'AI Enrich' },
   formula: { ru: 'Формула', en: 'Formula' },
+  marketing_sync: { ru: tableToolbar.ru.connectorAction.title, en: tableToolbar.en.connectorAction.title },
 };
 
 export const ACTION_ICONS: Record<ActionType, React.ElementType> = {
@@ -54,4 +56,5 @@ export const ACTION_ICONS: Record<ActionType, React.ElementType> = {
   api_sync: RefreshCcw,
   ai_enrich: Sparkles,
   formula: Calculator,
+  marketing_sync: RefreshCcw,
 };

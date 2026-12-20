@@ -91,3 +91,19 @@ it.each([true, false])('forwards audio through the agent send path (optimistic: 
   else expect(p.sendMessage.mock.calls[0][7]).toEqual([audio]);
   expect(filesApi.upload).not.toHaveBeenCalled();
 });
+
+it('sends the shared draft and a pin selected for forwarding to the newly active chat', async () => {
+  const shared = {
+    ...params(), attachments: [], inputValue: 'shared draft',
+    forwardMessages: [{ id: '12', role: 'user' as const, content: 'selected pin', timestamp: new Date(), pinned_at: '2026-01-01' }],
+  };
+  const { result, rerender } = renderHook((id: number) => useEventHandlers({
+    ...shared, userConversationId: id, chatPartner: { ...shared.chatPartner, id },
+  }), { initialProps: 44, wrapper: LanguageProvider });
+  rerender(45);
+  expect(shared.setInputValue).not.toHaveBeenCalled();
+  await act(() => result.current.handleSubmit());
+  expect(shared.sendUserMessageMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+    conversationId: 45, content: expect.stringMatching(/selected pin[\s\S]*shared draft/),
+  }));
+});

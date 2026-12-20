@@ -17,6 +17,7 @@ import {
 // ADR-0068 WP-B — bound_table_id sentinel + comment-thread child resolver.
 // Single source of truth lives in backend/services/chat/rowAttachment.js.
 import { BOUND_TABLE_ID_CONVERSATIONS, getCommentThreadChildId } from '../../../services/chat/rowAttachment.js';
+import { queryActiveInflightBatch } from '../../../services/inflight/queryActive.js';
 
 import { findBddRow, getBddTableId, resolveDocumentSpaceId } from '../../../services/bdd/tableResolver.js';
 
@@ -486,6 +487,7 @@ export default function registerConversationCrudRoutes(router) {
       const convIds = conversations.map(c => c.id);
       let allParticipants = [];
       let allUnreads = [];
+      let activeAgentsByConv = new Map();
 
       if (convIds.length > 0) {
         const idList = convIds.join(',');
@@ -505,6 +507,7 @@ export default function registerConversationCrudRoutes(router) {
            GROUP BY m.conversation_id`,
           [userId]
         );
+        activeAgentsByConv = await queryActiveInflightBatch(convIds);
       }
 
       // Batch load per-participant message counts
@@ -570,7 +573,8 @@ export default function registerConversationCrudRoutes(router) {
           return enrichedMap[rowId] || sa;
         });
         const participant_msg_counts = msgCountsByConv[conv.id] || [];
-        return { ...conv, participants, unread_count, participant_msg_counts, sub_agents: enrichedSubAgents };
+        const active_agents = activeAgentsByConv.get(Number(conv.id)) || [];
+        return { ...conv, participants, unread_count, participant_msg_counts, sub_agents: enrichedSubAgents, active_agents };
       });
 
       return success(res, {

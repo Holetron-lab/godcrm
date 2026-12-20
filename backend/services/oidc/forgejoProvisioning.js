@@ -6,10 +6,8 @@ import { withTransactionAsync } from '../../database/connection.js';
 import { ISSUER } from '../../config/oidc.config.js';
 import vault from '../secrets/SecretsVault.js';
 
-const CLIENT = {
-  client_id: 'forgejo', name: 'Forgejo GOD CRM', client_secret: null,
-  secret_ref: 'oidc_forgejo_client_secret', token_endpoint_auth_method: 'client_secret_post',
-  redirect_uris: '["https://godcrm.ai/git/user/oauth2/GOD%20CRM/callback"]',
+const confidential = {
+  client_secret: null,
   allowed_scopes: '["openid","profile","email"]', login_tier: 'oidc',
   space_id: null, assistant_id: null, default_conversation: null,
 };
@@ -25,8 +23,24 @@ const columns = {
   audit_log: { user_id: 'integer', action: 'text', entity_type: 'text', entity_id: 'text', details: 'text' },
 };
 
+export function changeForgejoClient(raw) {
+  return changeFixedClient(raw, {
+    ...confidential, client_id: 'forgejo', name: 'Forgejo GOD CRM',
+    secret_ref: 'oidc_forgejo_client_secret', token_endpoint_auth_method: 'client_secret_post',
+    redirect_uris: '["https://godcrm.ai/git/user/oauth2/GOD%20CRM/callback"]',
+  });
+}
+
+export function changeOfficeClient(raw) {
+  return changeFixedClient(raw, {
+    ...confidential, client_id: 'workadventure-office', name: 'WorkAdventure Office',
+    secret_ref: 'oidc_workadventure_office_client_secret', token_endpoint_auth_method: 'client_secret_basic',
+    redirect_uris: '["https://office.godcrm.ai/openid-callback"]',
+  });
+}
+
 /** Owner-only, fixed-client provisioning. Registry, vault and audit commit together. */
-export async function changeForgejoClient(raw) {
+async function changeFixedClient(raw, CLIENT) {
   const { action, actor } = input.parse(raw);
   if (ISSUER !== 'https://id.godcrm.ai' || !Object.values(networkInterfaces()).flat()
     .some((entry) => entry?.address === '<PROD_IP>')) throw new Error('WRONG_MASTER');
@@ -36,8 +50,9 @@ export async function changeForgejoClient(raw) {
     if (target.database !== 'godcrm_prod' || !['127.0.0.1/32', '::1/128', '<PROD_IP>/32'].includes(target.address)) {
       throw new Error('WRONG_DATABASE');
     }
+    await trx.run("SET LOCAL lock_timeout = '3s'");
     // Identity check against the current owner, never a caller-supplied role.
-    const owner = await trx.get('SELECT owner_id FROM public.spaces WHERE id = $1', [11]);
+    const owner = await trx.get('SELECT owner_id FROM public.spaces WHERE id = $1 FOR SHARE', [11]);
     if (owner?.owner_id !== actor) throw new Error('OWNER_REQUIRED');
 
     const schema = await trx.all(`SELECT table_name, column_name, data_type, is_nullable, column_default
@@ -55,7 +70,6 @@ export async function changeForgejoClient(raw) {
     if (schema.some((col) => col.table_name === 'oidc_clients'
       && Object.hasOwn(CLIENT, col.column_name) && CLIENT[col.column_name] === null
       && col.is_nullable !== 'YES')) throw new Error('SCHEMA_MISMATCH');
-    await trx.run("SET LOCAL lock_timeout = '3s'");
     // Migration 078 has no UNIQUE(client_id). Serialize even non-API SQL writers.
     await trx.run('LOCK TABLE public.oidc_clients, public._secrets IN SHARE ROW EXCLUSIVE MODE');
     const rows = await trx.all('SELECT * FROM public.oidc_clients WHERE client_id = $1 OR secret_ref = $2',
@@ -110,7 +124,7 @@ export async function changeForgejoClient(raw) {
         [active, current.id, CLIENT.client_id]);
     }
     await trx.run(`INSERT INTO public.audit_log (user_id, action, entity_type, entity_id, details)
-      VALUES ($1, $2, $3, $4, $5)`, [actor, `oidc.forgejo.${action}`, 'oidc_client', CLIENT.client_id,
+      VALUES ($1, $2, $3, $4, $5)`, [actor, `oidc.${CLIENT.client_id}.${action}`, 'oidc_client', CLIENT.client_id,
       JSON.stringify({ changed, before: current?.is_active ?? null, after: active, backup })]);
     return { client_id: CLIENT.client_id, is_active: active, secret_ref: CLIENT.secret_ref, changed, backup };
   });

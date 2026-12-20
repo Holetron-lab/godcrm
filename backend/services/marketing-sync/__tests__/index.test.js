@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   dbRun: vi.fn(),
   load: vi.fn(),
   loadDirect: vi.fn(),
+  loadWebmaster: vi.fn(),
   assertTableInSpace: vi.fn(),
   upsertRowsByKey: vi.fn(),
 }));
@@ -17,6 +18,10 @@ vi.mock('../yandex-metrika.js', async original => ({
 vi.mock('../yandex-direct.js', async original => ({
   ...await original(),
   loadYandexDirect: mocks.loadDirect,
+}));
+vi.mock('../yandex-webmaster.js', async original => ({
+  ...await original(),
+  loadYandexWebmaster: mocks.loadWebmaster,
 }));
 vi.mock('../upsert.js', () => ({
   assertTableInSpace: mocks.assertTableInSpace,
@@ -112,5 +117,54 @@ describe('executeMarketingSync', () => {
     expect(JSON.parse(update[1][0])).toMatchObject({
       status: 'error', rows_received: 2, rows_written: 1, error_message: 'daily write failed',
     });
+  });
+
+  it('routes Webmaster history and keyword summaries with their respective keys', async () => {
+    const webmasterConfig = {
+      provider: 'yandex_webmaster',
+      host_id: 'https:sixtynine.ru:443',
+      property_url: 'https://sixtynine.ru',
+      target_table_id: 101569,
+      history_table_id: 101503,
+      sync_log_table_id: 101507,
+      check_wave: '1 · Первый замер',
+    };
+    mocks.loadWebmaster.mockResolvedValue({
+      batches: [
+        { tableId: 101503, rows: [{ row_key: 'webmaster-day' }] },
+        { tableId: 101569, rows: [{ query: 'sixtynine', ya_demand: 9 }], keyField: 'query' },
+      ],
+      rowsReceived: 2,
+      period: { date1: '2026-11-30', date2: '2026-12-06' },
+      sourceReference: 'webmaster fixture',
+    });
+    mocks.upsertRowsByKey
+      .mockResolvedValueOnce({ created: 2, updated: 0, unchanged: 0, rowIds: [1, 2] })
+      .mockResolvedValueOnce({ created: 0, updated: 1, unchanged: 0, rowIds: [3] });
+
+    const result = await executeMarketingSync(webmasterConfig, context);
+
+    expect(result).toMatchObject({ success: true, provider: 'yandex_webmaster', rows_written: 3 });
+    expect(mocks.assertTableInSpace).toHaveBeenCalledWith(101503, 7820);
+    expect(mocks.upsertRowsByKey).toHaveBeenNthCalledWith(2, {
+      spaceId: 7820, tableId: 101569, rows: [{ query: 'sixtynine', ya_demand: 9 }], keyField: 'query',
+    });
+    const insert = mocks.dbRun.mock.calls.find(([sql]) => sql.startsWith('INSERT'));
+    expect(JSON.parse(insert[1][2])).toMatchObject({ source: 'Yandex Webmaster https:sixtynine.ru:443' });
+    const update = mocks.dbRun.mock.calls.find(([sql]) => sql.startsWith('UPDATE table_rows'));
+    expect(JSON.parse(update[1][0])).toMatchObject({
+      period_start: '2026-11-30', period_end: '2026-12-06', source_reference: 'webmaster fixture',
+    });
+  });
+
+  it('does not touch keyword summaries when Webmaster upstream fails', async () => {
+    mocks.loadWebmaster.mockRejectedValue(new Error('Yandex Webmaster HTTP 429'));
+    const result = await executeMarketingSync({
+      provider: 'yandex_webmaster', host_id: 'https:sixtynine.ru:443', property_url: 'https://sixtynine.ru',
+      target_table_id: 101569, history_table_id: 101503, sync_log_table_id: 101507,
+    }, context);
+
+    expect(result).toMatchObject({ success: false, error: 'Yandex Webmaster HTTP 429' });
+    expect(mocks.upsertRowsByKey).not.toHaveBeenCalled();
   });
 });

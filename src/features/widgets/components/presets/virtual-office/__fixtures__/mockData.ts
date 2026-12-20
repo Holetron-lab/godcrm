@@ -205,7 +205,7 @@ export const mockDisconnectedState = {
 // ============================================================================
 
 export const mockWidgetConfig: VirtualOfficeConfig = {
-  workadventureUrl: 'https://wa.hltrn.cc',
+  workadventureUrl: 'https://office.godcrm.ai',
   refreshInterval: 30000, // 30 seconds
   showUserList: true,
   showRoomList: true,
@@ -213,7 +213,7 @@ export const mockWidgetConfig: VirtualOfficeConfig = {
 };
 
 export const mockMinimalConfig: VirtualOfficeConfig = {
-  workadventureUrl: 'https://wa.hltrn.cc',
+  workadventureUrl: 'https://office.godcrm.ai',
   refreshInterval: 60000,
   showUserList: false,
   showRoomList: false,
@@ -221,7 +221,7 @@ export const mockMinimalConfig: VirtualOfficeConfig = {
 };
 
 export const mockIframeConfig: VirtualOfficeConfig = {
-  workadventureUrl: 'https://wa.hltrn.cc',
+  workadventureUrl: 'https://office.godcrm.ai',
   refreshInterval: 30000,
   showUserList: true,
   showRoomList: true,
@@ -247,7 +247,7 @@ export const mockVirtualOfficeWidget: Widget = {
   description: 'WorkAdventure virtual office status',
   icon: '🏢',
   config: {
-    workadventure_url: 'https://wa.hltrn.cc',
+    workadventure_url: 'https://office.godcrm.ai',
     refresh_interval: 30000,
     show_user_list: true,
     show_room_list: true,

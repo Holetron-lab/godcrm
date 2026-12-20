@@ -15,6 +15,11 @@ const yandex = {
   scopes_choices: [],
   client_env: { id: 'YANDEX_CLIENT_ID', secret: 'YANDEX_CLIENT_SECRET' },
   fields: [],
+  automation_actions: [
+    { provider: 'yandex_webmaster', ru: 'Вебмастер · поисковая статистика', en: 'Webmaster · search analytics' },
+    { provider: 'yandex_metrika', ru: 'Метрика · посещаемость', en: 'Metrika · traffic' },
+    { provider: 'yandex_direct', ru: 'Директ · статистика рекламы', en: 'Direct · ad reports' },
+  ],
   refresh_supported: true,
 
   buildAuthorizeUrl({ client_id, scopes }) {

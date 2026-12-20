@@ -108,8 +108,6 @@ interface InputAreaProps {
   voiceMode: string;
   // Submit
   isLoading: boolean;
-  isAgentProcessing: boolean;
-  stopAgent: () => void;
   handleSubmit: (e?: React.FormEvent) => void;
   handleFileSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
   fileInputRef: React.RefObject<HTMLInputElement>;
@@ -154,7 +152,7 @@ export function InputArea(props: InputAreaProps) {
     showTerminal, setShowTerminal,
     isRecording, isTranscribing, voiceError, recordingDuration, recordingStream = null, recordingDisabled = false, isSendingVoiceNote = false,
     startRecording, stopRecording, cancelRecording,
-    isLoading, isAgentProcessing, stopAgent, handleSubmit, handleFileSelect, fileInputRef,
+    isLoading, handleSubmit, handleFileSelect, fileInputRef,
     availableMentionUsers, availableSlashAgents,
     panelMode, onPasteFiles,
     forwardMessages = [], setForwardMessages,
@@ -701,7 +699,7 @@ export function InputArea(props: InputAreaProps) {
               <RecordingWaveform stream={recordingStream} />
               <button type="button" onClick={stopRecording}
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                title={t('aiChat.ui.stopAndSendVoiceNote')} aria-label={t('aiChat.ui.stopAndSendVoiceNote')}>
+                title={t('aiChat.ui.stopRecording')} aria-label={t('aiChat.ui.stopRecording')}>
                 <Square className="w-3.5 h-3.5 fill-current" />
               </button>
               <button type="button" onClick={cancelRecording}
@@ -756,21 +754,15 @@ export function InputArea(props: InputAreaProps) {
                 <Plus className="w-4 h-4 transition-transform duration-200" />
               </button>
 
-              {isAgentProcessing ? (
-                <button type="button" onClick={stopAgent} className="p-1 rounded-lg bg-red-500 text-white hover:bg-red-600 transition-colors" title={t('aiChat.ui.stopAgentShort')}>
-                  <Square className="w-4 h-4 fill-current" />
-                </button>
-              ) : (
-                <button type="submit" aria-label={t('aiChat.ui.send')} disabled={isLoading || isRecording || isTranscribing || (!hasContent && !hasPendingSchedule && moveMessages.length === 0)}
-                  className={cn('p-1 rounded-lg transition-colors',
-                    isLoading || isRecording || isTranscribing || (!hasContent && !hasPendingSchedule && moveMessages.length === 0)
-                      ? 'text-[var(--text-tertiary)] cursor-not-allowed'
-                      : hasPendingSchedule
-                        ? 'bg-amber-500 text-white hover:bg-amber-600'
-                        : 'bg-[var(--color-primary-500)] text-white hover:bg-[var(--color-primary-600)]')}>
-                  {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : hasPendingSchedule ? <PendingIcon className="w-4 h-4" /> : <Send className="w-4 h-4" />}
-                </button>
-              )}
+              <button type="submit" aria-label={t('aiChat.ui.send')} disabled={isLoading || isRecording || isTranscribing || (!hasContent && !hasPendingSchedule && moveMessages.length === 0)}
+                className={cn('p-1 rounded-lg transition-colors',
+                  isLoading || isRecording || isTranscribing || (!hasContent && !hasPendingSchedule && moveMessages.length === 0)
+                    ? 'text-[var(--text-tertiary)] cursor-not-allowed'
+                    : hasPendingSchedule
+                      ? 'bg-amber-500 text-white hover:bg-amber-600'
+                      : 'bg-[var(--color-primary-500)] text-white hover:bg-[var(--color-primary-600)]')}>
+                {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : hasPendingSchedule ? <PendingIcon className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+              </button>
               {isRecording ? (
                 <span className="flex h-6 w-6 items-center justify-center text-red-500" aria-hidden="true"><Mic className="h-4 w-4" /></span>
               ) : isTranscribing ? (

@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
+import { LanguageProvider } from '@/shared/i18n/LanguageContext';
 import { TimelineHeader } from '../TimelineHeader';
 
 function renderHeader() {
@@ -13,7 +14,7 @@ function renderHeader() {
     onNavigate: vi.fn(), onGoToToday: vi.fn(), onGoToDate: vi.fn(),
     onApplyDateRange: vi.fn(), onStepNavigate: vi.fn(), onPrint: vi.fn(),
   };
-  render(<TimelineHeader {...props} />);
+  render(<LanguageProvider><TimelineHeader {...props} /></LanguageProvider>);
   return props;
 }
 

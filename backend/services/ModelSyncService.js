@@ -6,6 +6,7 @@
 import { dbAll, dbGet, dbRun, isPostgres } from '../database/connection.js';
 import { apiLogger } from '../utils/logger.js';
 import crypto from 'crypto';
+import { z } from 'zod';
 
 /**
  * Safe JSON parse
@@ -249,6 +250,132 @@ export async function fetchClaudeCodeModels() {
   ];
 }
 
+const codexModelListSchema = z.object({
+  data: z.array(z.object({
+    id: z.string().min(1),
+    model: z.string().min(1).optional(),
+    displayName: z.string().min(1).optional(),
+    hidden: z.boolean().optional(),
+    contextWindow: z.number().int().positive().optional(),
+  })),
+  nextCursor: z.string().nullable().optional(),
+});
+
+// Direct Codex smoke rejected this catalog entry for the current ChatGPT account on 2026-12-16.
+const codexAccountRejectedModels = new Set(['gpt-6.2-astra']);
+
+/**
+ * Fetch picker-visible models for the signed-in Codex account via app-server.
+ */
+export async function fetchCodexModels() {
+  const { spawn } = await import('child_process');
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(process.env.CODEX_CLI_BIN || 'codex', ['app-server'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      apiLogger.warn({ err }, 'Failed to spawn Codex app-server for model sync');
+      resolve([]);
+      return;
+    }
+
+    let buffer = '';
+    let stderr = '';
+    let settled = false;
+    let timeout;
+    const finish = (err, models = []) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      child.kill();
+      if (err) {
+        apiLogger.warn({ err }, 'Failed to fetch Codex models');
+        resolve([]);
+      } else {
+        resolve(models);
+      }
+    };
+    const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
+
+    child.stdout.on('data', chunk => {
+      buffer += chunk.toString();
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+
+        if (message.id === 0) {
+          if (message.error) {
+            finish(new Error(message.error.message || 'Codex app-server initialization failed'));
+            return;
+          }
+          try {
+            send({ method: 'initialized', params: {} });
+            send({ method: 'model/list', id: 1, params: { limit: 100, includeHidden: false } });
+          } catch (err) {
+            finish(err);
+          }
+          return;
+        }
+
+        if (message.id !== 1) continue;
+        if (message.error) {
+          finish(new Error(message.error.message || 'Codex model/list failed'));
+          return;
+        }
+        const parsed = codexModelListSchema.safeParse(message.result);
+        if (!parsed.success) {
+          finish(new Error('Invalid Codex model/list response'));
+          return;
+        }
+        if (parsed.data.nextCursor) {
+          finish(new Error('Codex model/list exceeded the single-page safety limit'));
+          return;
+        }
+        const models = parsed.data.data
+          .filter(model => !model.hidden && !codexAccountRejectedModels.has(model.model || model.id))
+          .map(model => {
+            const modelId = model.model || model.id;
+            return {
+              model_id: modelId,
+              name: model.displayName || normalizeModelName(modelId),
+              ...(model.contextWindow ? { context_window: model.contextWindow } : {}),
+            };
+          });
+        finish(null, models);
+        return;
+      }
+    });
+    child.stderr.on('data', chunk => { stderr = `${stderr}${chunk.toString()}`.slice(-4000); });
+    child.on('error', finish);
+    child.on('close', code => {
+      finish(new Error(`Codex app-server exited before model/list (code ${code}): ${stderr.trim()}`));
+    });
+    child.stdin.on?.('error', finish);
+    timeout = setTimeout(() => finish(new Error('Codex model/list timed out')), 15000);
+
+    try {
+      send({
+        method: 'initialize',
+        id: 0,
+        params: {
+          clientInfo: { name: 'godcrm_model_sync', title: 'GOD CRM Model Sync', version: '1.0.0' },
+        },
+      });
+    } catch (err) {
+      finish(err);
+    }
+  });
+}
+
 /**
  * Fetch Ollama models (local)
  */
@@ -386,6 +513,8 @@ export async function fetchModelsForProvider(provider, apiKey, apiUrl) {
       return fetchCopilotModels();
     case 'claude-code':
       return fetchClaudeCodeModels();
+    case 'codex':
+      return fetchCodexModels();
     case 'local':
       return fetchOllamaModels(apiUrl || 'http://localhost:11434');
     default:

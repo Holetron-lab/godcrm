@@ -355,7 +355,6 @@ router.get('/authorize', async (req, res) => {
 
   // Build redirect URL with code (normalize double slashes in path)
   const redirectUrl = new URL(redirect_uri);
-  // Normalize path to remove double slashes (wa.hltrn.cc//openid-callback -> wa.hltrn.cc/openid-callback)
   redirectUrl.pathname = redirectUrl.pathname.replace(/\/+/g, '/');
   redirectUrl.searchParams.set('code', code);
   if (state) {
@@ -468,7 +467,7 @@ router.post('/token', async (req, res) => {
 
     // Validate redirect_uri matches (normalized)
     // Fleet clients use exact callbacks; preserve the legacy WA normalization.
-    if (client_id === 'forgejo' || client_id === 'penpot'
+    if (client_id === 'forgejo' || client_id === 'penpot' || client_id === 'workadventure-office'
       ? codeData.redirectUri !== redirect_uri
       : normalizeUri(codeData.redirectUri) !== normalizeUri(redirect_uri)) {
       apiLogger.warn({

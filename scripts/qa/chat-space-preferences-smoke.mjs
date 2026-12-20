@@ -24,7 +24,7 @@ try {
     await page.getByRole('button', { name: 'Attach entity' }).click();
     await page.getByRole('button', { name: 'Chat 102', exact: true }).click();
     await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Shared message');
-    await expect(page.getByLabel('Attached entities')).toHaveText('0');
+    await expect(page.getByLabel('Attached entities')).toHaveText('1');
     await mode.selectOption('per-chat');
     await page.getByLabel('Message', { exact: true }).fill('Private B');
     await page.getByRole('button', { name: 'Chat 101', exact: true }).click();

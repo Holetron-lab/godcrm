@@ -1,5 +1,7 @@
+import { MemoryRouter } from 'react-router-dom';
+import { renderWithProviders } from '@/tests/renderWithProviders';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CardDetailModal } from '../CardDetailModal';
@@ -39,3 +41,7 @@ it('does not expose text editing on public read-only cards', async () => {
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   access.readOnly = false;
 });
+
+function render(ui: React.ReactElement) {
+  return renderWithProviders(<MemoryRouter>{ui}</MemoryRouter>);
+}

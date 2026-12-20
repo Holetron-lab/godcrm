@@ -8,6 +8,24 @@ import {
   requireAuth,
 } from './chatShared.js';
 
+async function syncRowConversationSpace(conversation, tableId) {
+  const boundTable = await dbGet(
+    `SELECT p.space_id FROM universal_tables t
+     JOIN projects p ON p.id = t.project_id
+     WHERE t.id = ?`,
+    [tableId]
+  );
+  const spaceId = boundTable?.space_id ?? null;
+  if (conversation && spaceId != null && Number(conversation.space_id) !== Number(spaceId)) {
+    await dbRun(
+      'UPDATE conversations SET space_id = ?, updated_at = ? WHERE id = ?',
+      [spaceId, new Date().toISOString(), conversation.id]
+    );
+    conversation.space_id = spaceId;
+  }
+  return spaceId;
+}
+
 export default function registerTaskRowRoutes(router) {
 
   // GET /tasks/:tableId/stats - Batch conversation stats for all rows in a table
@@ -77,15 +95,16 @@ export default function registerTaskRowRoutes(router) {
 
       let conversation = allConversations.length > 0 ? allConversations[0] : null;
       const isMulti = allConversations.length > 1;
+      const spaceId = await syncRowConversationSpace(conversation, parseInt(tableId));
 
       if (!conversation && create === 'true') {
         if (isPostgres()) {
-          const result = await dbRun(`INSERT INTO conversations (type, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('task', $1, $2, $3, NOW(), NOW())`, [parseInt(tableId), parseInt(rowId), userId]);
+          const result = await dbRun(`INSERT INTO conversations (type, space_id, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('task', $1, $2, $3, $4, NOW(), NOW())`, [spaceId, parseInt(tableId), parseInt(rowId), userId]);
           const conversationId = result.lastInsertRowid;
           await dbRun(`INSERT INTO conversation_participants (conversation_id, user_id, role, joined_at) VALUES ($1, $2, 'admin', NOW())`, [conversationId, userId]);
           conversation = await dbGet(`SELECT * FROM conversations WHERE id = $1`, [conversationId]);
         } else {
-          const result = await dbRun(`INSERT INTO conversations (type, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('task', ?, ?, ?, datetime('now'), datetime('now'))`, [parseInt(tableId), parseInt(rowId), userId]);
+          const result = await dbRun(`INSERT INTO conversations (type, space_id, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('task', ?, ?, ?, ?, datetime('now'), datetime('now'))`, [spaceId, parseInt(tableId), parseInt(rowId), userId]);
           const conversationId = result.lastInsertRowid;
           await dbRun(`INSERT INTO conversation_participants (conversation_id, user_id, role, joined_at) VALUES (?, ?, 'admin', datetime('now'))`, [conversationId, userId]);
           conversation = await dbGet(`SELECT * FROM conversations WHERE id = ?`, [conversationId]);
@@ -151,15 +170,16 @@ export default function registerTaskRowRoutes(router) {
 
       let conversation = allConversations.length > 0 ? allConversations[0] : null;
       const isMulti = allConversations.length > 1;
+      const spaceId = await syncRowConversationSpace(conversation, parseInt(tableId));
 
       if (!conversation && create === 'true') {
         if (isPostgres()) {
-          const result = await dbRun(`INSERT INTO conversations (type, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('row', $1, $2, $3, NOW(), NOW())`, [parseInt(tableId), parseInt(rowId), userId]);
+          const result = await dbRun(`INSERT INTO conversations (type, space_id, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('row', $1, $2, $3, $4, NOW(), NOW())`, [spaceId, parseInt(tableId), parseInt(rowId), userId]);
           const conversationId = result.lastInsertRowid;
           await dbRun(`INSERT INTO conversation_participants (conversation_id, user_id, role, joined_at) VALUES ($1, $2, 'admin', NOW())`, [conversationId, userId]);
           conversation = await dbGet(`SELECT * FROM conversations WHERE id = $1`, [conversationId]);
         } else {
-          const result = await dbRun(`INSERT INTO conversations (type, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('row', ?, ?, ?, datetime('now'), datetime('now'))`, [parseInt(tableId), parseInt(rowId), userId]);
+          const result = await dbRun(`INSERT INTO conversations (type, space_id, bound_table_id, bound_row_id, created_by, created_at, updated_at) VALUES ('row', ?, ?, ?, ?, datetime('now'), datetime('now'))`, [spaceId, parseInt(tableId), parseInt(rowId), userId]);
           const conversationId = result.lastInsertRowid;
           await dbRun(`INSERT INTO conversation_participants (conversation_id, user_id, role, joined_at) VALUES (?, ?, 'admin', datetime('now'))`, [conversationId, userId]);
           conversation = await dbGet(`SELECT * FROM conversations WHERE id = ?`, [conversationId]);

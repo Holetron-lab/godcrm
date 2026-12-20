@@ -75,3 +75,27 @@ describe('usePinnedMessages', () => {
     await waitFor(() => expect(result.current.pinned.map(m => Number(m.id))).toEqual([3]));
   });
 });
+
+it.each([true, false])('rolls back only the original pin (concurrent pin: %s)', async concurrent => {
+  const client = createTestQueryClient();
+  client.setDefaultOptions({ queries: { gcTime: Infinity } });
+  const key = (id: number) => ['conversation-messages', id];
+  const history = (...ids: number[]) => ({ pages: [{ messages: ids.map(id => message(id, null)), hasMore: false }], pageParams: [null] });
+  client.setQueryData(key(7), history(1, 2));
+  client.setQueryData(key(8), history(3));
+  let reject!: (error: Error) => void;
+  vi.mocked(apiClient.post).mockReset().mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce({ data: { id: 2, pinned_at: 'confirmed' } });
+  const { result, rerender } = renderHook((id: number) => usePinMessage(id), {
+    initialProps: 7,
+    wrapper: ({ children }) => <ProvidersWrapper queryClient={client}>{children}</ProvidersWrapper>,
+  });
+  const first = result.current.pin(1);
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/chat/messages/1/pin', {}));
+  if (concurrent) await act(async () => { await result.current.pin(2); });
+  rerender(8);
+  await act(async () => { reject(new Error('403')); await expect(first).rejects.toThrow('403'); });
+  expect(client.getQueryData(key(8))).toEqual(history(3));
+  expect(client.getQueryData<ReturnType<typeof history>>(key(7))?.pages[0].messages.map(m => m.pinned_at))
+    .toEqual([null, concurrent ? 'confirmed' : null]);
+});

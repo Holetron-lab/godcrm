@@ -211,6 +211,26 @@ describe('ADR-207 W2.1 schema 2 composition matrix', () => {
     expect(await dbAll("SELECT id FROM widgets WHERE owner_kind = 'space' AND owner_id = ?", [ws.spaceId])).toEqual([]);
   });
 
+  it('connects an existing required table with a display-style name without provisioning it', async () => {
+    const existing = await dbRun('INSERT INTO universal_tables (project_id, name) VALUES (?, ?)', [ws.projectId, 'Users']);
+    const blueprint = {
+      key: 'existing-users', version: '2.0.0', schema: 2, projects: projects(), tables: [table()],
+      requires: { tables: [{ key: 'users', columns: [] }] },
+    };
+    const bindings = { tables: { users: { action: 'connect', table_id: existing.lastInsertRowid } } };
+
+    const dry = await install(blueprint, { dryRun: true, bindings });
+    expect(dry.status).toBe(200);
+    expect(dry.body.data.plan.conflicts).toEqual([]);
+
+    const applied = await install(blueprint, { bindings });
+    expect(applied.status).toBe(200);
+    expect(applied.body.data.mapping.users).toMatchObject({
+      table_id: existing.lastInsertRowid, name: 'Users', created: false, columns_added: [],
+    });
+    expect(await dbAll('SELECT id FROM table_columns WHERE table_id = ?', [existing.lastInsertRowid])).toEqual([]);
+  });
+
   it('adopts an app and skips a tile through schema 2 bindings', async () => {
     const existing = await dbRun(
       `INSERT INTO widgets (dashboard_id, owner_kind, owner_id, widget_type, preset_name, title, config, position, created_by)

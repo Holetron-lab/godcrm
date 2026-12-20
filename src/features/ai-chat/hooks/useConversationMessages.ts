@@ -1,5 +1,4 @@
 /**
- * useConversationMessages Hook
  * ADR-024 Phase 2 + ADR-078: React Query-based hook for conversation messages
  *
  * ADR-078 changes:
@@ -8,14 +7,10 @@
  * - Exponential backoff on consecutive failures (3 = warning, 10 = stop)
  * - Adaptive polling intervals based on chat activity
  * - User-visible error state for connection issues
- *
- * Uses TanStack Query for:
- * - Optimistic updates
- * - Automatic cache invalidation
- * - Infinite scrolling support
+ * TanStack Query provides optimistic updates, cache invalidation and infinite scrolling.
  */
 
-import { useMemo, useEffect, useRef, useState, useCallback } from 'react';
+import { useMemo, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { apiClient } from '@/shared/utils/apiClient';
 import { ChatMessage } from '../types';
@@ -48,6 +43,8 @@ export { useCreateConversation, useConversations } from './useConversationList';
 import type { SendMessageParams } from './conversationMessages.types';
 import { POLL_INTERVALS } from './conversationMessages.types';
 
+let nextTempId = 0;
+
 /**
  * Hook for managing conversation messages with React Query
  */
@@ -77,32 +74,10 @@ export function useConversationMessages(
     refetchOnMount: true,
   });
 
-  // BUG FIX: Reset infinite query cache when conversation changes.
-  const prevConversationIdRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (conversationId && conversationId !== prevConversationIdRef.current) {
-      if (prevConversationIdRef.current !== null) {
-        queryClient.resetQueries({ queryKey: ['conversation-messages', prevConversationIdRef.current] });
-      }
-      queryClient.setQueryData(
-        ['conversation-messages', conversationId],
-        (old: any) => {
-          if (!old?.pages?.length || old.pages.length <= 1) return old;
-          return {
-            ...old,
-            pages: [old.pages[0]],
-            pageParams: [old.pageParams[0]],
-          };
-        }
-      );
-      prevConversationIdRef.current = conversationId;
-    }
-  }, [conversationId, queryClient]);
-
   // Infinite query for messages — single source of truth for all message data.
   const messagesInfiniteQuery = useInfiniteQuery({
     queryKey: ['conversation-messages', conversationId],
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       if (!conversationId) return { messages: [], hasMore: false };
 
       const params = new URLSearchParams();
@@ -113,7 +88,7 @@ export function useConversationMessages(
       }
 
       const response = await apiClient.get<ApiResponse<{ messages: ChatMessage[]; hasMore: boolean; nextCursor?: number }>>(
-        `/chat/conversations/${conversationId}/messages?${params.toString()}`
+        `/chat/conversations/${conversationId}/messages?${params.toString()}`, { signal }
       );
 
       return response?.data || { messages: [], hasMore: false };
@@ -134,6 +109,24 @@ export function useConversationMessages(
     refetchOnMount: false,
     refetchOnReconnect: false,
   });
+
+  // Opening a cached chat must jump to the latest text page, not replay the
+  // backlog with after=<last seen ID>. Trim before refetching so React Query
+  // does not also reload every previously visited history page.
+  type MessagesData = typeof messagesInfiniteQuery.data;
+  const { refetch: refreshMessages } = messagesInfiniteQuery;
+  useEffect(() => {
+    if (!conversationId || !enabled) return;
+    queryClient.setQueryData(
+      ['conversation-messages', conversationId],
+      (old: MessagesData) => old?.pages.length
+        ? { ...old, pages: [old.pages[0]], pageParams: [null] }
+        : old,
+    );
+    // Cancel an older pagination request; an initial fetch without cached data
+    // is deduplicated by React Query.
+    void refreshMessages();
+  }, [conversationId, enabled, queryClient, refreshMessages]);
 
   // ADR-078: Incremental polling with backoff and adaptive intervals
   const consecutiveFailuresRef = useRef(0);
@@ -211,6 +204,17 @@ export function useConversationMessages(
   // Grace period: don't clean up optimistic bubbles immediately after sending
   const lastSendTimestampRef = useRef(0);
 
+  const activeChat = useRef(conversationId);
+  useLayoutEffect(() => {
+    activeChat.current = conversationId;
+    lastSendTimestampRef.current = 0;
+    isProcessingRef.current = false;
+    localProcessingOverrideRef.current = false;
+    setIsProcessing(false);
+    setProcessingAgentName(null);
+    setActiveAgents([]);
+  }, [conversationId]);
+
   // Refs to avoid stale closures in setTimeout chain
   const pollingStoppedRef = useRef(pollingStopped);
   useEffect(() => { pollingStoppedRef.current = pollingStopped; }, [pollingStopped]);
@@ -227,6 +231,15 @@ export function useConversationMessages(
 
     const poll = async () => {
       try {
+        // Let the latest-page refresh establish the cursor before fetching
+        // incremental messages or optional agent steps. Retry a failed opening
+        // request from the end as well, never from the stale cached cursor.
+        const queryState = queryClient.getQueryState(['conversation-messages', conversationId]);
+        if (queryState?.fetchStatus !== 'idle') return;
+        if (queryState.status === 'error') {
+          await refreshMessages({ cancelRefetch: false, throwOnError: true });
+          return;
+        }
         const isInGracePeriodForPoll = (Date.now() - lastSendTimestampRef.current) < 60000;
         const isActive = isProcessingRef.current || isInGracePeriodForPoll;
         const activeContentTypes = isActive
@@ -566,10 +579,11 @@ export function useConversationMessages(
 
     scheduleNext();
     return () => { cancelled = true; clearTimeout(timeoutId); };
-  }, [conversationId, enabled, effectiveInterval, pageSize, queryClient, pollingStopped, getNewestMessageId]);
+  }, [conversationId, enabled, effectiveInterval, pageSize, queryClient, pollingStopped, getNewestMessageId, refreshMessages]);
 
   // Send message mutation with optimistic updates
   const sendMessageMutation = useMutation({
+    mutationKey: ['send-message', conversationId],
     mutationFn: async (params: SendMessageParams) => {
       const targetConvId = params.overrideConversationId || conversationId;
       if (!targetConvId) throw new Error('No conversation selected');
@@ -594,16 +608,15 @@ export function useConversationMessages(
       await queryClient.cancelQueries({ queryKey: ['conversation-messages', cacheConvId] });
 
       const isAgent = !!newMessage.agentMode && newMessage.agentMode !== 'ask';
-      if (isAgent) {
+      if (isAgent && activeChat.current === cacheConvId) {
         isProcessingRef.current = true;
         localProcessingOverrideRef.current = true;
         setIsProcessing(true);
         lastSendTimestampRef.current = Date.now();
       }
 
-      const previousData = queryClient.getQueryData(['conversation-messages', cacheConvId]);
       const optimisticMessage: ChatMessage = {
-        id: `temp-${Date.now()}`,
+        id: `temp-${++nextTempId}`,
         role: 'user',
         content: newMessage.content,
         timestamp: new Date(),
@@ -622,15 +635,20 @@ export function useConversationMessages(
           return { ...old, pages: updatedPages };
         }
       );
-      return { previousData, cacheConvId };
+      return { tempId: optimisticMessage.id, cacheConvId };
     },
 
     onError: (_err, newMessage, context) => {
-      if (context?.previousData) {
-        queryClient.setQueryData(['conversation-messages', context.cacheConvId || conversationId], context.previousData);
-      }
+      if (!context) return;
+      queryClient.setQueryData(['conversation-messages', context.cacheConvId], (old: MessagesData) =>
+        old && {
+          ...old,
+          pages: old.pages.map(page => ({
+            ...page, messages: page.messages.filter(m => m.id !== context.tempId),
+          })),
+        });
       const isAgent = !!newMessage.agentMode && newMessage.agentMode !== 'ask';
-      if (isAgent) {
+      if (isAgent && activeChat.current === context.cacheConvId) {
         isProcessingRef.current = false;
         localProcessingOverrideRef.current = false;
         setIsProcessing(false);
@@ -649,12 +667,8 @@ export function useConversationMessages(
           const updatedPages = old.pages.map((page, i) => {
             if (i !== 0) return page;
             const hasServer = page.messages.some(m => String(m.id) === String(serverMessage.id));
-            let messages = page.messages.map(m =>
-              String(m.id).startsWith('temp-') ? { ...serverMessage } : m
-            );
-            if (!page.messages.some(m => String(m.id).startsWith('temp-')) && !hasServer) {
-              messages = [...messages, serverMessage];
-            }
+            let messages = page.messages.filter(m => m.id !== context?.tempId);
+            if (!hasServer) messages.push(serverMessage);
             if (isAgent) {
               // ADR-0057-A WP-A — one optimistic placeholder per invoked slug.
               // The pre-existing single-placeholder path silently dropped every

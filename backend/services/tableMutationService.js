@@ -272,12 +272,16 @@ function buildRowTitle(tableId, data) {
 
 async function getOrCreateConversationForRow(tableId, rowId, actorId, opts = {}) {
   const existing = await dbGet(
-    `SELECT id FROM conversations
+    `SELECT id, space_id FROM conversations
       WHERE bound_table_id = ? AND bound_row_id = ?
       ORDER BY updated_at DESC LIMIT 1`,
     [Number(tableId), Number(rowId)]
   );
   if (existing) {
+    if (opts.spaceId != null && Number(existing.space_id) !== Number(opts.spaceId)) {
+      await dbRun('UPDATE conversations SET space_id = ? WHERE id = ?', [Number(opts.spaceId), existing.id]);
+      existing.space_id = Number(opts.spaceId);
+    }
     if (actorId != null) await ensureParticipant(existing.id, actorId);
     return existing;
   }

@@ -52,10 +52,9 @@ export function usePinMessage(conversationId: number | string | null | undefined
   const queryKey = ['conversation-messages', conversationId] as const;
   const pinnedKey = pinnedMessagesQueryKey(conversationId);
 
-  // Shared optimistic helper — `nextValue` is what the cache row should look
-  // like during the optimistic window. Returned context carries the snapshot
-  // for rollback.
+  // Detach the observer on chat switch so pending callbacks keep their original keys.
   const mutate = useMutation({
+    mutationKey: ['pin-message', conversationId],
     mutationFn: async ({ messageId, mode }: { messageId: number | string; mode: 'pin' | 'unpin' }) => {
       const path = `/chat/messages/${encodeURIComponent(String(messageId))}/pin`;
       if (mode === 'pin') {
@@ -64,23 +63,28 @@ export function usePinMessage(conversationId: number | string | null | undefined
       return apiClient.delete<PinResponse>(path);
     },
     onMutate: async ({ messageId, mode }) => {
-      if (!conversationId) return { previous: undefined, previousPinned: undefined };
+      if (!conversationId) return;
       await Promise.all([queryClient.cancelQueries({ queryKey }), queryClient.cancelQueries({ queryKey: pinnedKey })]);
       const previous = queryClient.getQueryData<CacheShape>(queryKey);
       const previousPinned = queryClient.getQueryData<ChatMessage[]>(pinnedKey);
+      const matches = (m: ChatMessage) => String(m.id) === String(messageId);
+      const original = previous?.pages.flatMap(page => page.messages).find(matches);
+      const removed = mode === 'unpin' ? previousPinned?.find(matches) : undefined;
       const optimisticValue = mode === 'pin' ? new Date().toISOString() : null;
       queryClient.setQueryData<CacheShape>(queryKey, (old) => patchPinnedAt(old, messageId, optimisticValue));
       if (mode === 'unpin') {
-        queryClient.setQueryData<ChatMessage[]>(pinnedKey, (old) => old?.filter((m) => String(m.id) !== String(messageId)));
+        queryClient.setQueryData<ChatMessage[]>(pinnedKey, (old) => old?.filter(m => !matches(m)));
       }
-      return { previous, previousPinned };
+      return { original, removed };
     },
-    onError: (err, _vars, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+    onError: (err, { messageId }, context) => {
+      const { original, removed } = context ?? {};
+      if (original) {
+        queryClient.setQueryData<CacheShape>(queryKey, old => patchPinnedAt(old, messageId, original.pinned_at ?? null));
       }
-      if (context?.previousPinned) {
-        queryClient.setQueryData(pinnedKey, context.previousPinned);
+      if (removed) {
+        queryClient.setQueryData<ChatMessage[]>(pinnedKey, old =>
+          old && !old.some(m => String(m.id) === String(messageId)) ? [...old, removed] : old);
       }
       // apiClient throws `new Error(rawBody)`; match 409/403 by body substring
       // (JSON.parse on partial bodies is unsafe — substring is enough here).

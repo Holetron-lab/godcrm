@@ -145,6 +145,7 @@ export function useDataQueries(params: UseDataQueriesParams) {
   const {
     data: inboxData,
     isLoading: isLoadingInbox,
+    isError: isInboxError,
     refetch: refetchInbox,
     fetchNextPage: fetchNextInboxPage,
     hasNextPage: hasNextInboxPage,
@@ -183,12 +184,14 @@ export function useDataQueries(params: UseDataQueriesParams) {
       if (!lastPage.has_more) return undefined;
       return lastPage.offset + lastPage.limit;
     },
-    enabled: activePanel === 'inbox',
+    enabled: panelVisible && activePanel === 'inbox',
+    refetchInterval: panelVisible && activePanel === 'inbox' ? 5000 : false,
     maxPages: 10,
   });
   const inboxConversations = useMemo(
-    () => inboxData?.pages?.flatMap(page => page.conversations ?? []) ?? [],
-    [inboxData]
+    () => inboxData?.pages?.flatMap(page => (page.conversations ?? []).map(conversation =>
+      isInboxError ? { ...conversation, active_agents: [] } : conversation)) ?? [],
+    [inboxData, isInboxError]
   );
 
   // Mark conversation as read (mutation inline — thin wrapper)

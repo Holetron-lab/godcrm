@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { apiClient } from '@/shared/utils/apiClient';
 import { automationsApi } from '../api/automationsApi';
 
 // Mock apiClient
@@ -34,7 +35,13 @@ describe('automationsApi', () => {
   });
 
   describe('create', () => {
-    it.todo('should create automation with valid payload');
+    it('uses the apiClient version prefix once and returns the created record', async () => {
+      const payload = { name: 'shop', table_id: 1, trigger_type: 'schedule', trigger_config: {},
+        action_type: 'marketing_sync', action_config: { connector_id: 18 } };
+      vi.mocked(apiClient.post).mockResolvedValue({ ...payload, id: 2 });
+      expect(await automationsApi.create(payload)).toMatchObject({ id: 2 });
+      expect(apiClient.post).toHaveBeenCalledWith('/automations', payload);
+    });
     it.todo('should validate required fields');
     it.todo('should return created automation with ID');
   });

@@ -22,7 +22,6 @@ interface UseEventHandlersParams {
   conversationSpace?: Pick<ReturnType<typeof useConversationSpace>, 'ensureConversation' | 'ensureSpace' | 'assertActive'>;
   inputValue: string;
   setInputValue: (v: string | ((prev: string) => string)) => void;
-  bindDraftToConversation?: (id: number) => void;
   attachments: File[];
   setAttachments: (v: File[] | ((prev: File[]) => File[])) => void;
   mentionedUsers: MentionUser[];
@@ -140,7 +139,7 @@ export function useEventHandlers(params: UseEventHandlersParams) {
 
   const handleSubmit = useCallback(async (e?: React.FormEvent) => {
     const {
-      inputValue, setInputValue, bindDraftToConversation, attachments, setAttachments,
+      inputValue, setInputValue, attachments, setAttachments,
       mentionedUsers, setMentionedUsers, messageBoundRows, setMessageBoundRows,
       boundRows,
       setLocalError, chatPartner, currentAgent,
@@ -203,16 +202,11 @@ export function useEventHandlers(params: UseEventHandlersParams) {
     isSendingRef.current = true;
     setLocalError(null);
     const clearSentDraft = () => {
-      const current = paramsRef.current;
-      if (current.chatPartner?.type !== chatPartner?.type || current.chatPartner?.id !== chatPartner?.id) return;
-      const originalId = chatPartner?.type === 'agent' ? currentConversationId : userConversationId;
-      const nowId = chatPartner?.type === 'agent' ? current.currentConversationId : current.userConversationId;
-      if (originalId && originalId !== nowId) return;
+      setMessageBoundRows(value => value.filter(row => !messageBoundRows.includes(row)));
       setForwardMessages?.(value => value.filter(message => !forwardMessages.includes(message)));
       setInputValue(value => value === inputValue ? '' : value);
       setAttachments(value => value.filter(file => !attachments.includes(file)));
       setMentionedUsers(value => value.filter(user => !mentionedUsers.includes(user)));
-      setMessageBoundRows(value => value.filter(row => !messageBoundRows.includes(row)));
     };
     const uploadAttachments = async (files: File[], conversationId?: number | null) => {
       if (!files.length) return [];
@@ -275,7 +269,6 @@ export function useEventHandlers(params: UseEventHandlersParams) {
             });
             if (createResp.success && createResp.data) {
               convIdOverride = createResp.data.id;
-              bindDraftToConversation?.(convIdOverride);
               setCurrentConversationId?.(convIdOverride);
             }
           }
@@ -334,7 +327,6 @@ export function useEventHandlers(params: UseEventHandlersParams) {
         if (!convId) {
           const resp = await apiClient.post<any>('/chat/conversations', { type: 'chat', participant_ids: pIds, space_id: effectiveSpaceId });
           convId = resp.data.id;
-          bindDraftToConversation?.(convId!);
           setUserConversationId(convId);
         }
         const hasAgentTrigger = /(^|\s)[/@][a-z0-9_-]+/i.test(trimmed);

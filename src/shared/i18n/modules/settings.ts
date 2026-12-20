@@ -9,10 +9,6 @@ export const settings = {
     crmSubtitle: 'Choose language, typography, icon packs. More options coming soon.',
     languageLabel: 'Interface language',
     showLanguageSwitcherInHeader: 'Show language switcher in top bar',
-    chatInput: {
-      title: 'Message input', shared: 'One input for all chats', perChat: 'Separate draft for each chat',
-      hint: 'Files, attached entities and replies stay with their chat in both modes.',
-    },
     chatSend: {
       title: 'Send messages', desktop: 'Desktop site', mobile: 'Mobile site',
       'shift-enter': 'Send with Shift+Enter',
@@ -112,10 +108,6 @@ export const settings = {
     crmSubtitle: 'Выберите язык, шрифты и наборы иконок. Больше настроек добавим позже.',
     languageLabel: 'Язык интерфейса',
     showLanguageSwitcherInHeader: 'Показывать переключатель языка в шапке',
-    chatInput: {
-      title: 'Поле сообщения', shared: 'Один ввод для всех чатов', perChat: 'Отдельный черновик для каждого чата',
-      hint: 'Файлы, прикреплённые сущности и ответы остаются в своём чате в обоих режимах.',
-    },
     chatSend: {
       title: 'Отправка сообщений', desktop: 'Десктопная версия', mobile: 'Мобильная версия',
       'shift-enter': 'Отправлять по Shift+Enter',

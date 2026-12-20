@@ -29,7 +29,7 @@ async function runCodex(model) {
   return { args: h.spawn.mock.lastCall[1], result };
 }
 
-it.each(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna'])('passes supported model %s to Codex CLI', async (model) => {
+it.each(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'])('passes supported model %s to Codex CLI', async (model) => {
   const { args, result } = await runCodex(model);
   expect(args.slice(args.indexOf('-m'), args.indexOf('-m') + 2)).toEqual(['-m', model]);
   expect(result).toMatchObject({ model, requestedModel: model, modelSource: 'requested' });

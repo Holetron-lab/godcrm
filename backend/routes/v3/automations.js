@@ -4,7 +4,9 @@ import crypto from 'crypto';
 import { dbAll, dbRun, dbGet } from '../../database/connection.js';
 import scheduleTriggerService from '../../services/ScheduleTriggerService.js';
 import { executeDevReport } from '../../services/schedule-trigger/action-executors.js';
-import { executeMarketingSync } from '../../services/marketing-sync/index.js';
+import { z } from 'zod';
+import { getConnectorType } from '../../services/connectors/catalogue/index.js';
+import { executeMarketingSync, parseConfig } from '../../services/marketing-sync/index.js';
 import { hasPermission } from '../../services/EffectiveRoleService.js';
 
 const router = express.Router();
@@ -141,6 +143,56 @@ async function findAutomationTablesForProject(projectId) {
     ? { automationsTableId: automationsTable.id, logsTableId: logsTable.id, systemDataProjectId: systemDataProject.id }
     : null;
 }
+
+async function connectorActions(userId, tableId, res) {
+  const id = z.coerce.number().int().positive().safeParse(tableId);
+  if (!id.success) {
+    res.status(400).json({ error: 'Invalid table ID' });
+    return;
+  }
+  const scope = await dbGet(
+    'SELECT p.space_id FROM universal_tables t JOIN projects p ON p.id = t.project_id WHERE t.id = ?',
+    [id.data],
+  );
+  if (!scope || !await hasPermission(userId, 'admin', { spaceId: scope.space_id })) {
+    res.status(403).json({ error: 'Space owner or admin required' });
+    return;
+  }
+  const rows = await dbAll(
+    `SELECT id, type_slug, display_name, account_label FROM space_connectors
+      WHERE space_id = ? AND status = 'active' ORDER BY display_name, id`, [scope.space_id],
+  );
+  return rows.flatMap(({ id, type_slug, display_name, account_label }) => {
+    const actions = getConnectorType(type_slug)?.automation_actions;
+    return actions?.length ? [{ id: Number(id), display_name, account_label, actions }] : [];
+  });
+}
+
+async function validateConnectorAction(userId, data, res) {
+  const options = await connectorActions(userId, data.table_id, res);
+  if (!options) return false;
+  try {
+    const config = parseConfig(data.action_config);
+    if (data.trigger_type === 'schedule' && config.target_table_id === Number(data.table_id)
+      && options.some(c => c.id === config.connector_id && c.actions.some(a => a.provider === config.provider))) {
+      return true;
+    }
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+  }
+  res.status(400).json({ error: 'Invalid connector or action configuration' });
+  return false;
+}
+
+router.get('/table/:tableId/connector-actions', async (req, res) => {
+  try {
+    const data = await connectorActions(req.user?.id, req.params.tableId, res);
+    if (data) res.json({ success: true, data });
+  } catch (error) {
+    logger.error('Error fetching automation connectors', error);
+    res.status(500).json({ error: 'Cannot load connectors' });
+  }
+});
 
 // Get all automations for a table
 router.get('/table/:tableId', async (req, res) => {
@@ -340,6 +392,7 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
+    if (action_type === 'marketing_sync' && !await validateConnectorAction(req.user?.id, req.body, res)) return;
     const tables = await findOrCreateAutomationTables(table_id);
     if (!tables) {
       return res.status(500).json({ error: 'Failed to create automation tables' });
@@ -399,7 +452,14 @@ router.patch('/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const updates = req.body;
-    const { project_id } = req.query;
+    let { project_id } = req.query;
+    if (!project_id && updates.action_type === 'marketing_sync') {
+      const table = z.coerce.number().int().positive().safeParse(updates.table_id);
+      if (table.success) {
+        const source = await dbGet('SELECT project_id FROM universal_tables WHERE id = ?', [table.data]);
+        project_id = source?.project_id;
+      }
+    }
 
     if (!project_id) {
       return res.status(400).json({ error: 'project_id is required' });
@@ -421,6 +481,7 @@ router.patch('/:id', async (req, res) => {
 
     const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
     const previousTriggerType = data.trigger_type;
+    const previousActionType = data.action_type;
 
     // Apply updates
     if (updates.name !== undefined) data.name = updates.name;
@@ -430,6 +491,9 @@ router.patch('/:id', async (req, res) => {
     if (updates.action_type !== undefined) data.action_type = updates.action_type;
     if (updates.action_config !== undefined) data.action_config = updates.action_config;
     if (updates.is_active !== undefined) data.is_active = updates.is_active ? true : false;
+    if (data.action_type === 'marketing_sync'
+        && (previousActionType !== data.action_type || updates.action_config !== undefined || updates.trigger_type !== undefined)
+        && !await validateConnectorAction(req.user?.id, data, res)) return;
 
     await dbRun(
       'UPDATE table_rows SET data = ?, updated_at = ? WHERE id = ?',

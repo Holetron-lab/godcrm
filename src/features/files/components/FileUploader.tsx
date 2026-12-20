@@ -54,7 +54,7 @@ export const FileUploader = ({
     setIsDragging(false);
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
+  const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
@@ -63,9 +63,9 @@ export const FileUploader = ({
     if (files.length > 0) {
       handleFiles(files);
     }
-  }, []);
+  };
 
-  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length > 0) {
       handleFiles(files);
@@ -74,11 +74,11 @@ export const FileUploader = ({
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  }, []);
+  };
 
   const handleFiles = async (files: File[]) => {
     // Validate file sizes
-    const validFiles = files.filter(file => {
+    const validFiles = (multiple ? files : files.slice(0, 1)).filter(file => {
       if (file.size > maxSize * 1024 * 1024) {
         onError?.(`File "${file.name}" is too large. Max size is ${maxSize}MB`);
         return false;

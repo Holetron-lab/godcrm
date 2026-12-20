@@ -25,6 +25,7 @@ it('keeps another device polling in the same turn order as freshly loaded histor
   vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
     if (url.includes('content_types=agent_status')) return { data: { messages: [status] } };
     if (url.includes('content_types=plan')) return { data: { messages: [] } };
+    if (url.includes('/messages?') && !url.includes('after=')) return { data: { messages: [previous], hasMore: false } };
     return { data: { messages: [user, step], is_processing: true,
       active_agents: [{ job_id: 'current', agent_row_id: 3, agent_name: 'SysAdmin', started_at: timestamp.toISOString() }] } };
   });
@@ -64,6 +65,9 @@ it('does not revive completed jobs or copy historical steps into a current statu
   vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
     if (url.includes('content_types=agent_status')) return { data: { messages: [oldStatus, currentStatus] } };
     if (url.includes('content_types=plan')) return { data: { messages: [oldPlan] } };
+    if (url.includes('/messages?') && !url.includes('after=')) return { data: {
+      messages: [{ id: '200', role: 'user', content: 'Continue', timestamp }], hasMore: false,
+    } };
     return { data: { messages: [], is_processing: true, processing_agent_id: 3,
       active_agents: [{ job_id: 'current', job_db_id: 9, agent_row_id: 3, agent_name: 'SysAdmin', started_at: timestamp.toISOString(), status: 'processing' }] } };
   });
@@ -108,6 +112,9 @@ it('refreshes all active plans across API and cache pages without reviving previ
       planPolls++;
       return { data: { messages: [second, stale], hasMore: true, nextCursor: 102 } };
     }
+    if (url.includes('/messages?') && !url.includes('after=')) return { data: {
+      messages: [{ id: '200', role: 'user', content: 'Continue', timestamp }], hasMore: false,
+    } };
     return { data: { messages: [], is_processing: true, processing_agent_id: 2,
       active_agents: [
         { job_id: 'first', job_db_id: 11, agent_row_id: 2, agent_name: 'Architect', started_at: timestamp.toISOString() },
@@ -117,6 +124,7 @@ it('refreshes all active plans across API and cache pages without reviving previ
   const { result } = renderHook(() => useConversationMessages(3660, { pollingInterval: 10 }), {
     wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
+  await waitFor(() => expect(client.isFetching({ queryKey: ['conversation-messages', 3660] })).toBe(0));
   // An older cached plan must be updated in place, including a loaded history page.
   client.setQueryData(['conversation-messages', 3660], {
     pages: [
@@ -125,7 +133,7 @@ it('refreshes all active plans across API and cache pages without reviving previ
     ], pageParams: [null, 200],
   });
   await waitFor(() => expect(result.current.messages.find(m => m.id === '101')?.content).toBe('First updated'));
-  expect(result.current.messages.filter(m => m.contentType === 'plan').map(m => m.id).sort()).toEqual(['101', '102']);
+  await waitFor(() => expect(result.current.messages.filter(m => m.contentType === 'plan').map(m => m.id).sort()).toEqual(['101', '102']));
   const cached = client.getQueryData(['conversation-messages', 3660]);
   const polls = planPolls;
   await waitFor(() => expect(planPolls).toBeGreaterThan(polls));

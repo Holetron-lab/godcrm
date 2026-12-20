@@ -23,7 +23,7 @@ it('uses the bound row Space instead of the panel Space when creating a conversa
   const { result } = renderHook(() => usePanelConversationSpace({
     conversationId: null, partnerKey: 'agent:7', userId: 1,
     draft: { spaceId: 11, title: 'Row chat', boundRow: { table_id: 1708, row_id: 281014, space_id: 23 } },
-    attachments: [], onAttachmentError: vi.fn(), onCreated: vi.fn(),
+    onCreated: vi.fn(),
   }), { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
   expect(await result.current.ensureConversation()).toBe(44);
   expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/chat/conversations', expect.objectContaining({

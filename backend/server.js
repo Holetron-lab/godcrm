@@ -151,6 +151,7 @@ app.use(
         'style-src': ["'self'", 'https:', "'unsafe-inline'"],
         // Mail HTML embeds sender-hosted images; keep in sync with nginx.
         'img-src': ["'self'", 'https:', 'data:', 'blob:'],
+        'media-src': ["'self'", 'blob:'],
         'font-src': ["'self'", 'https:', 'data:'],
         'connect-src': ["'self'", 'wss:', 'https:'],
         'frame-src': ['https://www.youtube-nocookie.com', 'https://www.youtube.com']

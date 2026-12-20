@@ -7,7 +7,7 @@ import { spacesApi } from '../../api/spacesApi';
 import { useSpacesStore } from '../../store/spacesStore';
 import type { SpaceModel } from '../../types/space.types';
 import { useSpaceAccessLevel } from '../useSpaceAccessLevel';
-import { useSpacesQuery } from '../useSpacesQuery';
+import { spacesKeys, useDeleteSpaceMutation, useSpacesQuery } from '../useSpacesQuery';
 
 const space: SpaceModel = {
   id: 5, owner_id: 1, name: 'Shared space', type: 'business',
@@ -69,5 +69,28 @@ describe('space role refresh', () => {
     act(() => focusManager.setFocused(false));
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('space list races', () => {
+  it('does not append a space already received via refresh', () => {
+    useSpacesStore.getState().addSpace({ ...space });
+    expect(useSpacesStore.getState().spaces).toEqual([space]);
+  });
+
+  it('ignores a list fetched before deletion even if it resolves last', async () => {
+    let finish!: (spaces: SpaceModel[]) => void;
+    vi.spyOn(spacesApi, 'list').mockResolvedValue([])
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.spyOn(spacesApi, 'delete').mockResolvedValue(undefined);
+    const { result } = renderHook(() => ({
+      list: useSpacesQuery(), remove: useDeleteSpaceMutation(),
+    }), { wrapper });
+    await act(async () => {
+      await result.current.remove.mutateAsync({ spaceId: space.id, options: { conversationAction: 'detach' } });
+      finish([space]);
+    });
+    expect(useSpacesStore.getState().spaces).toEqual([]);
+    expect(client.getQueryData(spacesKeys.list())).toEqual([]);
   });
 });

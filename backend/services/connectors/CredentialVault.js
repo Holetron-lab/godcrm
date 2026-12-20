@@ -177,12 +177,13 @@ const vaultSingleton = new CredentialVault();
 
 /**
  * Single source of truth for resolving an active connector by space + type.
- * Returns the most-recent active row's decrypted payload merged with row metadata.
+ * Returns the requested active row or, when omitted, the most-recent active row's decrypted payload merged with row metadata.
  *
  * Used by MCP tools (ADR-0028 §3.7), agent skills, and automations.
  *
  * @param {number} spaceId
  * @param {string} typeSlug
+ * @param {number} [connectorId]
  * @returns {Promise<null | {
  *   id: number,
  *   type_slug: string,
@@ -197,15 +198,16 @@ const vaultSingleton = new CredentialVault();
  *   expires_at: Date|null
  * }>}
  */
-export async function getSpaceConnector(spaceId, typeSlug) {
+export async function getSpaceConnector(spaceId, typeSlug, connectorId) {
   const row = await dbGet(
     `SELECT id, type_slug, kind, display_name, status, scopes_granted,
             account_label, encrypted_payload, expires_at
        FROM space_connectors
       WHERE space_id = ? AND type_slug = ? AND status = 'active'
+        ${connectorId === undefined ? '' : 'AND id = ?'}
       ORDER BY id DESC
       LIMIT 1`,
-    [spaceId, typeSlug]
+    connectorId === undefined ? [spaceId, typeSlug] : [spaceId, typeSlug, connectorId]
   );
   if (!row) return null;
 

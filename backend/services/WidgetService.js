@@ -242,9 +242,10 @@ export async function getEffectiveWidgetConfig(widgetId, atomId) {
  */
 export async function getWidgetById(widgetId, { trx = null } = {}) {
   const get = trx ? (sql, params) => trx.get(sql, params) : dbGet;
-  // Join with dashboard and project to resolve the widget's owning hierarchy.
+  // Standalone module apps belong directly to a space and have no dashboard.
   const widget = await get(`
-    SELECT w.*, d.project_id, COALESCE(p.space_id, d.space_id) as space_id,
+    SELECT w.*, d.project_id,
+      COALESCE(p.space_id, d.space_id, CASE WHEN w.owner_kind = 'space' THEN w.owner_id END) AS space_id,
       CASE WHEN m.id IS NOT NULL THEN true ELSE false END as is_module,
       m.id as module_id,
       m.sidebar_order,

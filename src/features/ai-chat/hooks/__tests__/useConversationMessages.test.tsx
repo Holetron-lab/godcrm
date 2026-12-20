@@ -556,3 +556,18 @@ describe('ADR-078: Incremental polling with ?after parameter', () => {
     expect(result.current.isProcessing).toBe(false);
   }, 5000);
 });
+
+it('keeps the other send visible through confirmation and a late failure without loaded history', async () => {
+  mockApiClient.get.mockReturnValue(new Promise(() => {}));
+  let reject!: (error: Error) => void;
+  mockApiClient.post.mockReset().mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce({ data: { id: '2', content: 'B', timestamp: new Date() } });
+  const { result } = renderHook(() => useConversationMessages(7), { wrapper: createWrapper() });
+  const first = result.current.sendMessage({ content: 'A' });
+  await waitFor(() => expect(mockApiClient.post).toHaveBeenCalledTimes(1));
+  await result.current.sendMessage({ content: 'B' });
+  await waitFor(() => expect(result.current.messages.map(m => m.content).sort()).toEqual(['A', 'B']));
+  reject(new Error('failed'));
+  await expect(first).rejects.toThrow('failed');
+  await waitFor(() => expect(result.current.messages.map(m => m.id)).toEqual(['2']));
+});

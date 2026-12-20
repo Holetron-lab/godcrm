@@ -118,6 +118,8 @@ export function useMailMessage(spaceId: number | undefined, msgId: string | null
 export function useSyncMail(spaceId: number | undefined, connectorId: number | null) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: ['mail', 'sync', spaceId, connectorId],
+    scope: { id: `mail-sync:${spaceId}:${connectorId}` },
     mutationFn: (folder: MailFolderId) => mailApi.sync(spaceId!, folder, connectorId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['mail', 'messages', spaceId] });
@@ -148,24 +150,19 @@ export function useMailAutoSync(
   const sync = useSyncMail(spaceId, connectorId);
   const { mutateAsync } = sync;
   const pulled = useRef(new Set<string>());
-  const running = useRef(false);
+  const qc = useQueryClient();
   // Effects key off the folder *ids*, so toggling an unrelated bit of page state
   // doesn't restart the interval.
   const folderKey = folders.join(',');
 
   const pull = useCallback(
-    async (targets: MailFolderId[]) => {
-      if (running.current || !Number.isFinite(spaceId) || !connectorId) return;
-      running.current = true;
-      try {
-        for (const folder of targets) {
-          // A dead connector / unreachable IMAP must not kill the loop or surface
-          // as an unhandled rejection — the manual button still reports errors.
-          await mutateAsync(folder).catch(() => undefined);
-          pulled.current.add(`${spaceId}:${connectorId}:${folder}`);
-        }
-      } finally {
-        running.current = false;
+    (targets: MailFolderId[]) => {
+      if (!Number.isFinite(spaceId) || !connectorId) return;
+      // Queue immediately under this mailbox's scope, even during another pull.
+      for (const folder of targets) {
+        const key = `${spaceId}:${connectorId}:${folder}`;
+        pulled.current.add(key);
+        void mutateAsync(folder).catch(() => pulled.current.delete(key));
       }
     },
     [spaceId, connectorId, mutateAsync]
@@ -173,7 +170,7 @@ export function useMailAutoSync(
 
   useEffect(() => {
     const cold = folders.filter((f) => !pulled.current.has(`${spaceId}:${connectorId}:${f}`));
-    if (cold.length) void pull(cold);
+    if (cold.length) pull(cold);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderKey, spaceId, connectorId, pull]);
 
@@ -181,11 +178,11 @@ export function useMailAutoSync(
     if (!intervalMs) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      void pull(folders);
+      if (!qc.isMutating({ mutationKey: ['mail', 'sync', spaceId, connectorId] })) pull(folders);
     }, intervalMs);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folderKey, intervalMs, pull]);
+  }, [folderKey, intervalMs, pull, qc, spaceId, connectorId]);
 
   return sync;
 }
@@ -288,36 +285,69 @@ export function useUpdateScheduled(spaceId: number | undefined) {
  */
 export function useUpdateMessage(spaceId: number | undefined) {
   const qc = useQueryClient();
+  const mutationKey = ['mail', 'update', spaceId];
+  const queryKey = ['mail', 'messages', spaceId];
   return useMutation({
+    mutationKey,
     mutationFn: ({ id, patch }: { id: string; patch: MailPatch }) =>
       mailApi.update(spaceId!, id, patch),
     onMutate: async ({ id, patch }) => {
-      await qc.cancelQueries({ queryKey: ['mail', 'messages', spaceId] });
-      const snapshots = qc.getQueriesData<MailMessage[] | InfiniteData<MailMessagesPage>>({
-        queryKey: ['mail', 'messages', spaceId],
-      });
+      const detailKey = keys.message(spaceId, id);
+      await Promise.all([
+        qc.cancelQueries({ queryKey }),
+        qc.cancelQueries({ queryKey: detailKey }),
+      ]);
+      // A detail GET marks mail read. Patch the reader without re-fetching it.
+      const detail = qc.getQueryData<MailMessage>(detailKey);
+      if (detail) qc.setQueryData(detailKey, applyPatch(detail, patch));
+
+      const snapshots = qc.getQueriesData<MailList>({ queryKey });
       for (const [key, list] of snapshots) {
         if (!list) continue;
-        const patchList = (messages: MailMessage[]) => messages
-          .map((m) => (m.id === id ? applyPatch(m, patch) : m))
-          // A folder move drops the row out of the folder it's currently listed in.
-          .filter((m) => !(m.id === id && 'folder' in patch));
-        const next = Array.isArray(list) ? patchList(list) : {
-          ...list,
-          pages: list.pages.map(page => ({ ...page, messages: patchList(page.messages) })),
-        };
-        qc.setQueryData(key, next);
+        qc.setQueryData(key, mapLists(list, messages => patch.folder !== undefined
+          ? messages.filter(m => m.id !== id)
+          : messages.map(m => m.id === id ? applyPatch(m, patch) : m)
+        ));
       }
-      return { snapshots };
+      return { snapshots, detailKey, detail };
     },
-    onError: (_err, _vars, ctx) => {
-      ctx?.snapshots.forEach(([key, list]) => qc.setQueryData(key, list));
+    onSuccess: (message, _, ctx) => {
+      // The first GET may have been in flight when the user clicked a list row.
+      if (!ctx.detail && qc.getQueryState(ctx.detailKey)) qc.setQueryData(ctx.detailKey, message);
+    },
+    onError: (_err, { id, patch }, ctx) => {
+      if (!ctx) return;
+      if (ctx.detail) qc.setQueryData(ctx.detailKey, ctx.detail);
+      else if (qc.getQueryState(ctx.detailKey)) qc.invalidateQueries({ queryKey: ctx.detailKey });
+      for (const [key, before] of ctx.snapshots) {
+        if (!before) continue;
+        qc.setQueryData<MailList>(key, current => current && mapLists(current, (rows, page) => {
+          const prior = Array.isArray(before) ? before : before.pages[page]?.messages;
+          const index = prior?.findIndex(m => m.id === id) ?? -1;
+          if (!prior || index < 0) return rows;
+          // Restore just this row. Other PATCHes may already have succeeded.
+          if (patch.folder !== undefined && !rows.some(m => m.id === id)) {
+            return [...rows.slice(0, index), prior[index], ...rows.slice(index)];
+          }
+          return rows.map(m => m.id === id ? prior[index] : m);
+        }));
+      }
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['mail', 'messages', spaceId] });
+      if (qc.isMutating({ mutationKey }) > 1) return;
+      qc.invalidateQueries({ queryKey });
       qc.invalidateQueries({ queryKey: ['mail', 'folders', spaceId] });
     },
   });
+}
+
+type MailList = MailMessage[] | InfiniteData<MailMessagesPage>;
+
+function mapLists(list: MailList, update: (rows: MailMessage[], page: number) => MailMessage[]): MailList {
+  return Array.isArray(list) ? update(list, 0) : {
+    ...list,
+    pages: list.pages.map((page, i) => ({ ...page, messages: update(page.messages, i) })),
+  };
 }
 
 /** Merge a PATCH into a cached row for the optimistic update. */

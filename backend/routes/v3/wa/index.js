@@ -30,7 +30,7 @@ async function getWaWebhookSecret() {
 const DEFAULT_MAP_URL = process.env.WA_DEFAULT_MAP_URL || '/maps/office/main.json';
 
 // WorkAdventure URL
-const WA_URL = process.env.WA_URL || 'https://wa.hltrn.cc';
+const WA_URL = process.env.WA_URL?.replace(/\/+$/, '') || 'https://office.godcrm.ai';
 
 // Token expiry time (5 minutes)
 const TOKEN_EXPIRY_MS = 5 * 60 * 1000;
@@ -66,7 +66,7 @@ function matchRoomPattern(pattern, roomId) {
 
 /**
  * Extract space ID from playUri or roomId
- * @param {string} playUri - Play URI (e.g., /_/global/wa.hltrn.cc/maps/space/123/office.json)
+ * @param {string} playUri - Play URI (e.g., /_/global/office.godcrm.ai/maps/space/123/office.json)
  * @returns {number|null} Space ID or null
  */
 function extractSpaceId(playUri) {
@@ -671,7 +671,7 @@ router.get('/space-room/:spaceId', async (req, res) => {
     }
 
     // Build room URL — unique per space, served from same map template
-    const roomUrl = `${WA_URL}/_/global/wa.hltrn.cc/maps/space/${space.id}/office.json`;
+    const roomUrl = `${WA_URL}/_/global/${new URL(WA_URL).host}/maps/space/${space.id}/office.json`;
 
     apiLogger.info({ userId: req.user.id, spaceId: space.id, spaceName: space.name }, 'WA space room URL requested');
 

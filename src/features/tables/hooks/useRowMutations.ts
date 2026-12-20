@@ -21,10 +21,12 @@ interface PendingUpdate {
   value: unknown;
   prevValue: unknown; // original store value captured before ANY optimistic edit in the debounce window
   timer: ReturnType<typeof setTimeout>;
+  saving?: Promise<void>;
 }
 
 // Store pending updates by key (tableId-rowId-columnId)
 const pendingUpdates = new Map<string, PendingUpdate>();
+const latestReads = new Map<string, symbol>();
 
 // Get pending value for a cell
 export const getPendingValue = (tableId: string, rowId: string, columnId: string): unknown | undefined => {
@@ -54,7 +56,16 @@ interface ServerRowResponse {
  * be older than what the user is typing.
  */
 export const refreshRowFromServer = async (tableId: string, rowId: string): Promise<boolean> => {
-  const result = (await tablesApi.getRow(tableId, rowId, { includeRelations: true })) as ServerRowResponse | null;
+  const key = `${tableId}-${rowId}`;
+  const token = Symbol();
+  latestReads.set(key, token);
+  let result: ServerRowResponse | null;
+  try {
+    result = await tablesApi.getRow(tableId, rowId, { includeRelations: true });
+    if (latestReads.get(key) !== token) return false;
+  } finally {
+    if (latestReads.get(key) === token) latestReads.delete(key);
+  }
   if (!result?.row) return false;
   if (result.relations) useTablesStore.getState().setRelations(tableId, result.relations, 'merge');
   const columnNameById = new Map<string, string>();
@@ -80,20 +91,28 @@ export const useRowMutations = (tableId: string | null) => {
   const queryClient = useQueryClient();
 
   // Send the actual API request
-  const sendUpdate = useCallback(async (tId: string, rowId: string, columnId: string, value: unknown, prevValue: unknown) => {
+  const sendUpdate = useCallback(async (tId: string, rowId: string, columnId: string, pending: PendingUpdate) => {
+    const key = `${tId}-${rowId}-${columnId}`;
+    const { value, prevValue } = pending;
     try {
       await tablesApi.updateRow(tId, rowId, { [columnId]: value });
+      const latest = pendingUpdates.get(key);
+      if (latest === pending) pendingUpdates.delete(key);
+      else if (latest) latest.prevValue = value;
       flashCellSuccess(rowId, columnId);
       // Invalidate after successful API call
       queryClient.invalidateQueries({ queryKey: ['inline-nested-table-rows'] });
       // One cell went out, the whole row comes back: formulas and other
       // server-computed columns of this row update without a page reload.
-      try {
-        await refreshRowFromServer(tId, rowId);
-      } catch (refreshError) {
+      void refreshRowFromServer(tId, rowId).catch(refreshError => {
         logger.debug('[useRowMutations] row refresh after save failed', refreshError);
-      }
+      });
     } catch (error) {
+      // A newer edit keeps its optimistic value and the last confirmed rollback target.
+      if (pendingUpdates.get(key) === pending) {
+        pendingUpdates.delete(key);
+        updateCell(tId, rowId, columnId, prevValue);
+      }
       const err = error as Error & { code?: string; details?: Record<string, unknown> };
       // ADR-0011: intercept 409 VERIFICATION_REQUIRED / 403 VERIFICATION_IMMUTABLE
       // and surface the VerificationGateModal instead of a plain error toast.
@@ -109,9 +128,6 @@ export const useRowMutations = (tableId: string | null) => {
           offending_value?: string;
         };
         if (d.verification_column_id && d.verification_column_name) {
-          // Revert optimistic zustand update BEFORE opening the modal, so the user
-          // sees the original value restored while they read the gate prompt.
-          updateCell(tId, rowId, columnId, prevValue);
           openVerificationGate({
             tableId: tId,
             rowId,
@@ -146,17 +162,15 @@ export const useRowMutations = (tableId: string | null) => {
     }
     const preservedPrev = existing ? existing.prevValue : prevValue;
 
-    // Schedule new update after 1 second of inactivity
-    const timer = setTimeout(() => {
-      const pending = pendingUpdates.get(key);
-      if (pending) {
-        pendingUpdates.delete(key);
-        sendUpdate(tId, rowId, columnId, pending.value, pending.prevValue);
-      }
+    // Serialize writes to one cell, even if the previous request outlasts the debounce.
+    const timer = setTimeout(async () => {
+      if (pending.saving) await pending.saving;
+      if (pendingUpdates.get(key) !== pending) return;
+      pending.saving = sendUpdate(tId, rowId, columnId, pending);
     }, DEBOUNCE_MS);
 
-    // Store the pending update with latest value + preserved original
-    pendingUpdates.set(key, { value, prevValue: preservedPrev, timer });
+    const pending: PendingUpdate = { value, prevValue: preservedPrev, timer, saving: existing?.saving };
+    pendingUpdates.set(key, pending);
   }, [sendUpdate]);
 
   const mutation = useMutation({

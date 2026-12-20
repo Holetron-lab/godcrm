@@ -2,6 +2,7 @@ import { act, renderHook, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProvidersWrapper } from '@/tests/renderWithProviders';
 import { useAIChatPanelLogic } from '../useAIChatPanelLogic';
+import { useConversationMessages } from '@/features/ai-chat/hooks/useConversationMessages';
 
 const context = vi.hoisted(() => ({
   currentConversationId: 201 as number | null,
@@ -24,7 +25,7 @@ vi.mock('../useResizeHandlers', () => ({ useResizeHandlers: () => ({}) }));
 vi.mock('../usePanelContentWiring', () => ({ usePanelContentWiring: () => ({}) }));
 vi.mock('../useScheduledMessages', () => ({ useScheduledMessages: () => ({}) }));
 vi.mock('@/features/ai-chat/hooks/useVoiceNote', () => ({ useVoiceNote: () => ({}) }));
-vi.mock('@/features/ai-chat/hooks/useConversationMessages', () => ({ useConversationMessages: () => ({ sendMessage: send }) }));
+vi.mock('@/features/ai-chat/hooks/useConversationMessages', () => ({ useConversationMessages: vi.fn(() => ({ sendMessage: send })) }));
 vi.mock('@/features/ai-chat/hooks/useConversationSSE', () => ({ useConversationSSE: () => ({}) }));
 vi.mock('@/features/ai-chat/hooks/useInflightAgents', () => ({
   FEATURE_MULTI_AGENT_PRESENCE_V2: false, useInflightAgents: () => ({ agents: [] }),
@@ -44,6 +45,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   space = null;
   context.currentConversationId = 201;
+  context.isOpen = true;
   localStorage.clear();
   window.history.replaceState({}, '', '/');
   vi.mocked(apiClient.get).mockImplementation(async () => ({ data: { id: 201, created_by: 1, space_id: space, type: 'chat' } }));
@@ -60,15 +62,37 @@ function setup(type: 'agent' | 'user' | 'group' = 'group', fillContainer = false
   act(() => hook.result.current.setInputValue('Retain this text'));
   return hook;
 }
-it.each(['picker', 'drop', 'paste'] as const)('opens on %s without uploading or sending; cancellation preserves draft', async path => {
+it.each(['agent', 'user', 'group'] as const)('reactivates %s loading when the panel reopens and keeps embeds enabled', type => {
+  for (const fillContainer of [false, true]) {
+    const hook = setup(type, fillContainer);
+    const activeOptions = () => vi.mocked(useConversationMessages).mock.calls.at(type === 'agent' ? -1 : -2)?.[1];
+    expect(activeOptions()?.enabled).toBe(true);
+    context.isOpen = false;
+    hook.rerender();
+    expect(vi.mocked(useConversationMessages).mock.calls.slice(-2).some(([, options]) => options?.enabled)).toBe(fillContainer);
+    context.isOpen = true;
+    hook.rerender();
+    expect(activeOptions()?.enabled).toBe(true);
+    hook.unmount();
+  }
+});
+it.each(['picker', 'drop', 'paste'] as const)('defers Space selection after %s until send; cancellation preserves draft', async path => {
   const { result } = setup();
   act(() => {
     if (path === 'picker') result.current.events.handleFileSelect({ target: { files: [file], value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>);
     if (path === 'drop') result.current.events.handleDrop({ preventDefault: vi.fn(), dataTransfer: { files: [file] } } as unknown as React.DragEvent);
     if (path === 'paste') result.current.setAttachments(previous => [...previous, file]);
   });
+  await act(async () => {});
+  expect(result.current.conversationSpace.dialogOpen).toBe(false);
+  expect(result.current.attachments).toEqual([file]);
+  expect(filesApi.upload).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  let sending!: Promise<void>;
+  act(() => { sending = result.current.events.handleSubmit(); });
   await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
   act(() => result.current.conversationSpace.cancel());
+  await act(() => sending);
   expect(result.current.attachments).toEqual([file]);
   expect(result.current.inputValue).toBe('Retain this text');
   expect(filesApi.upload).not.toHaveBeenCalled();
@@ -77,9 +101,11 @@ it.each(['picker', 'drop', 'paste'] as const)('opens on %s without uploading or 
 it.each(['agent', 'user', 'group'] as const)('resumes %s send once after successful binding (main/embed shared hook)', async type => {
   const { result } = setup(type, type === 'agent');
   act(() => result.current.setAttachments([file]));
-  await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
   let sending!: Promise<void>;
   act(() => { sending = result.current.events.handleSubmit(); void result.current.events.handleSubmit(); });
+  await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
+  expect(filesApi.upload).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
   await act(() => result.current.conversationSpace.save(11));
   await act(() => sending);
   expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 11 });
@@ -89,13 +115,14 @@ it.each(['agent', 'user', 'group'] as const)('resumes %s send once after success
 it('preserves a draft after cancel then sends on explicit retry', async () => {
   const { result } = setup();
   act(() => result.current.setAttachments([file]));
-  await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
   let sending!: Promise<void>;
   act(() => { sending = result.current.events.handleSubmit(); });
-  await act(async () => {});
+  await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
   act(() => result.current.conversationSpace.cancel());
   await act(() => sending);
   expect(result.current.attachments).toEqual([file]);
+  expect(result.current.inputValue).toBe('Retain this text');
+  expect(filesApi.upload).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   act(() => { sending = result.current.events.handleSubmit(); });
   await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
@@ -126,10 +153,19 @@ it.each(['agent', 'user'] as const)('creates a single %s conversation and keeps 
   rerender(); // The mocked agent context does not notify React on its own.
   // The file picker belongs to the newly rendered conversation, not the old one.
   act(() => result.current.setAttachments([file]));
+  await act(async () => {});
+  expect(apiClient.post).not.toHaveBeenCalled();
+  expect(result.current.conversationSpace.dialogOpen).toBe(false);
+  let sending!: Promise<void>;
+  act(() => { sending = result.current.events.handleSubmit(); });
   await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
   act(() => result.current.conversationSpace.cancel());
-  await act(async () => {});
-  let sending!: Promise<void>;
+  await act(() => sending);
+  expect(result.current.currentConversationId ?? result.current.userConversationId).toBe(301);
+  expect(result.current.attachments).toEqual([file]);
+  expect(result.current.inputValue).toBe('Retain this text');
+  expect(filesApi.upload).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
   act(() => { sending = result.current.events.handleSubmit(); });
   await waitFor(() => expect(result.current.conversationSpace.dialogOpen).toBe(true));
   await act(() => result.current.conversationSpace.save(11));

@@ -154,7 +154,6 @@ export function AIChatProvider({ children, spaceId }: AIChatProviderProps) {
   const loadAgents = useCallback(async () => {
     if (!spaceId) {
       // If no spaceId, try to get agents from all AI spaces
-      setIsLoading(true);
       setIsLoadingAgents(true);
       setError(null);
 
@@ -170,13 +169,11 @@ export function AIChatProvider({ children, spaceId }: AIChatProviderProps) {
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load agents');
       } finally {
-        setIsLoading(false);
         setIsLoadingAgents(false);
       }
       return;
     }
 
-    setIsLoading(true);
     setIsLoadingAgents(true);
     setError(null);
 
@@ -194,7 +191,6 @@ export function AIChatProvider({ children, spaceId }: AIChatProviderProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load agents');
     } finally {
-      setIsLoading(false);
       setIsLoadingAgents(false);
     }
   }, [spaceId]); // Removed currentAgent dep — use ref to prevent infinite re-creation
@@ -202,11 +198,8 @@ export function AIChatProvider({ children, spaceId }: AIChatProviderProps) {
   // Reload agents when spaceId changes
   useEffect(() => {
     if (spaceId) {
-      // Reset current agent when space changes
-      setCurrentAgent(null);
-      setMessages([]);
-      setError(null);
-      // Load agents for new space
+      // Navigation changes the directory, not the selected conversation or draft.
+      // Widget routes can briefly have no space while their metadata loads.
       loadAgents();
     }
   }, [spaceId]); // Only depend on spaceId, not loadAgents to avoid infinite loop

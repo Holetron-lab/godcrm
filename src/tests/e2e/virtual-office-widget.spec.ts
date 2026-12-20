@@ -11,7 +11,7 @@ import { test, expect, Page } from '@playwright/test';
 // Test Configuration
 // ============================================================================
 
-const WORKADVENTURE_URL = 'https://wa.hltrn.cc';
+const WORKADVENTURE_URL = 'https://office.godcrm.ai';
 const DASHBOARD_URL = '/dashboard/1'; // Adjust based on actual dashboard ID
 
 // Mock API responses
@@ -164,7 +164,7 @@ test.describe('Virtual Office Widget', () => {
 
       // Verify new tab opened with correct URL
       const newPage = await pagePromise;
-      await expect(newPage).toHaveURL(new RegExp(WORKADVENTURE_URL));
+      await expect(newPage).toHaveURL(url => url.origin === WORKADVENTURE_URL);
     });
 
     test('button is disabled when not connected', async ({ page }) => {

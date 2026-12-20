@@ -1,3 +1,4 @@
+import { QuickLinksWidget } from './QuickLinksWidget';
 import { WidgetColumnVisibility } from '@/features/widgets/components/presets/WidgetColumnVisibility';
 import { useWidgetTableControls } from '@/features/widgets/hooks/useWidgetTableControls';
 import { WidgetTableLink } from '@/features/widgets/components/presets/WidgetTableLink';
@@ -347,6 +348,8 @@ export function WidgetViewPage() {
       .sort((a, b) => a.orderIndex - b.orderIndex);
 
     switch (widget.preset_name) {
+      case 'quick_links':
+        return <QuickLinksWidget {...props} />;
       case 'kanban_board': {
           // Get active status filters for the kanban group column
           const kanbanGroupColumnId = kanbanGroupColumn?.id;

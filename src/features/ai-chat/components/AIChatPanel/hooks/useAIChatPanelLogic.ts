@@ -2,7 +2,7 @@ import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useChatSearch } from './useChatSearch';
 import { useChatDeepLink } from './useChatDeepLink';
 /** All hook wiring for AIChatPanel — extracted to keep the render shell slim. */
-import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { logger } from '@/shared/utils/logger';
 import { apiClient } from '@/shared/utils/apiClient';
@@ -23,7 +23,7 @@ import { useSyncEffects } from './useSyncEffects';
 import { useScrollManagement } from './useScrollManagement';
 import { useEventHandlers } from './useEventHandlers';
 import { usePanelConversationSpace } from './useConversationSpace';
-import { useVoiceNote } from '../../../hooks/useVoiceNote';
+import { useVoiceMessage } from '../../../hooks/useVoiceMessage';
 import { useConversationMessages } from '../../../hooks/useConversationMessages';
 import { useConversationSSE } from '../../../hooks/useConversationSSE';
 import { useInflightAgents, FEATURE_MULTI_AGENT_PRESENCE_V2 } from '../../../hooks/useInflightAgents';
@@ -56,7 +56,7 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
       setPendingConversationId(pending => pending === id ? null : pending);
     }
   }, [loadConversation]);
-  const { state: chatState, actions: chatActions, bindDraftToConversation } = useChatState({
+  const { state: chatState, actions: chatActions } = useChatState({
     fillContainer: opts?.fillContainer, currentConversationId: storedAgentConversationId, pendingConversationId,
   });
   const {
@@ -195,12 +195,14 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     isFetchingNextPage: isFetchingOlderMessages, refetch: refetchUserMessages,
     markAsRead, pollingError: userPollingError, pollingStopped: userPollingStopped,
     reconnect: userReconnect, isLoading: isLoadingUserMessages,
+    isProcessing: userBackendProcessing,
+    processingAgentName: userBackendProcessingAgentName,
     activeAgents: userActiveAgents,
     fetchThinkingSteps: userFetchThinkingSteps, fetchToolStepsPreview: userFetchToolStepsPreview,
     fetchFullMessage: userFetchFullMessage, fetchToolSteps: userFetchToolSteps,
   } = useConversationMessages(userConversationId, {
     pageSize: CHAT_CONFIG.MESSAGE_PAGE_SIZE,
-    enabled: !!userConversationId && (chatPartner?.type === 'user' || chatPartner?.type === 'group'),
+    enabled: (isOpen || !!opts?.fillContainer) && !!userConversationId && (chatPartner?.type === 'user' || chatPartner?.type === 'group'),
     adaptivePolling: true, chatActivityState: 'active',
     currentUserId: currentUser?.id ? Number(currentUser.id) : undefined,
   });
@@ -220,7 +222,7 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     sendMessage: aiSendMessage, isSending: aiIsSending,
   } = useConversationMessages(currentConversationId, {
     pageSize: CHAT_CONFIG.MESSAGE_PAGE_SIZE,
-    enabled: !!currentConversationId && chatPartner?.type === 'agent',
+    enabled: (isOpen || !!opts?.fillContainer) && !!currentConversationId && chatPartner?.type === 'agent',
     adaptivePolling: true,
     chatActivityState: isAgentProcessing ? 'agent_processing' : 'active',
     currentUserId: currentUser?.id ? Number(currentUser.id) : undefined,
@@ -262,38 +264,6 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   useEffect(() => {
     setSseConnectedTracked(sseConnected);
   }, [sseConnected]);
-
-  // Reset infinite query cache before paint when panel reopens or conversation changes
-  const prevIsOpenForResetRef = useRef(isOpen);
-  const prevResetConvIdRef = useRef(currentConversationId);
-  const prevResetUserConvIdRef = useRef(userConversationId);
-  useLayoutEffect(() => {
-    const panelJustOpened = isOpen && !prevIsOpenForResetRef.current;
-    const convChanged = currentConversationId !== prevResetConvIdRef.current;
-    const userConvChanged = userConversationId !== prevResetUserConvIdRef.current;
-    prevIsOpenForResetRef.current = isOpen;
-    prevResetConvIdRef.current = currentConversationId;
-    prevResetUserConvIdRef.current = userConversationId;
-
-    if (panelJustOpened || convChanged || userConvChanged) {
-      const trimToFirstPage = (queryKey: unknown[]) => {
-        queryClient.setQueryData(queryKey, (old: any) => {
-          if (!old?.pages?.length || old.pages.length <= 1) return old;
-          return {
-            ...old,
-            pages: [old.pages[0]],
-            pageParams: [old.pageParams[0]],
-          };
-        });
-      };
-      if (currentConversationId) {
-        trimToFirstPage(['conversation-messages', currentConversationId]);
-      }
-      if (userConversationId) {
-        trimToFirstPage(['conversation-messages', userConversationId]);
-      }
-    }
-  }, [isOpen, currentConversationId, userConversationId, queryClient]);
 
   // Bidirectional sync: backend is_processing → context isAgentProcessing
   useEffect(() => {
@@ -370,27 +340,28 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
       participantIds: chatPartner?.type === 'user' ? [chatPartner.id] : (chatPartner?.participants ?? []).map(participant => participant.id),
       labId: ctx.labId, boundRow: boundRows[0],
     } : null,
-    attachments, onAttachmentError: setLocalError, onSaved: loadConversations,
+    onSaved: loadConversations,
     onCreated: id => {
-      bindDraftToConversation(id);
       if (chatPartner?.type === 'agent') setCurrentConversationId(id);
       else setUserConversationId(id);
       void loadConversations();
     },
   });
-  const voiceNote = useVoiceNote({
+  const voiceMessage = useVoiceMessage({
     scopeKey: conversationSpace.scopeKey,
-    resolveTarget: conversationSpace.resolveTarget,
-    assertTargetActive: conversationSpace.assertActive,
-    onSent: () => {
-      void loadConversations();
-      void refetchInbox();
+    resolveSpaceId: async () => {
+      conversationSpace.assertActive();
+      const target = await conversationSpace.resolveTarget();
+      conversationSpace.assertActive();
+      return target.spaceId;
     },
+    onResult: text => setInputValue(previous => previous + (previous && !/\s$/.test(previous) ? ' ' : '') + text),
+    onRecorded: file => setAttachments(previous => [...previous, file]),
   });
   const {
     isRecording, isProcessing: isTranscribing, error: voiceError,
     duration: recordingDuration, recordingStream, startRecording, stopRecording, cancelRecording,
-  } = voiceNote;
+  } = voiceMessage;
   const webSpeechAvailable = false;
 
   // ADR-078: React Query is the single source of truth for messages.
@@ -450,8 +421,11 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
 
   useSyncEffects({
     currentAgent, setChatOperatorId, setChatModelId, setChatSystemPrompt,
-    aiBackendProcessing, isAgentProcessing, setIsAgentProcessing, dismissProcessing,
-    aiBackendProcessingAgentName, setProcessingAgentName,
+    // Group/direct chats have their own polling state; the inactive AI poll cannot clear their indicator.
+    aiBackendProcessing: chatPartner?.type === 'agent' ? aiBackendProcessing : userBackendProcessing,
+    isAgentProcessing, setIsAgentProcessing, dismissProcessing,
+    aiBackendProcessingAgentName: chatPartner?.type === 'agent' ? aiBackendProcessingAgentName : userBackendProcessingAgentName,
+    setProcessingAgentName,
     userConversationId, userConversationData, markAsRead, refetchUnread,
     isOpen, agents, defaultAgentId, selectAgent, loadAgents, loadConversations,
     isMobile, chatPartner: chatPartner as any, setChatPartner: setChatPartner as any,
@@ -538,7 +512,6 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
 
   const events = useEventHandlers({
     conversationSpace,
-    bindDraftToConversation,
     inputValue, setInputValue: setInputValue as any,
     attachments, setAttachments: setAttachments as any,
     mentionedUsers: mentionedUsers as any, setMentionedUsers: setMentionedUsers as any,
@@ -745,7 +718,6 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     userFetchThinkingSteps, userFetchToolStepsPreview, userFetchFullMessage, userFetchToolSteps,
 
     // Voice
-    voiceNote,
     isRecording, isTranscribing, voiceError, recordingDuration, recordingStream,
     startRecording, stopRecording, cancelRecording,
 

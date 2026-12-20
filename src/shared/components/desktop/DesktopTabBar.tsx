@@ -8,9 +8,9 @@
  */
 
 import { useRef, useEffect, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { X, Circle, Home, LayoutDashboard, Settings, HelpCircle } from 'lucide-react';
-import { useTabsStore, Tab, getTabTypeFromPath } from '@/shared/stores/tabsStore';
+import { useTabsStore, Tab } from '@/shared/stores/tabsStore';
 import { isDesktopApp } from '@/shared/types/electron.types';
 import { cn } from '@/shared/utils/cn';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
@@ -108,14 +108,12 @@ export const DesktopTabBar = () => {
   const { language } = useLanguage();
   const t = (ru: string, en: string) => (language === 'ru' ? ru : en);
   const navigate = useNavigate();
-  const location = useLocation();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   
-  const { tabs, activeTabId, openTab, closeTab, setActiveTab, closeOtherTabs, getTabByPath } = useTabsStore();
+  const { tabs, activeTabId, closeTab, setActiveTab, closeOtherTabs, closeAllTabs } = useTabsStore();
   
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
 
-  const activeTab = tabs.find(t => t.id === activeTabId);
   const otherTabs = tabs.filter(t => t.id !== activeTabId);
 
   const handleTabClick = (tab: Tab) => {
@@ -157,18 +155,14 @@ export const DesktopTabBar = () => {
   const handleContextAction = (action: 'close' | 'closeOthers' | 'closeAll') => {
     if (!contextMenu) return;
     
-    switch (action) {
-      case 'close':
-        handleCloseTab({ stopPropagation: () => {} } as React.MouseEvent, contextMenu.tabId);
-        break;
-      case 'closeOthers':
-        closeOtherTabs(contextMenu.tabId);
-        break;
-      case 'closeAll':
-        closeTab(contextMenu.tabId);
-        // Navigate home after closing all
-        navigate('/');
-        break;
+    if (action === 'close') {
+      handleCloseTab({ stopPropagation: () => {} } as React.MouseEvent, contextMenu.tabId);
+    } else {
+      if (action === 'closeOthers') closeOtherTabs(contextMenu.tabId);
+      else closeAllTabs();
+      // Bulk close keeps dirty tabs. Follow the remaining active tab, if any.
+      const state = useTabsStore.getState();
+      navigate(state.tabs.find(tab => tab.id === state.activeTabId)?.path ?? '/');
     }
     handleCloseContextMenu();
   };

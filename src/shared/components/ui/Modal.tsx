@@ -37,6 +37,7 @@ export interface ModalProps {
   className?: string;     // Custom CSS class
   contentClassName?: string;
   restoreFocus?: boolean;
+  closeLabel?: string;
 }
 
 export const Modal = ({
@@ -54,7 +55,8 @@ export const Modal = ({
   heightOffset = 300,
   className,
   contentClassName,
-  restoreFocus = false
+  restoreFocus = false,
+  closeLabel = 'Close'
 }: ModalProps) => {
   const openerRef = useRef<HTMLElement | null>(null);
   // Snapshot before React removes a menu item that opened this dialog.
@@ -154,7 +156,7 @@ export const Modal = ({
           )}
           <Dialog.Close asChild>
             <button
-              aria-label="Close"
+              aria-label={closeLabel}
               className="absolute right-4 top-4 rounded-full p-2 text-[var(--text-secondary)] transition hover:bg-[var(--bg-secondary)]"
             >
               ×

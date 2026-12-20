@@ -35,6 +35,7 @@ it.each(['agent_status', 'plan'])('keeps the main poll when the interval changes
       return { data: { messages: types === 'agent_status' ? [status] : [] } };
     }
     if (!url.includes('/messages')) return { data: { id: 3692 } };
+    if (!params.has('after')) return { data: { messages: [previous], hasMore: false } };
     const after = Number(params.get('after'));
     cursors.push(after);
     return { data: { messages: [user, step].filter(m => Number(m.id) > after), is_processing: true,
@@ -70,6 +71,10 @@ it('ignores a main poll that resolves after switching conversations', async () =
   const pending = new Promise<void>(resolve => { release = resolve; });
   let started = false;
   vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+    if (url.includes('/messages?') && !url.includes('after=')) {
+      const id = url.includes('/1/messages?') ? '100' : '200';
+      return { data: { messages: [{ id, role: 'user', content: 'History', timestamp }], hasMore: false } };
+    }
     if (url.includes('/1/messages?after=')) {
       started = true;
       await pending;
@@ -86,8 +91,7 @@ it('ignores a main poll that resolves after switching conversations', async () =
   try {
     await waitFor(() => expect(started).toBe(true));
     rerender({ id: 2 });
-    // Switching chats resets and refetches the old query; let that settle first.
-    await waitFor(() => expect(client.getQueryData(['conversation-messages', 1])).toBeDefined());
+    await waitFor(() => expect(result.current.messages.map(m => m.id)).toEqual(['200']));
     const oldCache = client.getQueryData(['conversation-messages', 1]);
     await act(async () => { release(); await pending; });
     expect(result.current.isProcessing).toBe(false);

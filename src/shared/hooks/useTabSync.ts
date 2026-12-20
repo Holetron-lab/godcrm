@@ -20,7 +20,7 @@ interface TabInfo {
  */
 export const useTabSync = (tabInfo?: TabInfo) => {
   const location = useLocation();
-  const { openTab, getTabByPath, updateTabTitle, activeTabId, tabs } = useTabsStore();
+  const { openTab, getTabByPath, updateTabTitle, activeTabId, setActiveTab } = useTabsStore();
 
   useEffect(() => {
     // Only in desktop app
@@ -34,6 +34,7 @@ export const useTabSync = (tabInfo?: TabInfo) => {
     const existingTab = getTabByPath(path);
 
     if (existingTab) {
+      if (existingTab.id !== activeTabId) setActiveTab(existingTab.id);
       // Tab exists - update if we have new info
       if (tabInfo?.title && tabInfo.title !== existingTab.title) {
         updateTabTitle(existingTab.id, tabInfo.title, tabInfo.icon);

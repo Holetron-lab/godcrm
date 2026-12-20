@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { spacesApi } from '../api/spacesApi';
 import { useSpacesStore } from '../store/spacesStore';
-import type { CreateSpacePayload, DeleteSpacePayload } from '../types/space.types';
+import type { CreateSpacePayload, DeleteSpacePayload, SpaceModel } from '../types/space.types';
 
 // Query Keys
 export const spacesKeys = {
@@ -24,13 +24,16 @@ export const useSpacesQuery = () => {
 
   return useQuery({
     queryKey: spacesKeys.list(),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
         const spaces = await spacesApi.list();
+        // A cancelled query must not publish its stale response to Zustand.
+        if (signal.aborted) return spaces;
         setSpaces(spaces);
         setError(null);
         return spaces;
       } catch (error) {
+        if (signal.aborted) throw error;
         const message = error instanceof Error ? error.message : 'Failed to load spaces';
         setError(message);
         throw error;
@@ -94,7 +97,8 @@ export const useCreateSpaceMutation = () => {
 
   return useMutation({
     mutationFn: (payload: CreateSpacePayload) => spacesApi.create(payload),
-    onSuccess: (newSpace) => {
+    onSuccess: async (newSpace) => {
+      await queryClient.cancelQueries({ queryKey: spacesKeys.lists() });
       addSpace(newSpace);
       queryClient.invalidateQueries({ queryKey: spacesKeys.lists() });
       setError(null);
@@ -112,7 +116,11 @@ export const useDeleteSpaceMutation = () => {
 
   return useMutation({
     mutationFn: ({ spaceId, options }: { spaceId: number; options: DeleteSpacePayload }) => spacesApi.delete(spaceId, options),
-    onSuccess: (_, { spaceId }) => {
+    onSuccess: async (_, { spaceId }) => {
+      await queryClient.cancelQueries({ queryKey: spacesKeys.lists() });
+      queryClient.setQueryData<SpaceModel[]>(spacesKeys.list(), spaces =>
+        spaces?.filter(space => space.id !== spaceId)
+      );
       removeSpace(spaceId);
       queryClient.invalidateQueries({ queryKey: spacesKeys.lists() });
       setError(null);

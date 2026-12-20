@@ -357,7 +357,7 @@ export function TicketCardContent({
           {/* Row 2: ID + Status dropdown + Priority dropdown */}
           <div className="flex items-center gap-2 flex-wrap">
             {/* ID badge */}
-            <span className={cn('font-mono text-blue-400', labelSize)}>#{ticket.id}</span>
+            <span className={cn('font-mono text-[var(--text-secondary)]', labelSize)}>#{ticket.id}</span>
             
             {/* Status dropdown */}
             <div className="relative">

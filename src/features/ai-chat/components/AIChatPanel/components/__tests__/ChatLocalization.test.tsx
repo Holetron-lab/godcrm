@@ -25,7 +25,7 @@ function Example() {
       markdownEnabled={false} setMarkdownEnabled={noop} showTerminal={false} setShowTerminal={noop}
       isRecording={false} isTranscribing={false} voiceError={null} recordingDuration={0}
       startRecording={noop} stopRecording={noop} cancelRecording={noop} voiceMode="whisper"
-      isLoading={false} isAgentProcessing={false} stopAgent={noop} handleSubmit={noop}
+      isLoading={false} handleSubmit={noop}
       handleFileSelect={noop} fileInputRef={fileInputRef} availableMentionUsers={[]}
       availableSlashAgents={[]} panelMode="full" />
     <AgentWorkingIndicator metadata={{ agent_status: 'starting', agent_action: 'Запускается...', placeholder: true }} />

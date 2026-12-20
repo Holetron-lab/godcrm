@@ -94,17 +94,14 @@ export const WidgetPickerContent = memo(function WidgetPickerContent({
     async (widgetId: number) => {
       try {
         await toggleFavorite(widgetId);
-        // Update selected widget if it was the one toggled
-        if (selectedWidget?.widget_id === widgetId) {
-          setSelectedWidget((prev) =>
-            prev ? { ...prev, is_favorite: !prev.is_favorite } : null
-          );
-        }
+        setSelectedWidget(prev =>
+          prev?.widget_id === widgetId ? { ...prev, is_favorite: !prev.is_favorite } : prev
+        );
       } catch (err) {
         logger.error('Failed to toggle favorite:', err);
       }
     },
-    [toggleFavorite, selectedWidget]
+    [toggleFavorite]
   );
 
   // Handle add widget to dashboard

@@ -1,7 +1,7 @@
 {
   "note": "Known-failing tests on main. Regenerate with: npm run test:baseline -- --update",
-  "recordedAt": "2026-12-07T08:31:38.950Z",
-  "commit": "cf7de5f",
+  "recordedAt": "2026-12-17T07:46:08.509Z",
+  "commit": "c5aa6d5",
   "host": "v927774.hosted-by-vdsina.com",
   "database": "godcrm_test",
   "workers": 1,

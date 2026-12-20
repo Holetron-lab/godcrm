@@ -63,6 +63,13 @@ export const HeaderBreadcrumbs = ({
       name: t('nav.help') || 'Help'
     });
   } else if (isMailPage) {
+    if (currentSpace) {
+      items.push({
+        icon: currentSpace.icon || '📁',
+        name: currentSpace.name,
+        href: `/spaces/${currentSpace.id}/dashboard`
+      });
+    }
     items.push({
       icon: '✉️',
       name: t('nav.mail') || 'Mail'

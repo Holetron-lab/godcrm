@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useRequestedFocus } from '@/shared/hooks/useRequestedFocus';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { logger } from '@/shared/utils/logger';
@@ -40,8 +42,10 @@ export function CardDetailModal({
 }: CardDetailModalProps) {
   // ADR-0060 P5c — read-only when rendered inside a public surface. Inline-edit
   // affordances and double-click handlers are short-circuited via `startEdit`.
+  const { t, language } = useLanguage();
+  const locale = language === 'ru' ? 'ru-RU' : 'en-US';
   const isPublicReadOnly = useIsPublicReadOnly();
-  const editTitle = isPublicReadOnly ? undefined : 'Двойной клик для редактирования';
+  const editTitle = isPublicReadOnly ? undefined : t('kanban.doubleClickToEdit');
 
   const [editingField, setEditingField] = useState<string | null>(null);
   const editInputRef = useRequestedFocus<HTMLInputElement>(isOpen ? editingField : null);
@@ -228,8 +232,8 @@ export function CardDetailModal({
         // Check if this is a relation column and use relationData for label
         const relationConfig = column.config?.relation;
         const relationTableId = relationConfig?.table_id || relationConfig?.tableId;
-        let displayValue = String(value);
-        let color = getOptionColor(displayValue, column);
+        let displayValue = column.config?.options?.find(option => option.value === String(value))?.label || String(value);
+        let color = getOptionColor(String(value), column);
 
         if (relationTableId && relationData) {
           const tableMap = relationData.get(String(relationTableId)) || relationData.get(Number(relationTableId));
@@ -263,7 +267,7 @@ export function CardDetailModal({
                   className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
                   style={color ? { backgroundColor: `${color}20`, color } : {}}
                 >
-                  {String(v)}
+                  {column.config?.options?.find(option => option.value === String(v))?.label || String(v)}
                 </span>
               );
             })}
@@ -271,12 +275,12 @@ export function CardDetailModal({
         );
       }
       case 'checkbox':
-        return <span className={value ? 'text-green-500 text-sm' : 'text-[var(--text-tertiary)] text-sm'}>{value ? '✓ Да' : '✗ Нет'}</span>;
+        return <span className={value ? 'text-green-500 text-sm' : 'text-[var(--text-tertiary)] text-sm'}>{value ? `✓ ${t('kanban.yes')}` : `✗ ${t('kanban.no')}`}</span>;
       case 'date':
-        return <span className="text-sm">{value ? new Date(String(value)).toLocaleDateString('ru-RU') : ''}</span>;
+        return <span className="text-sm">{value ? new Date(String(value)).toLocaleDateString(locale) : ''}</span>;
       case 'datetime':
       case 'time':
-        return <span className="text-sm">{value ? new Date(String(value)).toLocaleString('ru-RU') : ''}</span>;
+        return <span className="text-sm">{value ? new Date(String(value)).toLocaleString(locale) : ''}</span>;
       case 'url':
         return (
           <a href={String(value)} target="_blank" rel="noopener noreferrer" className="text-[var(--color-primary-500)] hover:underline text-sm truncate block">
@@ -311,6 +315,7 @@ export function CardDetailModal({
             }));
             return (
               <select
+            aria-label={column.displayName || column.name}
                 value={String(currentValue || '')}
                 onChange={(e) => handleFieldChange(column.name, e.target.value)}
                 className="w-full px-2 py-1.5 text-sm rounded-md border border-[var(--border-primary)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary-500)]"
@@ -328,6 +333,7 @@ export function CardDetailModal({
         const options = column.config?.options || [];
         return (
           <select
+            aria-label={column.displayName || column.name}
             value={String(currentValue || '')}
             onChange={(e) => handleFieldChange(column.name, e.target.value)}
             className="w-full px-2 py-1.5 text-sm rounded-md border border-[var(--border-primary)] bg-[var(--bg-primary)] text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary-500)]"
@@ -420,6 +426,7 @@ export function CardDetailModal({
 
     return (
       <select
+        aria-label={column.displayName || column.name}
         value={String(value || '')}
         onChange={(e) => handleRelationChange(e.target.value)}
         disabled={saving || isPublicReadOnly}
@@ -433,7 +440,7 @@ export function CardDetailModal({
     );
   };
 
-  const cardTitle = String(card?.data?.[effectiveTitleField] || 'Без названия');
+  const cardTitle = String(card?.data?.[effectiveTitleField] || t('kanban.untitled'));
   const rawStatus = groupByField ? card?.data?.[groupByField] : null;
   const cardStatus = rawStatus ? String(rawStatus) : ''; 
   const statusColumn = groupByField ? cols.find(c => c.name === groupByField) : null;
@@ -478,7 +485,7 @@ export function CardDetailModal({
     const isFieldEditing = editingField === column.name;
     const relationConfig = column.config?.relation;
     const relationTableId = relationConfig?.table_id || relationConfig?.tableId;
-    const isRelationSelect = column.type === 'select' && relationTableId && relationData;
+    const isRelationSelect = (column.type === 'select' || column.type === 'relation') && relationTableId && relationData;
 
     return (
       <div key={column.id} className="group">
@@ -496,13 +503,13 @@ export function CardDetailModal({
                 disabled={saving}
                 className="px-2 py-0.5 text-xs bg-[var(--color-primary-500)] text-white rounded hover:bg-[var(--color-primary-600)] disabled:opacity-50"
               >
-                {saving ? '...' : 'OK'}
+                {saving ? t('common.saving') : t('kanban.confirm')}
               </button>
               <button
                 onClick={() => handleInlineCancel(column.name)}
                 className="px-2 py-0.5 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] rounded"
               >
-                Отмена
+                {t('common.cancel')}
               </button>
             </div>
           </div>
@@ -528,15 +535,15 @@ export function CardDetailModal({
 
     return (
       <div key={column.id} className="mb-4">
-        <label className="block text-xs font-medium text-[var(--text-tertiary)] mb-2 uppercase tracking-wide">
-          {column.displayName || column.name}
-        </label>
-        {!isPublicReadOnly && !isFieldEditing && <button
-          type="button"
-          className="mb-2 text-xs underline text-[var(--text-secondary)] focus-visible:ring-2"
-          aria-label={`Редактировать ${column.displayName || column.name}`}
-          onClick={() => startEdit(column.name, value)}
-        >Редактировать</button>}
+        <div className="block text-xs font-medium text-[var(--text-tertiary)] mb-2 uppercase tracking-wide">
+          {!isPublicReadOnly && !isFieldEditing ? (
+            <button type="button" className="text-left uppercase rounded focus-visible:[outline:auto]"
+              aria-label={t('kanban.editField', { field: column.displayName || column.name })}
+              onClick={() => startEdit(column.name, value)}>
+              {column.displayName || column.name}
+            </button>
+          ) : column.displayName || column.name}
+        </div>
         {isFieldEditing ? (
           <div className="space-y-2">
             <textarea
@@ -556,13 +563,13 @@ export function CardDetailModal({
                 disabled={saving}
                 className="px-2 py-0.5 text-xs bg-[var(--color-primary-500)] text-white rounded hover:bg-[var(--color-primary-600)] disabled:opacity-50"
               >
-                {saving ? '...' : 'OK'}
+                {saving ? t('common.saving') : t('kanban.confirm')}
               </button>
               <button
                 onClick={() => handleInlineCancel(column.name)}
                 className="px-2 py-0.5 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] rounded"
               >
-                Отмена
+                {t('common.cancel')}
               </button>
             </div>
           </div>
@@ -590,7 +597,11 @@ export function CardDetailModal({
     <>
       <Modal
         open={isOpen}
+        header={<></>}
+        title={cardTitle}
+        description={t('kanban.rowDetails')}
         restoreFocus
+        closeLabel={t('common.close')}
         onOpenChange={(v) => !v && onClose()}
         size="2xl"
         fixedHeight
@@ -607,9 +618,9 @@ export function CardDetailModal({
                   className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold flex-shrink-0${isPublicReadOnly ? '' : ' cursor-pointer hover:opacity-80'}`}
                   style={statusColor ? { backgroundColor: `${statusColor}20`, color: statusColor } : {}}
                   onDoubleClick={() => !isPublicReadOnly && groupByField && setEditingField(groupByField)}
-                  title={isPublicReadOnly ? undefined : 'Двойной клик для редактирования статуса'}
+                  title={isPublicReadOnly ? undefined : t('kanban.doubleClickToEditStatus')}
                 >
-                  {cardStatus}
+                  {statusColumn?.config?.options?.find(option => option.value === cardStatus)?.label || cardStatus}
                 </span>
               )}
               <span className="text-xs text-[var(--text-tertiary)] bg-[var(--bg-secondary)] px-2 py-0.5 rounded flex-shrink-0">
@@ -628,10 +639,10 @@ export function CardDetailModal({
                       if (e.key === 'Escape') handleInlineCancel(effectiveTitleField);
                     }}
                   />
-                  <button onClick={() => handleInlineSave(effectiveTitleField)} className="p-1 text-green-500 hover:bg-green-500/10 rounded">
+                  <button aria-label={t('common.save')} onClick={() => handleInlineSave(effectiveTitleField)} className="p-1 text-green-500 hover:bg-green-500/10 rounded">
                     <Check className="w-4 h-4" />
                   </button>
-                  <button onClick={() => handleInlineCancel(effectiveTitleField)} className="p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] rounded">
+                  <button aria-label={t('common.cancel')} onClick={() => handleInlineCancel(effectiveTitleField)} className="p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] rounded">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -650,7 +661,7 @@ export function CardDetailModal({
                   <button
                     onClick={() => onOpenChat(String(card.id))}
                     className="p-1.5 rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] hover:text-[var(--color-primary-500)] transition"
-                    title="Open chat"
+                    title={t('kanban.openChat')} aria-label={t('kanban.openChat')}
                   >
                     <MessageCircle className="w-4 h-4" />
                   </button>
@@ -659,7 +670,7 @@ export function CardDetailModal({
                   <button
                     onClick={() => onAttachToChat(String(card.id))}
                     className="p-1.5 rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] hover:text-[var(--color-primary-500)] transition"
-                    title="Attach to chat"
+                    title={t('kanban.attachToChat')} aria-label={t('kanban.attachToChat')}
                   >
                     <MessageCirclePlus className="w-4 h-4" />
                   </button>
@@ -668,7 +679,7 @@ export function CardDetailModal({
                   <button
                     onClick={() => onAttachToMessage(String(card.id))}
                     className="p-1.5 rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] hover:text-[var(--color-primary-500)] transition"
-                    title="Attach to message"
+                    title={t('kanban.attachToMessage')} aria-label={t('kanban.attachToMessage')}
                   >
                     <Paperclip className="w-4 h-4" />
                   </button>
@@ -705,7 +716,7 @@ export function CardDetailModal({
                 <div className="flex items-center gap-3 text-[10px] text-[var(--text-tertiary)]">
                   <span className="flex items-center gap-1">
                     <Clock className="w-3 h-3" />
-                    {typeof card.created_at === 'string' || typeof card.created_at === 'number' ? new Date(card.created_at).toLocaleString('ru-RU') : '—'}
+                    {typeof card.created_at === 'string' || typeof card.created_at === 'number' ? new Date(card.created_at).toLocaleString(locale) : '—'}
                   </span>
                 </div>
               </div>
@@ -722,12 +733,18 @@ export function CardDetailModal({
           </div>
 
           {/* Bottom close button */}
-          <div className="flex-shrink-0 px-5 py-3 border-t border-[var(--border-primary)] flex justify-end">
+          <div className="flex-shrink-0 px-5 py-3 border-t border-[var(--border-primary)] flex items-center justify-end gap-3">
+            {tableId && !isPublicReadOnly && (
+              <Link to={`/tables/${tableId}`} onClick={onClose}
+                className="mr-auto text-sm text-[var(--color-primary-500)] hover:underline rounded focus-visible:[outline:auto]">
+                {t('kanban.goToTable')}
+              </Link>
+            )}
             <button
               onClick={onClose}
               className="px-4 py-1.5 text-sm rounded-lg border border-[var(--border-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition-colors"
             >
-              Закрыть
+              {t('common.close')}
             </button>
           </div>
         </div>

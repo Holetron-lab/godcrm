@@ -37,7 +37,7 @@ vi.mock('../../../database/connection.js', async (original) => {
 });
 import { dbRun, dbGet, dbAll, destroyAdapter } from '../../../database/connection.js';
 import vault from '../../secrets/SecretsVault.js';
-import { changeForgejoClient } from '../forgejoProvisioning.js';
+import { changeForgejoClient, changeOfficeClient } from '../forgejoProvisioning.js';
 
 beforeAll(async () => {
   expect((await dbGet('SELECT current_database() AS name')).name).toBe('godcrm_test');
@@ -84,6 +84,27 @@ test('concurrent provisioning commits one encrypted secret, one client and two a
   expect((await dbGet(`SELECT is_active FROM ${state.schema}.oidc_clients`)).is_active).toBe(0);
   await changeForgejoClient({ action: 'enable', actor: 1 });
   expect((await dbGet(`SELECT encrypted_payload FROM ${state.schema}._secrets`)).encrypted_payload).toEqual(previous);
+});
+
+test('office has its own fixed callback, vault key, audit and independent lifecycle', async () => {
+  const provision = { actor: 1, action: 'provision' };
+  await expect(changeOfficeClient({ ...provision, actor: 2 })).rejects.toThrow('OWNER_REQUIRED');
+  await changeForgejoClient(provision);
+  const office = await changeOfficeClient(provision);
+  expect(office).toMatchObject({ client_id: 'workadventure-office', changed: true });
+  const row = await dbGet(`SELECT * FROM ${state.schema}.oidc_clients WHERE client_id = $1`, [office.client_id]);
+  expect(row).toMatchObject({ client_secret: null, secret_ref: 'oidc_workadventure_office_client_secret',
+    redirect_uris: '["https://office.godcrm.ai/openid-callback"]', allowed_scopes: '["openid","profile","email"]',
+    token_endpoint_auth_method: 'client_secret_basic', is_active: 1 });
+  const secret = await dbGet(`SELECT encrypted_payload FROM ${state.schema}._secrets WHERE key = $1`, [row.secret_ref]);
+  expect(secret.encrypted_payload.ct).toBeTruthy();
+  expect(await changeOfficeClient(provision)).toMatchObject({ changed: false });
+  expect(await dbGet(`SELECT encrypted_payload FROM ${state.schema}._secrets WHERE key = $1`, [row.secret_ref])).toEqual(secret);
+  await changeOfficeClient({ actor: 1, action: 'disable' });
+  await expect(changeOfficeClient(provision)).rejects.toThrow('CLIENT_DISABLED_CONFLICT');
+  expect(await dbAll(`SELECT client_id FROM ${state.schema}.oidc_clients WHERE is_active = 1`)).toEqual([{ client_id: 'forgejo' }]);
+  expect(await dbGet(`SELECT action FROM ${state.schema}.audit_log WHERE entity_id = $1 AND action = $2`,
+    [office.client_id, 'oidc.workadventure-office.disable'])).toBeTruthy();
 });
 
 test('audit failure rolls back client AND vault; retry succeeds without an orphan', async () => {

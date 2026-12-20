@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/shared/utils/cn';
 import { ChatTurn } from './ChatMessages/ChatTurn';
-import { ProcessingStatusBar, type ProcessingActiveAgent } from './ProcessingStatusBar';
+import type { ProcessingActiveAgent } from './ProcessingStatusBar';
 import { groupMessagesIntoTurns } from '../../../utils/groupMessagesIntoTurns';
 import { useMentionUsers } from '../../../components/MentionUsersContext';
 import type { ChatMessage } from '../../../types';
@@ -29,11 +29,7 @@ interface MessagesAreaProps {
   displayMessages: ChatMessage[];
   markdownEnabled: boolean;
   isAgentProcessing: boolean;
-  processingAgentName: string | undefined | null;
-  /** Epoch ms when processing began — ProcessingStatusBar owns the tick. */
-  processingStartedAt: number | null | undefined;
-  /** ADR-0057-A WP-A: backend's `active_agents[]`; when 2+ entries, the
-   *  status bar switches to multi-agent rows keyed by agent_user_id. */
+  /** Backend presence used to mark each agent's own message as active. */
   activeAgents?: ProcessingActiveAgent[];
   stopAgent: () => void;
   messageReactions: Record<number, Record<string, { user_id: number; user_name: string }[]>>;
@@ -116,7 +112,7 @@ function MessagesAreaImpl(props: MessagesAreaProps) {
   const { t } = useLanguage();
   const {
     chatMode, chatPartner, displayMessages, markdownEnabled, isAgentProcessing,
-    processingAgentName, processingStartedAt, activeAgents, stopAgent, messageReactions, quickEmojis,
+    activeAgents, stopAgent, messageReactions, quickEmojis,
     currentUserId, currentUser, onReact, onCopy, onForward, onMove, isChatOwner,
     onPin, onUnpin, canPin, onDelete,
     onCheckboxClick, onMentionClick, onOpenTerminal, sendMessage, currentAgent,
@@ -315,15 +311,6 @@ function MessagesAreaImpl(props: MessagesAreaProps) {
               />
             ))}
 
-            {/* Processing status bar — owns its own 1Hz tick so it does not
-                invalidate the whole MessagesArea on every elapsed second. */}
-            <ProcessingStatusBar
-              isAgentProcessing={isAgentProcessing}
-              processingAgentName={processingAgentName}
-              processingStartedAt={processingStartedAt}
-              activeAgents={activeAgents}
-              stopAgent={stopAgent}
-            />
             <div ref={messagesEndRef} />
           </div>
         )}

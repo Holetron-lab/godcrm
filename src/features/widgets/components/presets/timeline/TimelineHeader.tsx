@@ -12,8 +12,12 @@ import {
 } from 'lucide-react';
 import { TIME_SCALE_OPTIONS } from './timeline-constants';
 import type { TimeScale, StepSize, TimelineItem, TimelineRowData } from './types';
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 
 interface TimelineHeaderProps {
+  viewModeLabels?: { timeline: string; gantt: string };
+  children?: React.ReactNode;
+  dependenciesAvailable?: boolean;
   viewStartDate: Date;
   timeScale: TimeScale;
   setTimeScale: (scale: TimeScale) => void;
@@ -59,7 +63,11 @@ export function TimelineHeader({
   onPrint,
   onAddEvent,
   onEventUpdate,
+  viewModeLabels = { timeline: 'Timeline', gantt: 'Gantt' },
+  children,
+  dependenciesAvailable = true,
 }: TimelineHeaderProps) {
+  const { t } = useLanguage();
   const fieldId = useId();
   const [showScaleMenu, setShowScaleMenu] = useState(false);
   const [showGoToDate, setShowGoToDate] = useState(false);
@@ -103,8 +111,8 @@ export function TimelineHeader({
   return (
     <div className="flex items-center justify-between p-3 border-b border-[var(--border-primary)] flex-wrap gap-2">
       {/* Navigation */}
-      <div className="flex items-center gap-2">
-        <button onClick={() => onNavigate(-1)} className="p-2 hover:bg-[var(--bg-secondary)] rounded-lg transition-colors">
+      <div className="flex items-center gap-2 flex-wrap min-w-0">
+        <button aria-label={t('widgets.timeline.previousPeriod')} onClick={() => onNavigate(-1)} className="p-2 hover:bg-[var(--bg-secondary)] rounded-lg transition-colors">
           <ChevronLeft className="w-5 h-5 text-[var(--text-secondary)]" />
         </button>
 
@@ -121,7 +129,7 @@ export function TimelineHeader({
         >
           <Popover.Trigger asChild>
             <button
-              className="text-lg font-semibold text-[var(--text-primary)] capitalize min-w-[200px] text-center hover:bg-[var(--bg-secondary)] px-3 py-1 rounded-lg transition-colors cursor-pointer"
+              className="text-lg font-semibold text-[var(--text-primary)] capitalize min-w-0 sm:min-w-[200px] text-center hover:bg-[var(--bg-secondary)] px-3 py-1 rounded-lg transition-colors cursor-pointer"
               title="Нажмите для выбора диапазона дат"
             >
               {formatHeaderLabel()}
@@ -217,7 +225,7 @@ export function TimelineHeader({
                     onApplyDateRange(rangeStartDate, rangeEndDate, setTimeScale);
                     setShowDateRangePicker(false);
                   }}
-                  className="px-3 py-1.5 text-xs bg-[var(--color-primary-500)] hover:bg-[var(--color-primary-600)] rounded text-white"
+                  className="px-3 py-1.5 text-xs bg-[var(--color-primary-600)] hover:bg-[var(--color-primary-700)] rounded text-[var(--bg-primary)]"
                 >
                   Применить
                 </button>
@@ -226,7 +234,7 @@ export function TimelineHeader({
           </Popover.Portal>
         </Popover.Root>
 
-        <button onClick={() => onNavigate(1)} className="p-2 hover:bg-[var(--bg-secondary)] rounded-lg transition-colors">
+        <button aria-label={t('widgets.timeline.nextPeriod')} onClick={() => onNavigate(1)} className="p-2 hover:bg-[var(--bg-secondary)] rounded-lg transition-colors">
           <ChevronRight className="w-5 h-5 text-[var(--text-secondary)]" />
         </button>
 
@@ -249,7 +257,7 @@ export function TimelineHeader({
           <Popover.Root open={showStepPicker} onOpenChange={setShowStepPicker}>
             <Popover.Trigger asChild>
               <button
-                className="px-2 py-1.5 text-[10px] text-[var(--text-tertiary)] min-w-[40px] text-center hover:bg-[var(--bg-tertiary)] transition-colors flex items-center gap-0.5"
+                className="px-2 py-1.5 text-[10px] text-[var(--text-secondary)] min-w-[40px] text-center hover:bg-[var(--bg-tertiary)] transition-colors flex items-center gap-0.5"
                 title="Выбрать шаг навигации"
               >
                 {stepSize === 'division'
@@ -299,42 +307,45 @@ export function TimelineHeader({
       </div>
 
       {/* Controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap min-w-0">
+        {children}
         {/* View mode toggle */}
         <div className="flex bg-[var(--bg-secondary)] rounded-lg p-0.5">
           <button
+            aria-pressed={viewMode === 'timeline'}
             onClick={() => setViewMode('timeline')}
             className={`px-3 py-1.5 text-xs rounded-md transition-colors flex items-center gap-1 ${
-              viewMode === 'timeline' ? 'bg-[var(--color-primary-500)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              viewMode === 'timeline' ? 'bg-[var(--color-primary-600)] text-[var(--bg-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Timeline
+            {viewModeLabels.timeline}
           </button>
           <button
+            aria-pressed={viewMode === 'gantt'}
             onClick={() => setViewMode('gantt')}
             className={`px-3 py-1.5 text-xs rounded-md transition-colors flex items-center gap-1 ${
-              viewMode === 'gantt' ? 'bg-[var(--color-primary-500)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              viewMode === 'gantt' ? 'bg-[var(--color-primary-600)] text-[var(--bg-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <GitBranch className="w-3.5 h-3.5" />
-            Gantt
+            {viewModeLabels.gantt}
           </button>
         </div>
 
         {/* Time scale selector */}
-        <div className="relative">
+        <Popover.Root open={showScaleMenu} onOpenChange={setShowScaleMenu}>
+          <Popover.Trigger asChild>
           <button
-            onClick={() => setShowScaleMenu(!showScaleMenu)}
             className="px-3 py-1.5 text-xs bg-[var(--bg-secondary)] hover:bg-[var(--bg-tertiary)] rounded-lg transition-colors flex items-center gap-2"
           >
             <ZoomIn className="w-4 h-4" />
             {TIME_SCALE_OPTIONS.find(o => o.value === timeScale)?.label}
             <ChevronDown className="w-3 h-3" />
           </button>
-
-          {showScaleMenu && (
-            <div className="absolute top-full right-0 mt-1 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-lg py-1 z-50 min-w-[140px]">
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content aria-label={t('widgets.timeline.timeScale')} sideOffset={4} collisionPadding={12} className="bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-lg py-1 z-50 min-w-[140px]">
               {TIME_SCALE_OPTIONS.map(option => (
                 <button
                   key={option.value}
@@ -347,23 +358,24 @@ export function TimelineHeader({
                   {option.label}
                 </button>
               ))}
-            </div>
-          )}
-        </div>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
 
         {/* Go to date */}
-        <div className="relative">
+        <Popover.Root open={showGoToDate} onOpenChange={setShowGoToDate}>
+          <Popover.Trigger asChild>
           <button
-            onClick={() => setShowGoToDate(!showGoToDate)}
             className="p-2 hover:bg-[var(--bg-secondary)] rounded-lg transition-colors"
             title="Перейти к дате"
           >
             <Target className="w-4 h-4 text-[var(--text-secondary)]" />
           </button>
-
-          {showGoToDate && (
-            <div className="absolute top-full right-0 mt-1 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-lg p-3 z-50">
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content aria-label={t('widgets.timeline.goToDate')} sideOffset={4} collisionPadding={12} className="bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-lg p-3 z-50">
               <input
+                aria-label={t('widgets.timeline.goToDateValue')}
                 type="date"
                 value={goToDateValue}
                 onChange={e => setGoToDateValue(e.target.value)}
@@ -374,29 +386,29 @@ export function TimelineHeader({
                   onGoToDate(goToDateValue);
                   setShowGoToDate(false);
                 }}
-                className="mt-2 w-full px-3 py-1.5 bg-[var(--color-primary-500)] text-white rounded-lg text-sm hover:bg-[var(--color-primary-600)]"
+                className="mt-2 w-full px-3 py-1.5 bg-[var(--color-primary-600)] text-[var(--bg-primary)] rounded-lg text-sm hover:bg-[var(--color-primary-700)]"
               >
                 Перейти
               </button>
-            </div>
-          )}
-        </div>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
 
         {/* Filters */}
         {allGroups.length > 0 && (
-          <div className="relative">
+          <Popover.Root open={showFilters} onOpenChange={setShowFilters}>
+            <Popover.Trigger asChild>
             <button
-              onClick={() => setShowFilters(!showFilters)}
               className={`p-2 rounded-lg transition-colors ${
-                selectedGroups.size > 0 ? 'bg-[var(--color-primary-500)] text-white' : 'hover:bg-[var(--bg-secondary)]'
+                selectedGroups.size > 0 ? 'bg-[var(--color-primary-600)] text-[var(--bg-primary)]' : 'hover:bg-[var(--bg-secondary)]'
               }`}
               title="Фильтры"
             >
               <Filter className="w-4 h-4" />
             </button>
-
-            {showFilters && (
-              <div className="absolute top-full right-0 mt-1 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-lg py-2 z-50 min-w-[180px]">
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content aria-label={t('widgets.timeline.groupFilters')} sideOffset={4} collisionPadding={12} className="bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-lg py-2 z-50 min-w-[180px] max-h-80 overflow-auto">
                 <div className="px-3 py-1 text-xs font-medium text-[var(--text-tertiary)] mb-1">Группы</div>
                 {allGroups.map(group => (
                   <label
@@ -437,19 +449,20 @@ export function TimelineHeader({
                     Сбросить фильтры
                   </button>
                 )}
-              </div>
-            )}
-          </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         )}
 
         {/* Edges mode toggle */}
         {onEventUpdate && (
           <button
+            disabled={!dependenciesAvailable}
             onClick={() => setEdgesMode(!edgesMode)}
-            className={`p-2 rounded-lg transition-colors ${
-              edgesMode ? 'bg-[var(--color-primary-500)] text-white' : 'hover:bg-[var(--bg-secondary)]'
+            className={`p-2 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+              edgesMode ? 'bg-[var(--color-primary-600)] text-[var(--bg-primary)]' : 'hover:bg-[var(--bg-secondary)]'
             }`}
-            title={edgesMode ? "Режим соединения (клик для растягивания)" : "Режим растягивания (клик для соединения)"}
+            title={!dependenciesAvailable ? t('widgets.timeline.dependenciesRequired') : edgesMode ? t('widgets.timeline.connectMode') : t('widgets.timeline.resizeMode')}
           >
             <Workflow className="w-4 h-4" />
           </button>
@@ -468,7 +481,7 @@ export function TimelineHeader({
         {onAddEvent && (
           <button
             onClick={() => onAddEvent(new Date())}
-            className="px-3 py-1.5 bg-[var(--color-primary-500)] text-white rounded-lg text-xs hover:bg-[var(--color-primary-600)] transition flex items-center gap-1"
+            className="px-3 py-1.5 bg-[var(--color-primary-600)] text-[var(--bg-primary)] rounded-lg text-xs hover:bg-[var(--color-primary-700)] transition flex items-center gap-1"
           >
             <Plus className="w-4 h-4" />
             Добавить событие

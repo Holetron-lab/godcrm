@@ -173,12 +173,10 @@ export function useConversationSpace(options: Options) {
 
 interface PanelOptions extends Omit<Options, 'createConversation'> {
   draft: { spaceId?: number; title: string; agentId?: number; participantIds?: number[]; labId?: string | null; boundRow?: { table_id: number; row_id: number; space_id?: number } } | null;
-  attachments: File[];
-  onAttachmentError: (message: string) => void;
 }
 
-/** Panel adapter keeps draft creation and all attachment entry paths together. */
-export function usePanelConversationSpace({ draft, attachments, onAttachmentError, ...options }: PanelOptions) {
+/** Panel adapter resolves the selected recipient only when sending or opening settings. */
+export function usePanelConversationSpace({ draft, ...options }: PanelOptions) {
   const binding = useConversationSpace({
     ...options,
     createConversation: async () => {
@@ -193,16 +191,5 @@ export function usePanelConversationSpace({ draft, attachments, onAttachmentErro
       return response.data.id;
     },
   });
-  // Picker, drop and clipboard all append File objects to the same draft.
-  const seenAttachments = useRef(new WeakSet<File>());
-  useEffect(() => {
-    const added = attachments.filter(file => !seenAttachments.current.has(file));
-    added.forEach(file => seenAttachments.current.add(file));
-    if (!added.length) return;
-    void binding.ensureSpace().catch(cause => {
-      try { binding.assertActive(); } catch { return; }
-      onAttachmentError(cause instanceof Error ? cause.message : 'Не удалось определить Space чата.');
-    });
-  }, [attachments, binding, onAttachmentError]);
   return binding;
 }

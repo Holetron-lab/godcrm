@@ -42,9 +42,9 @@ export const DeleteSpaceModal = ({ open, onOpenChange, space }: DeleteSpaceModal
       setTargetSpaceId('');
       setError('');
     }
-  }, [open]);
+  }, [open, space.id]);
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!canDelete || deleteSpace.isPending) return;
     setError('');
     // Keep focus inside the dialog before the submit button becomes disabled.
@@ -54,17 +54,16 @@ export const DeleteSpaceModal = ({ open, onOpenChange, space }: DeleteSpaceModal
       ...(conversationAction === 'move' ? { targetSpaceId: Number(targetSpaceId) } : {}),
     };
 
-    deleteSpace.mutate({ spaceId: space.id, options }, {
-      onSuccess: () => {
-        onOpenChange(false);
-        // Navigate to spaces list after deletion
-        navigate('/spaces');
-      },
-      onError: (err) => {
-        logger.error('Failed to delete space:', err);
-        setError(err instanceof Error && err.message.trim() ? err.message : t('spaces.delete.failed'));
-      },
-    });
+    try {
+      // Removing the space from the store can unmount this dialog before
+      // per-call mutation callbacks run. Await settlement to always close it.
+      await deleteSpace.mutateAsync({ spaceId: space.id, options });
+      onOpenChange(false);
+      navigate('/spaces');
+    } catch (err) {
+      logger.error('Failed to delete space:', err);
+      setError(err instanceof Error && err.message.trim() ? err.message : t('spaces.delete.failed'));
+    }
   };
 
   return (
