@@ -3,14 +3,14 @@ import { ColumnSettingsProps } from './types';
 import type { JsonColumnConfig } from '../../../types/table.types';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 
-type JsonMode = 'code' | 'tree' | 'form';
+import { JSON_MODES } from '../../../../../../shared/column-types.js';
+
+type JsonMode = (typeof JSON_MODES)[number];
 
 const DEFAULT_TEMPLATE = '{}';
 const DEFAULT_MODE: JsonMode = 'code';
 const DEFAULT_PRETTY = true;
 const DEFAULT_PREVIEW_LINES = 3;
-
-const MODES: JsonMode[] = ['code', 'tree', 'form'];
 
 type JsonCellView = NonNullable<JsonColumnConfig['cellView']>;
 const DEFAULT_CELL_VIEW: JsonCellView = 'preview';
@@ -138,7 +138,7 @@ export const JsonColumnSettings: React.FC<ColumnSettingsProps> = ({ draft, setDr
           {t('columnSettings.json.defaultMode')}
         </legend>
         <div className="flex flex-wrap gap-2">
-          {MODES.map(mode => (
+          {JSON_MODES.map(mode => (
             <label
               key={mode}
               className={radioClass(defaultMode === mode)}

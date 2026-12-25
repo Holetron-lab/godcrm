@@ -6,7 +6,7 @@
 
 import type { JsonColumnConfig } from '../../types/table.types';
 
-export type Mode = 'code' | 'tree' | 'form';
+export type Mode = NonNullable<JsonColumnConfig['defaultMode']>;
 export type Path = (string | number)[];
 export type ValueType = 'string' | 'number' | 'boolean' | 'null' | 'object' | 'array';
 

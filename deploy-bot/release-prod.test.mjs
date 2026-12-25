@@ -24,7 +24,7 @@ function passingG9(sha = SHA) {
     status: 'G9_PASSED',
     evidence: {
       sourceSha: sha,
-      snapshotSha: 'c'.repeat(40),
+      snapshotSha: sha,
       remoteTree: `/root/godcrm-test/runs/g9-${sha.slice(0, 12)}-fixture`,
       log: `/root/godcrm-test/logs/g9-${sha.slice(0, 12)}-fixture.log`,
       report: `/root/godcrm-test/runs/g9-${sha.slice(0, 12)}-fixture/report.json`,
@@ -139,6 +139,8 @@ test.each([
   ['missing report', { ...validGreen, g9: { ...validGreen.g9, report: undefined } }],
   ['missing run identity', { ...validGreen, g9: { ...validGreen.g9, remoteTree: undefined } }],
   ['wrong source SHA', { ...validGreen, g9: { ...validGreen.g9, sourceSha: OTHER_SHA } }],
+  ['different snapshot SHA', { ...validGreen, g9: { ...validGreen.g9, snapshotSha: OTHER_SHA } }],
+  ['different completed snapshot SHA', { ...validGreen, status: 'COMPLETED', g9: { ...validGreen.g9, snapshotSha: OTHER_SHA } }],
   ['invalid snapshot SHA', { ...validGreen, g9: { ...validGreen.g9, snapshotSha: 'invalid' } }],
   ['wrong log binding', { ...validGreen, g9: { ...validGreen.g9, log: validGreen.g9.log.replace(SHA.slice(0, 12), OTHER_SHA.slice(0, 12)) } }],
   ['nonzero exit code', { ...validGreen, g9: { ...validGreen.g9, exitCode: 1 } }],
@@ -312,7 +314,7 @@ test.each(['G9_RUNNING', 'G9_PASSED', 'DEPLOYING', 'UNKNOWN'])('persisted %s is 
 test('runG9Baseline accepts only matching SHA with explicit raw-report validation', async () => {
   const output = [
     `[dev-test] source: ${SHA}`,
-    `[dev-test] snapshot: ${'c'.repeat(40)}`,
+    `[dev-test] snapshot: ${SHA}`,
     `[dev-test] remote tree: /root/godcrm-test/runs/g9-${SHA.slice(0, 12)}-fixture`,
     `[dev-test] remote log: /root/godcrm-test/logs/g9-${SHA.slice(0, 12)}-fixture.log`,
     '[dev-test] exit: 0; log: dev72:/root/godcrm-test/logs/fixture.log',
@@ -322,6 +324,9 @@ test('runG9Baseline accepts only matching SHA with explicit raw-report validatio
   expect(result).toMatchObject({ status: 'G9_PASSED', evidence: { sourceSha: SHA, exitCode: 0 } });
   const wrong = await runG9Baseline(async () => output.replace(`source: ${SHA}`, `source: ${OTHER_SHA}`), { source: '/source', worktree: '/clean', appSha: SHA, timeout: 3600000 });
   expect(wrong.status).toBe('INVALIDATED');
+  const mismatch = await runG9Baseline(async () => output.replace(`snapshot: ${SHA}`, `snapshot: ${OTHER_SHA}`),
+    { source: '/source', worktree: '/clean', appSha: SHA });
+  expect(mismatch.status).toBe('INVALIDATED');
   const unvalidated = await runG9Baseline(async () => output.replace('[dev-test] validation: PASS', ''), { source: '/source', worktree: '/clean', appSha: SHA, timeout: 3600000 });
   expect(unvalidated.status).toBe('UNKNOWN');
   const failed = await runG9Baseline(async () => { throw Object.assign(Error('timed out'), { killed: true }); }, { source: '/source', worktree: '/clean', appSha: SHA, timeout: 3600000 });
@@ -338,7 +343,7 @@ test('runG9Baseline preserves pipefail when the runner uses /bin/sh', async () =
     'set -euo pipefail',
     `printf '%s\\n' \\`,
     `  '[dev-test] source: ${SHA}' \\`,
-    `  '[dev-test] snapshot: ${'c'.repeat(40)}' \\`,
+    `  '[dev-test] snapshot: ${SHA}' \\`,
     `  '[dev-test] remote tree: /root/godcrm-test/runs/g9-${SHA.slice(0, 12)}-fixture' \\`,
     `  '[dev-test] remote log: /root/godcrm-test/logs/g9-${SHA.slice(0, 12)}-fixture.log' \\`,
     "  '[dev-test] exit: 0; log: dev72:/root/godcrm-test/logs/fixture.log' \\",

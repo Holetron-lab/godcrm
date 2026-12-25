@@ -7,7 +7,7 @@
  *     kept as the OAuth callback landing target, ?connected=:id flashes
  *     the row and the URL param is dropped client-side)
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
@@ -127,14 +127,14 @@ export function SpaceConnectorsTab({ spaceId, initialExpandedSlug = null }: Spac
     }
   }, [pendingTypeSlug, connectors, translate]);
 
-  const brandedTypes = useMemo(
-    () => catalogue.filter((t) => !t.slug.startsWith('custom_') && (authFilter === 'all' || t.auth_kind === authFilter)),
-    [catalogue, authFilter]
-  );
-  const customTypes = useMemo(
-    () => catalogue.filter((t) => t.slug.startsWith('custom_') && (authFilter === 'all' || t.auth_kind === authFilter)),
-    [catalogue, authFilter]
-  );
+  const brandedTypes: CatalogueType[] = [];
+  const customTypes: CatalogueType[] = [];
+  for (const type of catalogue) {
+    if (authFilter !== 'all' && type.auth_kind !== authFilter) continue;
+    if (type.slug === 'custom_godcrm_mcp') brandedTypes.unshift(type);
+    else if (type.slug.startsWith('custom_')) customTypes.push(type);
+    else brandedTypes.push(type);
+  }
 
   if (!Number.isFinite(spaceId)) {
     return <div className="text-sm text-red-500">{translate('spaces.connectors.invalidSpace')}</div>;
@@ -570,8 +570,8 @@ function ListSkeleton() {
 function EmptyState() {
   const { t: translate } = useLanguage();
   return (
-    <div className="text-center py-8 bg-[var(--bg-secondary)] border border-dashed border-[var(--border-primary)] rounded-lg">
-      <Plug className="w-10 h-10 text-[var(--text-tertiary)] mx-auto mb-3 opacity-50" />
+    <div className="text-center py-2 sm:py-8 bg-[var(--bg-secondary)] border border-dashed border-[var(--border-primary)] rounded-lg">
+      <Plug className="hidden sm:block w-10 h-10 text-[var(--text-tertiary)] mx-auto mb-3 opacity-50" />
       <p className="text-sm text-[var(--text-secondary)] mb-1">
         {translate('spaces.connectors.empty')}
       </p>

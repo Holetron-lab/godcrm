@@ -167,6 +167,8 @@ export const AGENT_TOOLS = [
   t('list_documents'),
   t('get_document_content'),
   t('create_document'),
+  t('list_document_transfer_targets'),
+  t('transfer_document'),
   t('import_document_file'),
   t('check_document_import'),
   t('delete_document'),
@@ -243,5 +245,6 @@ export const AGENT_TOOLS = [
   t('google_analytics_run_report'),
   t('google_search_console_list_sites'),
   t('google_search_console_query'),
+  t('transcribe_audio'),
   ...(process.env.CODEMODE_ENABLED === 'true' ? CODEMODE_TOOLS : []),
 ];

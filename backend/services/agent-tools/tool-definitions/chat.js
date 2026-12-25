@@ -6,6 +6,23 @@ export const CHAT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'transcribe_audio',
+      description: 'Transcribe a user audio or video attachment from the current MCP job chat via OpenAI Whisper. Use only on request. Supports MP4, M4A, MP3, WebM, WAV, OGG and FLAC.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          message_id: { type: 'integer', minimum: 1 },
+          attachment_index: { type: 'integer', minimum: 0, maximum: 9, description: 'Zero-based index, default 0' },
+          language: { type: 'string', pattern: '^[a-z]{2}$', description: 'Optional ISO 639-1 code, e.g. ru' }
+        },
+        required: ['message_id']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'send_chat_message',
       description: 'Send a message to an existing conversation. Optionally embed a widget (list/kanban/table) by passing content_type="widget_embed" plus a widgetEmbed attachment.',
       parameters: {

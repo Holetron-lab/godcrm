@@ -1,5 +1,6 @@
 export const documents = {
   en: {
+    transferTitle: "Transfer document",
     openInModule: 'Open in module',
     openInModuleHint: 'Open in documents module',
     openDocument: 'Open document {name}',
@@ -149,6 +150,7 @@ export const documents = {
     },
   },
   ru: {
+    transferTitle: "Перенести документ",
     openInModule: 'В модуль',
     openInModuleHint: 'Открыть в модуле документов',
     openDocument: 'Открыть документ {name}',
@@ -296,5 +298,14 @@ export const documents = {
       russian: 'Русский',
       russianContentPlaceholder: 'Русский контент...',
     },
+  },
+  fr: {
+    transferTitle: "Transférer le document",
+  },
+  de: {
+    transferTitle: "Dokument übertragen",
+  },
+  zh: {
+    transferTitle: "转移文档",
   },
 } as const;

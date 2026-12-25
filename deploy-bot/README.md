@@ -1,6 +1,8 @@
 # GodCRM Deploy Bot
 
 Telegram bot to deploy / restart / inspect the GodCRM app from chat.
+Publish only the marketing homepage with [`/deploy_landing <full SHA>`](LANDING.md). Disabled until explicitly installed and enabled.
+
 
 ## Config (`deploy-bot/.env`)
 

@@ -25,13 +25,14 @@ beforeEach(async () => { ws = await createEphemeralWorkspace({ label: 'type-comp
 afterEach(async () => { await ws?.cleanup(); });
 
 describe('ADR-204 compatible column writers', () => {
-  it('MCP create_table uses the same aliases and rejects unknown definitions atomically', async () => {
+  it('MCP creates date-only columns under datetime and rejects hidden types atomically', async () => {
     const result = await dataToolHandlers.create_table({ project_id: ws.projectId, name: 'compatible', show_in_nav: false,
-      columns: types.map(([type]) => ({ name: type.toLowerCase(), type })) }, ws.userId);
-    const columns = await dbAll('SELECT type FROM table_columns WHERE table_id = ? ORDER BY order_index', [result.table_id]);
-    expect(columns.map(c => c.type)).toEqual(types.map(([, canonical]) => canonical));
+      columns: [{ name: 'due', type: 'datetime', config: { date: { mode: 'date' } } }] }, ws.userId);
+    const column = await dbGet('SELECT type, config FROM table_columns WHERE table_id = ?', [result.table_id]);
+    expect(column.type).toBe('datetime');
+    expect(JSON.parse(column.config).date).toEqual({ mode: 'date' });
     await expect(dataToolHandlers.create_table({ project_id: ws.projectId, name: 'rejected', show_in_nav: false,
-      columns: [{ name: 'bad', type: 'unknown' }] }, ws.userId)).rejects.toThrow();
+      columns: [{ name: 'valid', type: 'text' }, { name: 'bad', type: 'date' }] }, ws.userId)).rejects.toThrow();
     expect(await dbGet("SELECT id FROM universal_tables WHERE project_id = ? AND name = 'rejected'", [ws.projectId])).toBeFalsy();
   });
   it.each(types)('REST persists %s as %s on create and patch', async (input, canonical) => {
@@ -46,7 +47,19 @@ describe('ADR-204 compatible column writers', () => {
     expect(patch.body.data.column_type).toBe(canonical);
   });
 
-  it.each(types)('MCP persists %s as %s on create and update', async (input, canonical) => {
+  it.each(types)('MCP only accepts picker types on create and update (%s)', async (input, canonical) => {
+    const selectable = ['datetime', 'image', 'audio'].includes(input);
+    if (!selectable) {
+      await expect(dataToolHandlers.create_table({ project_id: ws.projectId, name: 'rejected', show_in_nav: false,
+        columns: [{ name: 'value', type: input }] }, ws.userId)).rejects.toThrow();
+      const create = await columnToolHandlers.manage_columns({ table_id: ws.tableId, action: 'create', name: 'Value', type: input }, ws.userId);
+      expect(create.error).toBeTruthy();
+      const valid = await columnToolHandlers.manage_columns({ table_id: ws.tableId, action: 'create', name: 'Value', type: 'text' }, ws.userId);
+      const update = await columnToolHandlers.manage_columns({ table_id: ws.tableId, column_id: valid.column_id, action: 'update', type: input }, ws.userId);
+      expect(update.error).toBeTruthy();
+      expect((await dbGet('SELECT type FROM table_columns WHERE id = ?', [valid.column_id])).type).toBe('text');
+      return;
+    }
     const result = await columnToolHandlers.manage_columns({ table_id: ws.tableId, action: 'create', name: 'Value', type: input }, ws.userId);
     expect(result.success).toBe(true);
     expect((await dbGet('SELECT type FROM table_columns WHERE id = ?', [result.column_id])).type).toBe(canonical);

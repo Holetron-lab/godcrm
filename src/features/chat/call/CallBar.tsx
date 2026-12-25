@@ -8,6 +8,7 @@ import {
   Mic, MicOff, Volume2, VolumeX,
   CircleDot, PhoneOff, Loader2, AlertTriangle, ChevronDown,
 } from 'lucide-react';
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { cn } from '@/shared/utils/cn';
 import { useCallStore } from './callStore';
 import { ParticipantsDropdown } from './ParticipantsDropdown';
@@ -19,12 +20,17 @@ function formatElapsed(seconds: number): string {
 }
 
 export function CallBar() {
+  const { t } = useLanguage();
   const state = useCallStore((s) => s.state);
   const participants = useCallStore((s) => s.participants);
   const elapsedSeconds = useCallStore((s) => s.elapsedSeconds);
   const isMuted = useCallStore((s) => s.isMuted);
   const isSpeakerOn = useCallStore((s) => s.isSpeakerOn);
   const isRecording = useCallStore((s) => s.isRecording);
+  const delivery = useCallStore(s => s.delivery);
+  const remoteRecorder = useCallStore(s => s.remoteRecorder);
+  const caption = useCallStore(s => s.caption);
+  const recordingError = useCallStore(s => s.recordingError);
   const errorMessage = useCallStore((s) => s.errorMessage);
   const conversationId = useCallStore((s) => s.conversationId);
 
@@ -37,7 +43,22 @@ export function CallBar() {
   const [participantsOpen, setParticipantsOpen] = useState(false);
   const chipRef = useRef<HTMLButtonElement>(null);
 
-  if (state === 'idle') return null;
+  const deliveryStatus = delivery && (
+    <div role="status" className="flex flex-wrap gap-2 px-3 py-1 text-xs text-[var(--text-secondary)]">
+      {delivery === 'sending' ? 'Готовим запись и расшифровку…' : (
+        <>
+          <span className="text-red-500">{t('aiChat.call.deliveryFailed')}</span>
+          <button type="button" className="underline" onClick={() => void useCallStore.getState().retryDelivery()}>
+            {t('aiChat.call.retryDelivery')}
+          </button>
+          <button type="button" className="underline" onClick={() => {
+            if (window.confirm(t('aiChat.call.discardConfirm'))) useCallStore.getState().discardDelivery();
+          }}>{t('aiChat.call.discard')}</button>
+        </>
+      )}
+    </div>
+  );
+  if (state === 'idle') return deliveryStatus;
 
   const isConnecting = state === 'connecting';
   const isError = state === 'error';
@@ -53,6 +74,7 @@ export function CallBar() {
   })();
 
   return (
+    <>
     <div
       role="region"
       aria-label="Активный звонок"
@@ -84,12 +106,12 @@ export function CallBar() {
 
       {/* Participants chip */}
       {!isError && (
-        <div className="relative">
+        <div className="relative min-w-0">
           <button
             ref={chipRef}
             type="button"
             onClick={() => setParticipantsOpen((v) => !v)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-tertiary)]/70 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] transition-colors"
+            className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-tertiary)]/70 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] transition-colors"
             aria-haspopup="dialog"
             aria-expanded={participantsOpen}
           >
@@ -147,13 +169,13 @@ export function CallBar() {
             icon={isSpeakerOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
           />
           <ControlBtn
-            label={isRecording ? 'Идёт запись' : 'Включить запись'}
-            active={isRecording}
+            label={isRecording ? t('aiChat.call.stopRecording') : remoteRecorder ? t('aiChat.call.remoteRecording') : t('aiChat.call.startRecording')}
+            active={isRecording || !!remoteRecorder}
             activeTone="red"
-            disabled={isConnecting}
+            disabled={isConnecting || !!delivery || (!!remoteRecorder && !isRecording)}
             onClick={() => void toggleRecording()}
             icon={<CircleDot className="w-3.5 h-3.5" />}
-            extraLabel={isRecording ? 'Запись' : undefined}
+            extraLabel={isRecording || remoteRecorder ? 'Запись' : undefined}
           />
         </div>
       )}
@@ -169,6 +191,14 @@ export function CallBar() {
         <span className="text-[11px] hidden sm:inline">Завершить</span>
       </button>
     </div>
+    {recordingError && <p role="alert" className="px-3 py-1 text-xs text-red-500">{recordingError}</p>}
+    {(isRecording || remoteRecorder) && (
+      <div role="status" className="max-h-32 overflow-y-auto whitespace-pre-line break-words px-3 py-1 text-xs text-[var(--text-secondary)]">
+        {caption || 'Идёт запись и распознавание речи…'}
+      </div>
+    )}
+    {deliveryStatus}
+    </>
   );
 }
 

@@ -4,18 +4,7 @@ import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { apiClient } from '@/shared/utils/apiClient';
 import { ColumnSettingsProps } from './types';
 import type { DateColumnConfig } from '@/features/tables/types/table.types';
-
-type DateMode = 'date' | 'datetime' | 'month' | 'year' | 'week' | 'quarter';
-
-/** Available date column modes (ADR-070) */
-const DATE_MODES: Array<{ value: DateMode; icon: string }> = [
-  { value: 'date', icon: '📅' },
-  { value: 'datetime', icon: '📅⏰' },
-  { value: 'month', icon: '🗓️' },
-  { value: 'year', icon: '📆' },
-  { value: 'week', icon: '📋' },
-  { value: 'quarter', icon: 'Q' },
-];
+import { DATE_MODES } from '../../../../../../shared/column-types.js';
 
 /** Display format options filtered by mode */
 const DISPLAY_FORMATS_BY_MODE: Record<string, Array<{ label: string; value: string }>> = {
@@ -90,7 +79,7 @@ export const DateColumnSettings: React.FC<ColumnSettingsProps> = ({
   tableId,
 }) => {
   const { t } = useLanguage();
-  const mode = (draft.config?.date?.mode ?? 'datetime') as DateMode;
+  const mode = draft.config?.date?.mode ?? 'datetime';
   const displayTimezoneType = draft.config?.date?.displayTimezoneType ?? 'local';
   const storageFormat = draft.config?.date?.storageFormat ?? 'iso';
   const storageTimezone = draft.config?.date?.storageTimezone ?? 'utc';

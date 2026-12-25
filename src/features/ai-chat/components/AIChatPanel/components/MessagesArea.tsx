@@ -1,3 +1,4 @@
+import { SelectionForward } from './SelectionForward';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 /**
  * MessagesArea — Chat messages display with infinite scroll.
@@ -95,6 +96,7 @@ interface MessagesAreaProps {
   fetchToolSteps?: (afterId: number, beforeId: number) => Promise<ChatMessage[]>;
   // Forward highlight
   forwardMessageIds?: Set<string>;
+  forwardMessages?: ChatMessage[];
   // Move highlight (cyan)
   moveMessageIds?: Set<string>;
   // Forward messages (for continue agent)
@@ -316,6 +318,9 @@ function MessagesAreaImpl(props: MessagesAreaProps) {
         )}
        </div>
       </div>
+
+      <SelectionForward containerRef={messagesContainerRef} messages={displayMessages}
+        forwarded={props.forwardMessages ?? []} onForward={onForward} />
 
       {/* Scroll-to-bottom arrow */}
       {showScrollToBottom && (

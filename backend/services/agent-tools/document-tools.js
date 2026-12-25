@@ -11,7 +11,10 @@
  * scripts/rebuild-adr-docs-v4.js.
  */
 
+import { z } from 'zod';
 import { dbGet, dbRun, dbAll, isPostgres } from '../../database/connection.js';
+import { aiLogger } from '../../utils/logger.js';
+import { DocumentTransferError, listDocumentTransferTargets, transferDocument } from '../documents/transfer.js';
 import { parseRowData } from './data-tools.js';
 import { atomsToMarkdown, loadDocumentAtoms } from '../documents/renderMarkdown.js';
 import { writeInitialSnapshot, writeDeletionSnapshot } from '../documents/SnapshotWriter.js';
@@ -39,7 +42,37 @@ function sliceMarkdown(result, offset, max_chars) {
   };
 }
 
+async function runTransferTool(operation, args, userId, context) {
+  try {
+    // As with upload_file, the stdio transport's userId=1 grants no authority.
+    if (context?.source === 'mcp') {
+      const id = z.number().int().positive();
+      const { jobId, agentId, spaceId } = z.object({ jobId: id, agentId: id, spaceId: id }).parse(context);
+      const actor = await dbGet(`SELECT u.id FROM agent_jobs j
+        JOIN conversations c ON c.id=j.conversation_id
+        JOIN users u ON u.id=j.trigger_user_id AND u.user_type='human'
+        JOIN conversation_participants h ON h.conversation_id=c.id AND h.user_id=u.id
+        JOIN conversation_participants a ON a.conversation_id=c.id AND a.user_id=j.agent_user_id
+        WHERE j.id=$1 AND j.agent_row_id=$2 AND c.space_id=$3 AND j.status='processing'`,
+      [jobId, agentId, spaceId]);
+      if (!actor) return { error: 'DOCUMENT_TRANSFER_ACTIVE_JOB_REQUIRED' };
+      userId = actor.id;
+    }
+    if (!userId) return { error: 'DOCUMENT_TRANSFER_USER_REQUIRED' };
+    const result = await operation(args, userId);
+    return Array.isArray(result) ? { targets: result } : { success: true, ...result };
+  } catch (err) {
+    if (err instanceof z.ZodError) return { error: 'DOCUMENT_TRANSFER_INVALID_INPUT' };
+    if (err instanceof DocumentTransferError) return { error: err.message };
+    aiLogger.error({ err }, 'Document transfer tool failed');
+    return { error: 'DOCUMENT_TRANSFER_FAILED' };
+  }
+}
+
 export const documentToolHandlers = {
+  list_document_transfer_targets: (args, userId, context) => runTransferTool(listDocumentTransferTargets, args, userId, context),
+  transfer_document: (args, userId, context) => runTransferTool(transferDocument, args, userId, context),
+
   async list_documents({ widget_id, search, limit = 50, include_archived = false }) {
     const { registry_table_id, titleCol } = await resolveBinding(widget_id);
 

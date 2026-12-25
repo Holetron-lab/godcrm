@@ -231,40 +231,6 @@ async function runDEV(cmd, timeout = 120000) {
   return runOn(DEV_HOST, cmd, timeout);
 }
 
-// Self-healing build.
-// This environment runs with NODE_ENV=production, so npm install/ci silently
-// strips devDependencies (vite, esbuild, etc.). A later `npm run build` then dies
-// with "vite: not found". buildWithSelfHeal pre-checks the toolchain, reinstalls
-// devDeps if it's gone, and as a last resort reinstalls + retries once if the build
-// fails on a missing module. onHeal(text) is an optional progress callback.
-async function buildWithSelfHeal(runner, codePath, onHeal) {
-  const installDevDeps = () =>
-    // --include=dev forces devDeps even under NODE_ENV=production; --no-save keeps package.json clean
-    runner(`cd ${codePath} && npm install --include=dev --no-save 2>&1`, 300000);
-
-  // Pre-flight: is the build toolchain (vite) actually present?
-  const hasVite = await runner(`test -x ${codePath}/node_modules/.bin/vite && echo OK || echo MISSING`)
-    .then(o => o.includes('OK'))
-    .catch(() => false);
-  if (!hasVite) {
-    if (onHeal) await onHeal('🩹 vite missing — installing devDependencies...');
-    await installDevDeps();
-  }
-
-  try {
-    return await runner(`cd ${codePath} && npm run build`, 300000);
-  } catch (e) {
-    const out = String((e && e.message) || '');
-    // Build broke on an absent build-time dep → reinstall devDeps and retry exactly once.
-    if (/not found|Cannot find (module|package)|MODULE_NOT_FOUND/i.test(out)) {
-      if (onHeal) await onHeal('🩹 build failed on a missing dependency — reinstalling devDependencies & retrying...');
-      await installDevDeps();
-      return await runner(`cd ${codePath} && npm run build`, 300000);
-    }
-    throw e;
-  }
-}
-
 // Extract the built entry-bundle hash from a tree's dist/index.html — lets us prove
 // the served artifact actually changed after an rsync+restart (D-o8ogII → DCdn6ceu).
 async function servedBundle(runner, root) {
@@ -292,35 +258,16 @@ bot.onText(/\/whoami/, (msg) => {
 // /start
 bot.onText(/\/start/, (msg) => {
   if (!isAuthorized(msg)) return denied(msg);
-  bot.sendMessage(msg.chat.id, [
-    '🤖 <b>GodCRM Deploy Bot</b>',
-    '',
-    '/status — PM2 status (PROD + DEV)',
-    '/restart_prod — restart PROD PM2',
-    '/pull_prod — git pull + restart PROD with --update-env',
-    '/deploy_dev — build & restart DEV',
-    '/connector_ro_status — inspect the isolated DEV connector read-only profile',
-    '/connector_ro_start — start read-only production connector checks on DEV',
-    '/connector_ro_stop — stop the DEV connector profile and SSH tunnel',
-    '/release_prod &lt;full SHA&gt; — owner-authorized G9 → Ring 0 of the same SHA',
-    '/deploy_prod [full SHA] — low-level Ring 0 deploy (valid green G9 receipt required)',
-    '/deploy_ring1_check &lt;tag&gt; &lt;SHA&gt; — read-only Ring 1 pre-flight',
-    '/deploy_ring1 &lt;tag&gt; &lt;SHA&gt; — approved Ring 1 release (gate-2 receipt required)',
-    '/logs — last 50 lines PROD logs',
-    '/logs_dev — last 50 lines DEV logs',
-    '',
-    '🗄 <b>DB failover (ADR-A)</b>',
-    '/swap_db — show current DB target + menu',
-    '/swap_db &lt;key&gt; — swap godcrm to that DB (pre-flight + restart)',
-    '/sync_edit_db — refresh godcrm_edit (design-preview copy) from master A',
-    '',
-    '🧠 <b>Claude Code</b>',
-    '/claude_kill — kill stuck claude processes',
-    '/claude_restart — kill + restart in tmux',
-    '',
-    '/whoami — show your Telegram ID',
-  ].join('\n'), { parse_mode: 'HTML' });
+  bot.sendMessage(msg.chat.id, require('./help.cjs'), { parse_mode: 'HTML' });
 });
+
+bot.onText(/^\/deploy_landing(?:@[A-Za-z0-9_]+)?(?:\s|$)/, (msg) =>
+  require('./landing-command.cjs')(bot, msg, {
+    owner: Number(process.env.OWNER_ID), local: isLocal(PROD_HOST), source: PROD_CODE,
+    enabled: process.env.LANDING_ENABLED === '1', production: PROD_RELEASE_ROOT,
+    lock: () => acquireLock(PROD_LOCK, msg.message_id), unlock: () => releaseLock(PROD_LOCK),
+    runner: run, timeout: G9_TIMEOUT,
+  }));
 
 // /status
 bot.onText(/\/status/, (msg) => {

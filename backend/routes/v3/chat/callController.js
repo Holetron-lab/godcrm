@@ -39,7 +39,10 @@ export default function registerCallRoutes(router) {
 
     try {
       const participant = await dbGet(
-        isPostgres() ? 'SELECT cp.* FROM conversation_participants cp WHERE cp.conversation_id = $1 AND cp.user_id = $2' : 'SELECT cp.* FROM conversation_participants cp WHERE cp.conversation_id = ? AND cp.user_id = ?',
+        `SELECT c.space_id, u.name FROM conversation_participants cp
+         JOIN conversations c ON c.id = cp.conversation_id
+         JOIN users u ON u.id = cp.user_id
+         WHERE cp.conversation_id = $1 AND cp.user_id = $2`,
         [conversationId, req.user.userId || req.user.id]
       );
       if (!participant) return forbidden(res, 'Not a participant in this conversation');
@@ -51,7 +54,7 @@ export default function registerCallRoutes(router) {
 
       const roomName = `conv-${conversationId}`;
       const identity = `user-${req.user.userId || req.user.id}`;
-      const userName = req.user.name || req.user.email || identity;
+      const userName = participant.name || req.user.name || req.user.email || identity;
 
       // ADR-0059 §4.9 (AMEND-3) — capacity pre-flights via LiveKit Twirp.
       // Joining an EXISTING call is always allowed (it doesn't grow the room
@@ -131,7 +134,7 @@ export default function registerCallRoutes(router) {
       );
 
       apiLogger.info({ conversationId, identity, roomName }, 'LiveKit call token generated');
-      return success(res, { token, url: LK_URL, room: roomName, identity, participants: participants.map(p => ({ id: p.user_id, name: p.name || p.email })) });
+      return success(res, { token, url: LK_URL, room: roomName, identity, space_id: participant.space_id, participants: participants.map(p => ({ id: p.user_id, name: p.name || p.email })) });
     } catch (err) {
       apiLogger.error({ err, conversationId: req.params.id }, 'Error generating call token');
       return error(res, 'CALL_TOKEN_ERROR', err.message, 500);

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { MarkdownPreview } from '@/shared/components/MarkdownPreview';
 import { SafeHtml } from '@/shared/components/SafeHtml';
-import type { TextColumnConfig, ColumnRelationConfig } from '../../types/table.types';
+import type { CellFormatConfig, TextColumnConfig, ColumnRelationConfig } from '../../types/table.types';
 import type { LensedValue } from '../../utils/resolveLens';
 import { useLensedValue } from '../../hooks/useRelationLookup';
 import { resolveRowTemplate } from '../../utils/resolveRowTemplate';
@@ -9,9 +9,7 @@ import { resolveRowTemplate } from '../../utils/resolveRowTemplate';
 interface TextCellProps {
   value: unknown;
   rawMode?: boolean;
-  cellFormat?: {
-    mode?: 'text' | 'html' | 'markdown' | 'formula';
-  };
+  cellFormat?: Pick<CellFormatConfig, 'mode'>;
   textConfig?: TextColumnConfig;
   relation?: ColumnRelationConfig;
   /** ADR-205: lens resolved by renderCellValue from the server map; absent → client lookup. */

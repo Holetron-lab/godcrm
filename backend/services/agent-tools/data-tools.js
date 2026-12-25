@@ -10,7 +10,8 @@ import { dbGet, dbRun, dbAll, isPostgres, sqlNow, toBool, withTransactionAsync }
 import { z } from 'zod';
 import { tableKeySchema } from '../../utils/tableKeySchema.js';
 import { columnKeySchema, deriveColumnKey } from '../../utils/columnKeySchema.js';
-import { VALID_COLUMN_TYPES, persistColumnType } from '../ColumnService.js';
+import { persistColumnType } from '../ColumnService.js';
+import { agentColumnType, checkAgentColumnConfig } from './column-schema.js';
 import { generateBaseId } from '../../utils/baseId.js';
 import { resolveSelectValues, validateAllColumns } from '../SelectValueResolver.js';
 import { guardRowKeys, unknownKeysMessage } from '../row-schema-guard.js';
@@ -270,13 +271,20 @@ export const dataToolHandlers = {
     const normalizedColumns = z.array(z.object({
       name: z.string().min(1),
       key: columnKeySchema.optional(),
-      type: z.enum(VALID_COLUMN_TYPES).optional(),
+      type: agentColumnType.default('text'),
+      subtype: z.never().optional(),
     }).passthrough())
       .parse(columns)
-      .map(col => ({
-        ...col,
-        columnName: columnKeySchema.parse(col.key === undefined ? deriveColumnKey(col.name) : col.key),
-      }));
+      .map(col => {
+        const config = col.config === undefined ? col.settings : col.config;
+        const checked = checkAgentColumnConfig(col.type, config);
+        if (!checked.ok) throw new Error(`Invalid config for ${col.name}: ${checked.error}`);
+        return {
+          ...col,
+          config: checked.normalized,
+          columnName: columnKeySchema.parse(col.key === undefined ? deriveColumnKey(col.name) : col.key),
+        };
+      });
 
     return withTransactionAsync(async (trx) => {
       // Lock before inserting the table: its project FK also acquires a row lock.
@@ -295,8 +303,8 @@ export const dataToolHandlers = {
         await trx.run(`
           INSERT INTO table_columns (table_id, column_name, display_name, type, config, width, is_required, order_index, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${sqlNow()}, ${sqlNow()})
-        `, [tableId, col.columnName, col.name, persistColumnType(col.type === undefined ? 'text' : col.type),
-          JSON.stringify({ icon: col.icon || '📝', ...(col.settings || {}) }),
+        `, [tableId, col.columnName, col.name, persistColumnType(col.type),
+          JSON.stringify({ icon: col.icon || '📝', ...col.config }),
           col.width || 150, toBool(col.required), i + 1]);
       }
 

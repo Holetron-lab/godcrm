@@ -1,3 +1,4 @@
+import { sameForward } from '@/features/ai-chat/utils/forwardSelection';
 import { useConversationSettings } from './hooks/useConversationSettings';
 import { ConversationSpaceDialog } from './components/ConversationSpace';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
@@ -211,7 +212,7 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
   // setForwardMessages/setSelectModeActive/setInputValue/setShowTerminal/setTerminalFocusSessionId
   // are useState setters (stable identity), so [] deps are safe.
   const handleForwardMessage = useCallback((msg: ChatMessage) => {
-    setForwardMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
+    setForwardMessages(prev => prev.some(m => sameForward(m, msg)) ? prev : [...prev, msg]);
     setSelectModeActive(true);
   }, [setForwardMessages, setSelectModeActive]);
 
@@ -570,6 +571,7 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
                 fetchToolStepsPreview={chatPartner?.type === 'agent' ? aiFetchToolStepsPreview : userFetchToolStepsPreview}
                 fetchFullMessage={chatPartner?.type === 'agent' ? aiFetchFullMessage : userFetchFullMessage}
                 fetchToolSteps={chatPartner?.type === 'agent' ? aiFetchToolSteps : userFetchToolSteps}
+                forwardMessages={forwardMessages}
                 forwardMessageIds={forwardMessages.length > 0 ? new Set(forwardMessages.map(m => m.id).filter(Boolean)) : undefined}
                 moveMessageIds={moveMessages.length > 0 ? new Set(moveMessages.map(m => m.id).filter(Boolean)) : undefined}
                 setForwardMessages={setForwardMessages as any}

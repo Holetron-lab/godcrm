@@ -440,6 +440,7 @@ export const aiChatRU = {
   "defaultTable": "Таблица по умолчанию",
   "notSelectedLabel": "Не выбрана",
   "remove": "Убрать",
+  "removeQuote": "Убрать: {content}",
   "linkedRows": "Привязанные строки",
   "noRows": "Нет строк",
   "linked": "привязано",

@@ -4,7 +4,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Key, Link, ChevronUp, ChevronDown, ArrowDown, ArrowUp, Check, MoreVertical, Eye, EyeOff, Settings2, ArrowUpDown, Plus, Lock, Unlock, Trash2 } from 'lucide-react';
 import type { ColumnData } from '../../types/schema-editor.types';
-import { COLUMN_TYPE_METADATA, type ColumnType } from '@/shared/types';
+import { COLUMN_TYPE_METADATA, SELECTABLE_COLUMN_TYPES, type ColumnType } from '@/shared/types';
 import { DropdownMenu, type DropdownMenuItem } from '@/shared/components/ui/DropdownMenu';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 
@@ -284,9 +284,11 @@ export const ColumnRow = memo(
             // Plain text, no native arrow: a click on the type still opens the picker.
             className="nodrag relative max-w-24 appearance-none text-[10px] font-mono text-[var(--text-tertiary)] bg-transparent uppercase cursor-pointer hover:text-[var(--accent-primary)] px-1 py-0.5 rounded"
           >
-            {!Object.keys(COLUMN_TYPE_METADATA).includes(type) && <option value={type}>{type}</option>}
-            {Object.entries(COLUMN_TYPE_METADATA).filter(([typeKey]) => typePickerActive || typeKey === type).map(([typeKey, meta]) => (
-              <option key={typeKey} value={typeKey}>{meta.labelEn}</option>
+            {(!typePickerActive || !SELECTABLE_COLUMN_TYPES.some(key => key === type)) && (
+              <option value={type}>{COLUMN_TYPE_METADATA[type as ColumnType]?.labelEn ?? type}</option>
+            )}
+            {typePickerActive && SELECTABLE_COLUMN_TYPES.map(key => (
+              <option key={key} value={key}>{COLUMN_TYPE_METADATA[key].labelEn}</option>
             ))}
           </select>
 

@@ -1,3 +1,5 @@
+import type { COLOR_TYPE_OPTIONS } from '../../../../shared/column-types.js';
+
 /**
  * ADR-028: Color Column Type - Utilities
  * 
@@ -74,7 +76,7 @@ export interface ColorValueObject {
  * Color column configuration
  */
 export type ColorMode = 'emoji' | 'palette' | 'list' | 'cmyk' | 'ral' | 'pantone' | 'all';
-export type ColorType = 'hex' | 'cmyk' | 'ral' | 'pantone' | 'emoji';
+export type ColorType = (typeof COLOR_TYPE_OPTIONS)[number]['value'];
 export type DisplayMode = 'swatch-code' | 'full-cell' | 'swatch-only';
 export type CodeFormat = 'auto' | 'hex' | 'rgb' | 'cmyk' | 'name';
 export type RowColorMode = 'background' | 'border-left' | 'gradient';

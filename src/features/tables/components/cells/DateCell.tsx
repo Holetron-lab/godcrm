@@ -1,7 +1,8 @@
 import { parseDate } from './DateEditor';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
+import type { DateColumnConfig } from '../../types/table.types';
 
-type DateMode = 'date' | 'datetime' | 'month' | 'year' | 'week' | 'quarter';
+type DateMode = NonNullable<DateColumnConfig['mode']>;
 
 interface DateCellProps {
   value: unknown;

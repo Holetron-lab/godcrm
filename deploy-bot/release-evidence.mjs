@@ -140,7 +140,7 @@ const validateReceipt = (receipt, sha) => {
     const validDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
     if (!runId || runId.slice(3, 15) !== sha.slice(0, 12) ||
         g9.sourceSha !== sha ||
-        typeof g9.snapshotSha !== 'string' || !/^[a-f0-9]{40}$/.test(g9.snapshotSha) ||
+        g9.snapshotSha !== sha ||
         g9.log !== `/root/godcrm-test/logs/${runId}.log` ||
         g9.report !== `${g9.remoteTree}/report.json` ||
         g9.exitCode !== 0 ||
@@ -231,7 +231,7 @@ async function runG9Baseline(runner, { source, worktree, appSha, timeout = 36000
     return { status: 'UNKNOWN', error: 'Incomplete G9 evidence', outputSha256 };
   }
   const prefix = `g9-${appSha.slice(0, 12)}-`;
-  if (sourceSha !== appSha || !/^[a-f0-9]{40}$/.test(snapshotSha) || exitCode !== 0 ||
+  if (sourceSha !== appSha || snapshotSha !== appSha || exitCode !== 0 ||
       !remoteTree.startsWith(`/root/godcrm-test/runs/${prefix}`) ||
       !log.startsWith(`/root/godcrm-test/logs/${prefix}`)) {
     return { status: 'INVALIDATED', error: 'G9 evidence does not match the requested SHA', outputSha256 };

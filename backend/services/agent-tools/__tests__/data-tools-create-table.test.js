@@ -4,7 +4,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DATA_TOOLS } from '../tool-definitions/data.js';
 import { getDefaultTools } from '../../../routes/v3/ai-agents/setupTablesData.js';
-import { COLUMN_TYPES } from '../../../../shared/column-types.js';
+import {
+  CELL_FORMAT_MODES, COLOR_TYPE_OPTIONS, CONTENT_MODES, DATE_MODES, JSON_MODES,
+} from '../../../../shared/column-types.js';
+import { getColumnTypeOptions } from '@/shared/types';
 
 const transaction = vi.fn();
 const createWidget = vi.fn();
@@ -195,17 +198,67 @@ it('does not create a widget or commit when a column insert fails', async () => 
 
 
 describe('agent column type contracts', () => {
-  it('publishes only canonical types for native create_table and manage_columns', () => {
-    const createTable = DATA_TOOLS.find(tool => tool.function.name === 'create_table');
-    const manageColumns = DATA_TOOLS.find(tool => tool.function.name === 'manage_columns');
-    expect(createTable.function.parameters.properties.columns.items.properties.type.enum).toEqual([...COLUMN_TYPES]);
-    expect(manageColumns.function.parameters.properties.type.enum).toEqual([...COLUMN_TYPES]);
+  it('publishes the UI picker and supported modes in every agent schema', () => {
+    const native = name => DATA_TOOLS.find(tool => tool.function.name === name).function.parameters.properties;
+    const rest = JSON.parse(getDefaultTools().find(tool => tool.name === 'create_table').parameters_schema);
+    for (const column of [native('create_table').columns.items.properties, native('manage_columns'), rest.properties.columns.items.properties]) {
+      expect(column.type.enum).toEqual(getColumnTypeOptions().map(option => option.value));
+      const config = column.config.properties;
+      expect(config.date.properties.mode.enum).toEqual(DATE_MODES.map(option => option.value));
+      expect(config.content.properties.mode.enum).toEqual(CONTENT_MODES);
+      expect(config.color.properties.colorType.enum).toEqual(COLOR_TYPE_OPTIONS.map(option => option.value));
+      expect(config.json.properties.defaultMode.enum).toEqual(JSON_MODES);
+      expect(config.cellFormat.properties.mode.enum).toEqual(CELL_FORMAT_MODES);
+    }
   });
 
-  it('publishes only canonical types for the REST-backed create_table tool', () => {
-    const createTable = getDefaultTools().find(tool => tool.name === 'create_table');
-    const schema = JSON.parse(createTable.parameters_schema);
-    expect(schema.properties.columns.items.properties.type.enum).toEqual([...COLUMN_TYPES]);
+  it.each([
+    { type: 'data' }, { type: 'date' }, { type: 'rollup' }, { type: 'relation' },
+    { type: 'datetime', config: { date: { mode: 'tomorrow' } } },
+    { type: 'datetime', config: { mode: 'date' } },
+    { type: 'datetime', config: { datetime: { mode: 'invalid' } } },
+    { type: 'datetime', config: { date: { subtype: 'invalid' } } },
+    { type: 'datetime', subtype: 'invalid' },
+    { type: 'text', config: { cellFormat: { mode: 'invalid' } } },
+    { type: 'text', config: { date: { mode: 'date' } } },
+    { type: 'content', config: { content: { mode: 'video' } } },
+    { type: 'color', config: { color: { colorType: 'rainbow' } } },
+    { type: 'json', config: { json: { defaultMode: 'oops' } } },
+    { type: 'datetime', config: null },
+  ])('rejects %j before any write', async column => {
+    dbGet.mockResolvedValue({ id: 1, type: 'text', config: '{}' });
+    dbRun.mockResolvedValue({ lastInsertRowid: 7 });
+    for (const action of ['create', 'update']) {
+      const result = await columnToolHandlers.manage_columns({ table_id: 1, column_id: 1, action, name: 'Value', ...column }, 1);
+      expect(result.error).toBeTruthy();
+    }
+    expect(dbRun).not.toHaveBeenCalled();
+    await expect(dataToolHandlers.create_table({ project_id: 1, name: 'tickets',
+      columns: [{ name: 'ok' }, { name: 'bad', ...column }] }, 1)).rejects.toThrow();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('validates legacy table settings and config-only changes against the effective type', async () => {
+    const config = { date: { mode: 'invalid' } };
+    await expect(dataToolHandlers.create_table({ project_id: 1, name: 'tickets',
+      columns: [{ name: 'due', type: 'datetime', settings: config }] }, 1)).rejects.toThrow();
+    expect(transaction).not.toHaveBeenCalled();
+    dbGet.mockResolvedValue({ id: 1, type: 'datetime', config: '{"icon":"A","date":{"mode":"date","storageFormat":"iso"}}' });
+    const args = { action: 'update', table_id: 1, column_id: 1 };
+    expect((await columnToolHandlers.manage_columns({ ...args, config }, 1)).error).toBeTruthy();
+    expect(dbRun).not.toHaveBeenCalled();
+    expect((await columnToolHandlers.manage_columns({ ...args, config: { date: { mode: 'week' } } }, 1)).success).toBe(true);
+    expect(JSON.parse(dbRun.mock.calls[0][1][0])).toEqual({ icon: 'A', date: { mode: 'week', storageFormat: 'iso' } });
+  });
+
+  it('does not activate an invalid stored mode on type change', async () => {
+    dbGet.mockResolvedValue({ id: 1, type: 'text', config: '{"date":{"mode":"invalid"}}' });
+    const args = { action: 'update', table_id: 1, column_id: 1, type: 'datetime' };
+    expect((await columnToolHandlers.manage_columns(args, 1)).error).toBeTruthy();
+    expect(dbRun).not.toHaveBeenCalled();
+    const config = { date: { mode: 'date' } };
+    expect((await columnToolHandlers.manage_columns({ ...args, config }, 1)).success).toBe(true);
+    expect(JSON.parse(dbRun.mock.calls[0][1][1])).toEqual(config);
   });
 
   it('separates localized display names from technical key contracts', () => {

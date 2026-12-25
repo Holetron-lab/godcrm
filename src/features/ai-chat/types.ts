@@ -54,6 +54,8 @@ export type QuickCommandItem = { label?: string; content: string };
 export type MessageContentType = 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'tool_approval' | 'plan' | 'agent_status' | 'row_mutation' | 'moved' | 'widget_embed' | 'call';
 
 export interface ChatMessage {
+  /** Local-only quote offsets in rendered message text. */
+  forwardSelection?: { start: number; end: number };
   id: string;
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;

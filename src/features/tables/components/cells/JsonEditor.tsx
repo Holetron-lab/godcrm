@@ -12,6 +12,7 @@ import * as Dialog from '@radix-ui/react-dialog';
  */
 
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { JSON_MODES } from '../../../../../shared/column-types.js';
 import Editor from '@monaco-editor/react';
 import type { JsonColumnConfig } from '../../types/table.types';
 import {
@@ -228,7 +229,7 @@ export const JsonEditor = ({ value, config, onChange, onCommit, onCancel }: Json
             Редактирование JSON
           </Dialog.Title>
           <div className="flex items-center">
-            {(['code', 'tree', 'form'] as Mode[]).map((m) => (
+            {JSON_MODES.map((m) => (
               <button
                 key={m}
                 type="button"

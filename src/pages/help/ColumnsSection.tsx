@@ -1,24 +1,12 @@
+import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { Columns } from 'lucide-react';
-/**
- * COLUMN_TYPE_METADATA - единый источник правды для типов колонок.
- * При добавлении нового типа колонки - сначала добавь его в:
- * @see /src/shared/types/index.ts - COLUMN_TYPE_METADATA
- * Затем добавь документацию в секцию ColumnsSection ниже.
- */
-import { COLUMN_TYPE_METADATA } from '@/shared/types';
+import { SELECTABLE_COLUMN_TYPES } from '@/shared/types';
 import { ColumnTypeAccordion, SettingCard } from './SharedComponents';
 import { FormulasSection } from './FormulasSection';
 
 export function ColumnsSection() {
-  /**
-   * Типы колонок документируются здесь вручную с подробностями.
-   * Список типов должен соответствовать COLUMN_TYPE_METADATA из @/shared/types.
-   *
-   * Текущие типы (${Object.keys(COLUMN_TYPE_METADATA).length}):
-   * ${Object.keys(COLUMN_TYPE_METADATA).join(', ')}
-   *
-   * При добавлении нового типа в COLUMN_TYPE_METADATA - добавь ColumnTypeAccordion ниже!
-   */
+  const { t } = useLanguage();
+  // Add picker entries in shared/column-type-catalog.js and detailed examples below.
   return (
     <div className="space-y-8">
       <header>
@@ -30,9 +18,8 @@ export function ColumnsSection() {
           Колонки определяют какие данные можно хранить в таблице. Выбирайте правильный тип
           для валидации и удобного редактирования.
         </p>
-        {/* Показываем актуальный счетчик типов из COLUMN_TYPE_METADATA */}
         <p className="text-sm text-[var(--text-tertiary)] mt-2">
-          Всего типов: {Object.keys(COLUMN_TYPE_METADATA).length} (синхронизировано с кодом)
+          {t('columnTypes.selectableCount', { count: SELECTABLE_COLUMN_TYPES.length })}
         </p>
       </header>
 

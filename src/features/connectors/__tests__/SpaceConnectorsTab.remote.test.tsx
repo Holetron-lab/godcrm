@@ -117,6 +117,22 @@ it('locks other operations during discovery and can retry a failed discovery', a
   expect(screen.getByRole('button', { name: 'Discover tools' })).toBeEnabled();
 });
 
+it('lists GodCRM first and only once in All and MCP, respecting other filters', async () => {
+  const types = [
+    { ...remote, slug: 'google_workspace_mcp', display_name: 'Google Workspace MCP' },
+    remote,
+    { ...remote, slug: 'custom_godcrm_mcp', display_name: 'GodCRM MCP (HTTPS)' },
+  ];
+  vi.mocked(apiClient.get).mockImplementation(async url => envelope(url === '/connectors/catalogue' ? { types } : { connectors: [] }));
+  mount();
+  const godcrm = await screen.findByRole('button', { name: /GodCRM MCP/ });
+  expect(screen.getAllByRole('button', { expanded: false })[0]).toBe(godcrm);
+  fireEvent.click(screen.getByRole('button', { name: 'MCP' }));
+  expect(screen.getAllByRole('button', { expanded: false })[0]).toBe(screen.getByRole('button', { name: /GodCRM MCP/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'OAuth' }));
+  expect(screen.queryByRole('button', { name: /GodCRM MCP/ })).toBeNull();
+});
+
 it('explains private GodCRM support without autofilling a public endpoint', async () => {
   vi.mocked(apiClient.get).mockImplementation(async url => envelope(url === '/connectors/catalogue' ? { types: [{ ...remote, slug: 'custom_godcrm_mcp', display_name: 'GodCRM MCP' }] } : { connectors: [] }));
   mount();

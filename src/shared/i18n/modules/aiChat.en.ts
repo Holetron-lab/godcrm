@@ -440,6 +440,7 @@ export const aiChatEN = {
   "defaultTable": "Default table",
   "notSelectedLabel": "Not selected",
   "remove": "Remove",
+  "removeQuote": "Remove: {content}",
   "linkedRows": "Linked rows",
   "noRows": "No rows",
   "linked": "linked",

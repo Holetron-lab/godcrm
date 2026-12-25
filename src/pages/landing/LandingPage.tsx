@@ -1,31 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Sun, Moon } from 'lucide-react';
 import { TorusBrand } from '@/components/brand/TorusBrand';
 import { useTheme } from '@/shared/hooks/useTheme';
 import { LandingNewsSection } from './LandingNewsSection';
-import copy from '../../../shared/landing-copy.json';
+import englishCopy from '../../../shared/landing-copy.json';
+import { getInitialLandingLanguage, isLandingLanguage, landingCopies, landingLanguages, type LandingLabels } from './landingCopy';
 
 // Copy source of truth: shared/landing-copy.json — the same file the backend
 // renders for crawlers (backend/services/landingSeo.js, SSR-lite for `/`).
 // Marketing docs 254896 (landing v3), 254978 (GEO §2 anchor, §4 FAQ), 255025
 // (§B model swaps), 255501 (v3.4) and 258627 (v3.5). Competitor vendors are
 // never named; tab names live only in the "Tab #N closed" series on /blog.
-const SOURCE_REPO_URL = copy.sourceRepoUrl;
-const MCP_ENDPOINT = copy.mcpEndpoint;
+const SOURCE_REPO_URL = englishCopy.sourceRepoUrl;
+const MCP_ENDPOINT = englishCopy.mcpEndpoint;
 
-// Block 3 — the only place on the page where the letters are spelled out.
-const INSIDE = copy.inside.cards;
-
-// Block 5 — the story carries no team numbers by the owner's decision (chat
-// 3772, 2026-10-22); the only figure is `modelSwaps` (doc 255025 §B).
-
-// Block 8 — the D in G.O.D.: widgets or code, no apology either way.
-const SHAPE_ROWS = copy.build.rows;
-
-// Block 9 — technical layer. Expandable cards keep the existing design; each
-// card carries the letter it serves.
-const UNDER_THE_HOOD = copy.underTheHood.cards;
 // Grid spans stay here as literal class names: Tailwind only scans
 // index.html + src/**, so a class kept in landing-copy.json is purged from the
 // build and every card collapses to one of twelve columns.
@@ -38,18 +27,11 @@ const CAP_SPAN: Record<string, string> = {
   '06': 'md:col-span-6',
 };
 
-// Block 10 — kept in step with the repository's "What's broken" section.
-// Max four items on the landing. Only things we have actually hit.
-const BROKEN = copy.broken.items;
-
 type FaqItem = {
   q: string;
   a: string;
   links?: Array<{ text: string; href: string }>;
 };
-
-// Block 12 — FAQ: five prompt-shaped questions (GEO clusters, doc 254978 §4).
-const FAQ: FaqItem[] = copy.faq.items;
 
 const CONNECT_SNIPPETS: Array<{ label: string; code: string }> = [
   {
@@ -101,8 +83,9 @@ const FaqAnswer = ({ item }: { item: FaqItem }) => {
   );
 };
 
-const LandingThemeToggle = () => {
+const LandingThemeToggle = ({ ui }: { ui: LandingLabels }) => {
   const { theme, toggleTheme } = useTheme();
+  const themeLabel = theme === 'dark' ? ui.lightTheme : ui.darkTheme;
   return (
     <button
       type="button"
@@ -112,14 +95,14 @@ const LandingThemeToggle = () => {
       }}
       className="brutal-edge border-2 p-2 transition-colors hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)]"
       aria-pressed={theme === 'dark'}
-      aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+      aria-label={themeLabel}
     >
       {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
     </button>
   );
 };
 
-const CopyBlock = ({ label, code }: { label: string; code: string }) => {
+const CopyBlock = ({ label, code, ui }: { label: string; code: string; ui: LandingLabels }) => {
   const [copied, setCopied] = useState(false);
   const copyToClipboard = async () => {
     try {
@@ -140,9 +123,9 @@ const CopyBlock = ({ label, code }: { label: string; code: string }) => {
           type="button"
           onClick={copyToClipboard}
           className="brutal-edge brutal-shadow border-2 px-2 py-1 font-mono text-[10px] font-black uppercase tracking-widest"
-          aria-label={`Copy ${label} connect snippet`}
+          aria-label={ui.copySnippet.replace('{label}', label)}
         >
-          {copied ? '✓ COPIED' : 'COPY'}
+          {copied ? ui.copied : ui.copy}
         </button>
       </div>
       <pre className="overflow-x-auto px-3 py-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]">
@@ -153,7 +136,7 @@ const CopyBlock = ({ label, code }: { label: string; code: string }) => {
 };
 
 const SectionHeader = ({ title, badge }: { title: string; badge?: string }) => (
-  <div className="mb-8 flex items-baseline justify-between gap-4">
+  <div className="mb-8 flex flex-wrap items-baseline justify-between gap-4">
     <h2 className="font-mono text-xs font-black uppercase tracking-widest text-[var(--text-secondary)]">
       {title}
     </h2>
@@ -166,6 +149,23 @@ const SectionHeader = ({ title, badge }: { title: string; badge?: string }) => (
 );
 
 const LandingPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [preferredLanguage] = useState(getInitialLandingLanguage);
+  const requestedLanguage = searchParams.get('lang');
+  const language = isLandingLanguage(requestedLanguage) ? requestedLanguage : preferredLanguage;
+  const copy = landingCopies[language];
+  const ui = copy.ui;
+
+  useEffect(() => {
+    const previousLanguage = document.documentElement.lang;
+    document.documentElement.lang = language;
+    try {
+      localStorage.setItem('god-crm-landing-language', language);
+    } catch {
+      // URL selection remains available without persistent storage.
+    }
+    return () => { document.documentElement.lang = previousLanguage; };
+  }, [language]);
   const { setTheme } = useTheme();
   const [kbCount, setKbCount] = useState<number | null>(null);
 
@@ -282,7 +282,7 @@ const LandingPage = () => {
       `}</style>
 
       {/* Top bar */}
-      <header className="brutal-edge sticky top-0 z-40 flex h-14 items-center justify-between border-b-2 bg-[var(--bg-primary)] px-4 md:px-6">
+      <header className="brutal-edge sticky top-0 z-40 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b-2 bg-[var(--bg-primary)] px-4 py-2 md:px-6">
         <div className="flex items-center gap-2 font-mono text-sm font-black uppercase tracking-widest">
           <span>GOD CRM</span>
           <span
@@ -291,8 +291,20 @@ const LandingPage = () => {
             style={{ animation: 'pulse 2s ease-in-out infinite' }}
           />
         </div>
-        <div className="flex items-center gap-2 md:gap-3">
-          <LandingThemeToggle />
+        <div className="flex flex-wrap items-center gap-2 md:gap-3">
+          <select
+            aria-label={ui.language}
+            value={language}
+            onChange={(event) => {
+              const next = new URLSearchParams(searchParams);
+              next.set('lang', event.target.value);
+              setSearchParams(next);
+            }}
+            className="brutal-edge max-w-36 border-2 bg-[var(--bg-primary)] px-2 py-2 font-mono text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            {landingLanguages.map((item) => <option key={item.code} value={item.code} lang={item.code}>{item.label}</option>)}
+          </select>
+          <LandingThemeToggle ui={ui} />
           <a
             href={SOURCE_REPO_URL}
             target="_blank"
@@ -303,7 +315,7 @@ const LandingPage = () => {
               borderColor: 'var(--color-primary-500)',
             }}
           >
-            SELF-HOST →
+            {ui.selfHost}
           </a>
         </div>
       </header>
@@ -337,13 +349,13 @@ const LandingPage = () => {
                 borderColor: 'var(--color-primary-500)',
               }}
             >
-              SELF-HOST GOD CRM →
+              {ui.selfHostFull}
             </a>
             <a
               href="#inside"
               className="brutal-edge brutal-shadow inline-flex items-center justify-center gap-2 border-2 px-6 py-3 font-mono text-sm font-black uppercase tracking-widest"
             >
-              WHAT&apos;S INSIDE ↓
+              {ui.inside}
             </a>
           </div>
 
@@ -352,7 +364,7 @@ const LandingPage = () => {
               to="/s/help"
               className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-secondary)] underline decoration-dotted underline-offset-4 hover:text-[var(--text-primary)] md:text-xs"
             >
-              READ THE DOCS{kbCount !== null ? ` (${kbCount} ARTICLES)` : ''}
+              {ui.docs}{kbCount !== null ? ` (${ui.articles.replace('{count}', String(kbCount))})` : ''}
             </Link>
             <div className="mt-6 font-mono text-[10px] uppercase tracking-widest text-[var(--text-tertiary)] md:text-xs">
               {copy.hero.tags}
@@ -396,7 +408,7 @@ const LandingPage = () => {
             {copy.inside.kicker}
           </p>
           <div className="grid grid-cols-1 gap-0 md:grid-cols-2 lg:grid-cols-4">
-            {INSIDE.map((item) => (
+            {copy.inside.cards.map((item) => (
               <article
                 key={item.label}
                 className="brutal-edge brutal-shadow -mt-[2px] border-2 p-6 first:mt-0 md:mt-0 md:-ml-[2px] md:first:ml-0 md:p-8"
@@ -484,7 +496,7 @@ const LandingPage = () => {
 
           <div className="brutal-edge brutal-shadow mt-8 flex flex-col gap-2 border-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <span className="font-mono text-xs font-black uppercase tracking-widest text-[var(--text-secondary)]">
-              ENDPOINT
+              {ui.endpoint}
             </span>
             <code className="break-all font-mono text-sm font-black tracking-tight text-[var(--text-primary)] sm:text-base">
               {MCP_ENDPOINT}
@@ -493,7 +505,7 @@ const LandingPage = () => {
 
           <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2">
             {CONNECT_SNIPPETS.map((s) => (
-              <CopyBlock key={s.label} label={s.label} code={s.code} />
+              <CopyBlock key={s.label} label={s.label} code={s.code} ui={ui} />
             ))}
           </div>
 
@@ -508,17 +520,17 @@ const LandingPage = () => {
         <div className="mx-auto max-w-5xl">
           <div className="mb-6 flex items-baseline justify-between">
             <h2 className="font-mono text-xs font-black uppercase tracking-widest text-[var(--text-secondary)]">
-              WATCH IT WORK
+              {ui.watchTitle}
             </h2>
             <span className="font-mono text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-              ▶ WATCH
+              {ui.watch}
             </span>
           </div>
           <div className="brutal-edge brutal-shadow relative aspect-video overflow-hidden border-2">
             <iframe
               className="absolute inset-0 h-full w-full"
               src="https://www.youtube.com/embed/YPeci9VevO8?rel=0"
-              title="GOD CRM — what it feels like (everything is a row, ep. 4)"
+              title={ui.videoTitle}
               loading="lazy"
               referrerPolicy="strict-origin-when-cross-origin"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -551,7 +563,7 @@ const LandingPage = () => {
                 </tr>
               </thead>
               <tbody>
-                {SHAPE_ROWS.map((row) => (
+                {copy.build.rows.map((row) => (
                   <tr key={row.need} className="align-top">
                     <th
                       scope="row"
@@ -585,12 +597,12 @@ const LandingPage = () => {
             <Glow h={copy.underTheHood.headline} />
           </p>
           <div className="grid grid-cols-1 gap-0 md:grid-cols-12">
-            {UNDER_THE_HOOD.map((cap) => (
+            {copy.underTheHood.cards.map((cap) => (
               <details
                 key={cap.num}
                 className={`cap-card brutal-edge brutal-shadow border-2 ${CAP_SPAN[cap.num] ?? ''} -mt-[2px] md:-ml-[2px] md:mt-0 first:mt-0 md:first:ml-0`}
               >
-                <summary aria-label={`Toggle ${cap.label} details`}>
+                <summary>
                   <span className="cap-card-toggle" aria-hidden />
                   <span className="brutal-edge inline-block border px-1.5 py-0.5 font-mono text-[10px] font-black uppercase tracking-widest text-[var(--text-secondary)]">
                     {cap.tag}
@@ -632,7 +644,7 @@ const LandingPage = () => {
             {copy.broken.body}
           </p>
           <ul className="mt-6 max-w-3xl">
-            {BROKEN.map((item) => (
+            {copy.broken.items.map((item) => (
               <li
                 key={item}
                 className="brutal-edge -mt-[2px] border-2 bg-[var(--bg-primary)] px-5 py-4 text-base leading-relaxed text-[var(--text-primary)] first:mt-0"
@@ -645,7 +657,7 @@ const LandingPage = () => {
       </section>
 
       {/* 11. Building in Public — home of the "Tab #N closed" series (renders only when posts exist). */}
-      <LandingNewsSection />
+      <LandingNewsSection ui={ui} />
 
       {/* 12. FAQ — the five prompt-shaped questions (GEO clusters). Mirrored as
           FAQPage JSON-LD in index.html. */}
@@ -657,7 +669,7 @@ const LandingPage = () => {
             <Glow h={copy.faq.headline} />
           </p>
           <div>
-            {FAQ.map((item) => (
+            {copy.faq.items.map((item) => (
               <details key={item.q} className="cap-card faq-card brutal-edge -mt-[2px] border-2 first:mt-0">
                 <summary>
                   <span className="cap-card-toggle" aria-hidden />
@@ -694,13 +706,13 @@ const LandingPage = () => {
                 borderColor: 'var(--color-primary-500)',
               }}
             >
-              SELF-HOST GOD CRM →
+              {ui.selfHostFull}
             </a>
             <Link
               to="/s/help"
               className="brutal-edge brutal-shadow inline-flex items-center justify-center gap-2 border-2 px-6 py-4 font-mono text-sm font-black uppercase tracking-widest md:text-base"
             >
-              READ THE DOCS →
+              {ui.docs} →
             </Link>
           </div>
         </div>

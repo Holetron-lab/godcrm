@@ -4,6 +4,7 @@
  * Handles: send_chat_message, list_conversations, get_conversation_messages, create_conversation
  */
 
+import { transcribeAttachment } from './transcribe-attachment.js';
 import { dbGet, dbRun, dbAll, isPostgres, safeJsonParse, sqlNow } from '../../database/connection.js';
 import { apiLogger } from '../../utils/logger.js';
 import { parseRowData } from './data-tools.js';
@@ -110,6 +111,7 @@ async function _isScheduledMessageRun(ctx) {
 }
 
 export const chatToolHandlers = {
+  transcribe_audio: transcribeAttachment,
   async schedule_message(args, userId, ctx = {}) {
     const { action, conversation_id, scheduled_message_id } = args;
     if (!['create', 'list', 'pause', 'resume', 'cancel'].includes(action)) {

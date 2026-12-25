@@ -10,27 +10,19 @@
 import React, { useId } from 'react';
 import { Select, Switch } from '@/shared/components/ui';
 import type { ColumnSettingsProps } from './types';
-import type { RowColorMode } from '../../../utils/color-utils';
+import { COLOR_TYPE_OPTIONS } from '../../../../../../shared/column-types.js';
+import type { ColorType, RowColorMode } from '../../../utils/color-utils';
 
 // ═══════════════════════════════════════════════════════════
 // Types
 // ═══════════════════════════════════════════════════════════
 
-type ColorType = 'hex' | 'cmyk' | 'ral' | 'pantone' | 'emoji';
 type DisplayMode = 'swatch-code' | 'full-cell' | 'swatch-only';
 type CodeFormat = 'auto' | 'hex' | 'rgb' | 'cmyk' | 'name';
 
 // ═══════════════════════════════════════════════════════════
 // Options for Selects
 // ═══════════════════════════════════════════════════════════
-
-const COLOR_TYPE_OPTIONS = [
-  { value: 'hex', label: 'HEX', description: 'Свободный выбор цвета (#ef4444)' },
-  { value: 'cmyk', label: 'CMYK', description: 'Для печати (C/M/Y/K)' },
-  { value: 'ral', label: 'RAL', description: 'Индустриальные цвета' },
-  { value: 'pantone', label: 'Pantone', description: 'Полиграфические цвета' },
-  { value: 'emoji', label: 'Emoji', description: 'Цветные эмодзи 🔴🟢🔵' },
-];
 
 const DISPLAY_MODE_OPTIONS = [
   { value: 'swatch-code', label: '[■] + код', description: 'Квадрат слева, код справа' },
@@ -116,7 +108,7 @@ export const ColorColumnSettings: React.FC<ColumnSettingsProps> = ({ draft, setD
           label="Тип цвета"
           value={colorType}
           onChange={(value) => updateColorConfig({ colorType: value, mode: value })}
-          options={COLOR_TYPE_OPTIONS}
+          options={[...COLOR_TYPE_OPTIONS]}
         />
         <p className="text-xs text-[var(--text-tertiary)]">
           {COLOR_TYPE_OPTIONS.find(o => o.value === colorType)?.description}

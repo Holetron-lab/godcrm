@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import os from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { createServer } from 'vite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE_LANGUAGES = ['en', 'ru'];
+const NEW_LANGUAGES = ['fr', 'de', 'zh'];
+const LANGUAGES = [...BASE_LANGUAGES, ...NEW_LANGUAGES];
 const UI_ATTRIBUTES = new Set([
   'alt', 'aria-description', 'aria-label', 'aria-placeholder', 'aria-valuetext',
   'description', 'helperText', 'label', 'placeholder', 'title', 'tooltip',
@@ -104,7 +106,7 @@ export const analyzeFrontendSource = (source, { fileName, changedLines, translat
         const keyNode = node.arguments[0];
         if (ts.isStringLiteral(keyNode) || ts.isNoSubstitutionTemplateLiteral(keyNode)) {
           const key = keyNode.text;
-          for (const language of ['en', 'ru']) {
+          for (const language of LANGUAGES) {
             const value = key.split('.').reduce((current, part) => current?.[part], translations[language]);
             if ((typeof value !== 'string' || !value.trim()) && !missingKeys.has(`${language}:${key}`)) {
               missingKeys.add(`${language}:${key}`);
@@ -129,16 +131,23 @@ const flatten = (value, prefix = '', result = new Map()) => {
   return result;
 };
 
-export const checkDictionaryParity = translations => {
-  const en = flatten(translations.en);
-  const ru = flatten(translations.ru);
+export const checkDictionaryParity = (translations, drafts = {}) => {
+  const registered = NEW_LANGUAGES.some(language => language in translations);
+  const dictionaries = Object.fromEntries(LANGUAGES.map(language => [
+    language, flatten(translations[language] ?? drafts[language]),
+  ]));
+  const keys = new Set(LANGUAGES.flatMap(language => [...dictionaries[language].keys()]));
   const issues = [];
-  for (const key of new Set([...en.keys(), ...ru.keys()])) {
-    if (!en.has(key)) issues.push(`${key}: missing en translation`);
-    else if (!ru.has(key)) issues.push(`${key}: missing ru translation`);
-    else if (typeof en.get(key) !== 'string' || typeof ru.get(key) !== 'string' ||
-        !en.get(key).trim() || !ru.get(key).trim()) {
-      issues.push(`${key}: both translations must be non-empty strings`);
+  for (const key of keys) {
+    // Before rollout, require the three draft translations together for each started key.
+    const started = registered || NEW_LANGUAGES.some(language => dictionaries[language].has(key));
+    for (const language of started ? LANGUAGES : BASE_LANGUAGES) {
+      const dictionary = dictionaries[language];
+      const value = dictionary.get(key);
+      if (!dictionary.has(key)) issues.push(`${key}: missing ${language} translation`);
+      else if (typeof value !== 'string' || !value.trim()) {
+        issues.push(`${key}: ${language} translation must be a non-empty string`);
+      }
     }
   }
   return issues.sort();
@@ -167,29 +176,30 @@ export const parseChangedLines = diff => {
   return files;
 };
 
-const loadTranslations = () => {
-  const sourceRoot = path.join(ROOT, 'src', 'shared', 'i18n');
-  const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'frontend-translations-'));
+export const loadTranslations = async () => {
+  const vite = await createServer({
+    root: ROOT,
+    configFile: false,
+    envFile: false,
+    logLevel: 'silent',
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
   try {
-    const compile = directory => {
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        const sourcePath = path.join(directory, entry.name);
-        if (entry.isDirectory()) {
-          if (entry.name !== '__tests__') compile(sourcePath);
-        } else if (/\.tsx?$/.test(entry.name)) {
-          const outputPath = path.join(temporaryRoot, path.relative(sourceRoot, sourcePath)).replace(/\.tsx?$/, '.js');
-          mkdirSync(path.dirname(outputPath), { recursive: true });
-          writeFileSync(outputPath, ts.transpileModule(readFileSync(sourcePath, 'utf8'), {
-            compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-          }).outputText);
+    const { translations } = await vite.ssrLoadModule('/src/shared/i18n/translations.ts');
+    const drafts = {};
+    if (!NEW_LANGUAGES.some(language => language in translations)) {
+      // Namespace modules can contain translations before the UI registry exposes them.
+      for (const name of Object.keys(translations.en)) {
+        const module = await vite.ssrLoadModule(`/src/shared/i18n/modules/${name}.ts`);
+        for (const language of NEW_LANGUAGES) {
+          if (language in module[name]) (drafts[language] ??= {})[name] = module[name][language];
         }
       }
-    };
-    compile(sourceRoot);
-    const require = createRequire(import.meta.url);
-    return require(path.join(temporaryRoot, 'translations.js')).translations;
+    }
+    return { translations, drafts };
   } finally {
-    rmSync(temporaryRoot, { recursive: true, force: true });
+    await vite.close();
   }
 };
 
@@ -223,16 +233,17 @@ const changedFrontendFiles = baseArgument => {
   return changed;
 };
 
-const main = () => {
+const main = async () => {
   const baseIndex = process.argv.indexOf('--base');
-  const translations = loadTranslations();
+  const { translations, drafts } = await loadTranslations();
+  const dictionaries = { ...translations, ...drafts };
   const issues = [];
   for (const [file, lines] of changedFrontendFiles(baseIndex >= 0 ? process.argv[baseIndex + 1] : undefined)) {
     if (!/\.tsx?$/.test(file) || !existsSync(path.join(ROOT, file))) continue;
     const source = readFileSync(path.join(ROOT, file), 'utf8');
-    issues.push(...analyzeFrontendSource(source, { fileName: file, changedLines: lines, translations }));
+    issues.push(...analyzeFrontendSource(source, { fileName: file, changedLines: lines, translations: dictionaries }));
   }
-  for (const issue of checkDictionaryParity(translations)) {
+  for (const issue of checkDictionaryParity(translations, drafts)) {
     issues.push({ file: 'src/shared/i18n', line: 1, kind: 'dictionary', text: issue });
   }
 
@@ -241,7 +252,7 @@ const main = () => {
     for (const issue of issues) {
       console.error(`  ${issue.file}:${issue.line} [${issue.kind}] ${issue.text}${issue.key ? ` (${issue.key})` : ''}`);
     }
-    console.error('Use t(\'namespace.key\') and add non-empty values to both en and ru dictionaries.');
+    console.error(`Use t('namespace.key') and add non-empty translations for ${LANGUAGES.join(', ')}.`);
     process.exitCode = 1;
   } else {
     console.log('Frontend translation gate PASSED.');
@@ -250,7 +261,7 @@ const main = () => {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error(`Frontend translation gate could not run: ${error.message}`);
     process.exitCode = 2;

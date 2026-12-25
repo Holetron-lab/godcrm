@@ -63,18 +63,16 @@ remote_log="$remote_root/logs/$run_id.log"
 remote_report="$remote_run/report.json"
 remote_status="$remote_run/exit-code"
 remote_console="$remote_run/console.log"
-manifest=$(mktemp)
 runner=$(mktemp)
-trap 'rm -f "$manifest" "$runner"' EXIT
-git -C "$source_tree" ls-tree -rz --name-only HEAD > "$manifest"
-ssh dev72 "install -d -m 700 '$remote_run' '$remote_root/logs'"
-git -C "$source_tree" archive --format=tar HEAD | ssh dev72 "tar -x -C '$remote_run'"
-scp -q -- "$manifest" "dev72:$remote_run/.g9-manifest"
-ssh dev72 "cd '$remote_run' && git init -q && \
-  git add --force --pathspec-from-file=.g9-manifest --pathspec-file-nul && \
-  rm .g9-manifest && \
-  git -c user.name='G9 Runner' -c user.email='g9@localhost' commit -q -m 'G9 snapshot $sha'"
+trap 'rm -f "$runner"' EXIT
+ssh dev72 "mkdir -p -m 700 '$remote_root/runs' '$remote_root/logs' && mkdir -m 700 '$remote_run'"
+# Transfer one commit and its complete tree. Mark it shallow because its parents stay local.
+git -C "$source_tree" rev-list --objects --no-object-names --max-count=1 "$sha" |
+  git -C "$source_tree" pack-objects --stdout |
+  ssh dev72 "cd '$remote_run' && git init -q && echo '$sha' > .git/shallow && \
+    git index-pack --stdin >/dev/null && git checkout -q --detach '$sha'"
 snapshot_sha=$(ssh dev72 "git -C '$remote_run' rev-parse HEAD")
+test "$snapshot_sha" = "$sha"
 ssh dev72 "cd '$remote_run' && ln -s /root/godcrm-test/.env .env"
 
 started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -124,6 +122,8 @@ NODE
 check_memory install
 (umask 022 && npm --prefix "$run_dir" ci --include=dev --no-audit --no-fund)
 check_memory test
+test "$(git rev-parse HEAD)" = "$snapshot_sha"
+git diff --quiet "$snapshot_sha" --
 GODCRM_TEST_POSTGRES_PORT=5434 G9_LOG_PATH="$log" node --input-type=module <<'NODE'
 import './backend/test/env.js';
 import pg from 'pg';
@@ -165,6 +165,7 @@ if [ "${#reports[@]}" -ne 1 ] || [ ! -f "${reports[0]}" ]; then
 fi
 cp "${reports[0]}" "$report"
 if [ "$status" -ne 0 ]; then exit "$status"; fi
+test "$(git rev-parse HEAD)" = "$snapshot_sha"
 if [ "$update" -eq 1 ]; then
   set +e
   REPORT_PATH="$report" BASELINE_PATH="$run_dir/tests/baseline-failures.json" LOG_PATH="$log" STARTED_AT="$started_at" SNAPSHOT_SHA="$snapshot_sha" node --input-type=module <<'NODE'

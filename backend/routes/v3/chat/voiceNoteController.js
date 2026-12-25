@@ -18,9 +18,10 @@ import { detectLanguage } from '../../../utils/detectLanguage.js';
 const voiceNoteSchema = z.object({
   client_id: z.string().min(1).max(64),
   file_id: z.string().min(1).max(128),
-  text: z.string().max(20000).default(''),
+  call: z.boolean().optional(),
+  text: z.string().max(200000).default(''),
   duration: z.number().finite().nonnegative().optional(),
-});
+}).refine(note => note.call || note.text.length <= 20000, { path: ['text'], message: 'Voice note too long' });
 
 export default function registerVoiceNoteRoutes(router) {
 
@@ -34,7 +35,7 @@ export default function registerVoiceNoteRoutes(router) {
         const issue = parsed.error.issues[0];
         return badRequest(res, `${issue.path.join('.') || 'body'}: ${issue.message}`);
       }
-      const { client_id, file_id, text, duration } = parsed.data;
+      const { client_id, file_id, text, duration, call } = parsed.data;
       const userId = req.user.userId;
 
       const conversation = await dbGet(`SELECT id, type, space_id, is_readonly FROM conversations WHERE id = $1`, [conversationId]);
@@ -59,12 +60,13 @@ export default function registerVoiceNoteRoutes(router) {
       if (!file) return notFound(res, 'Audio file not found');
       if (Number(file.uploaded_by) !== Number(userId)) return forbidden(res, 'Audio file belongs to another user');
       if (!/^audio\//.test(file.mime_type || '')) return badRequest(res, 'file_id must reference an audio upload');
-      if (conversation.space_id && file.space_id && Number(file.space_id) !== Number(conversation.space_id)) {
+      if ((call && (!conversation.space_id || !file.space_id)) ||
+          (conversation.space_id && file.space_id && Number(file.space_id) !== Number(conversation.space_id))) {
         return badRequest(res, 'Audio file belongs to another space');
       }
 
       const attachments = [{ id: file.id, name: file.original_name || file.name, type: file.mime_type, size: file.size, url: file.url, ...(duration != null && { duration }) }];
-      const metadata = { type: 'voice_note', client_id, actor: { id: userId }, ...(duration != null && { duration }) };
+      const metadata = { type: call ? 'call' : 'voice_note', client_id, actor: { id: userId }, ...(duration != null && { duration }) };
       // sender_id stays the real user (audit + actor avatar); role/sender_type
       // 'system' is what marks it as service-emitted for readers and agents.
       const insert = await dbRun(

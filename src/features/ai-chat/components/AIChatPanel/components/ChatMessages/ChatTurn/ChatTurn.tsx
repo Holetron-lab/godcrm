@@ -296,7 +296,7 @@ export const ChatTurn: React.FC<ChatTurnProps> = React.memo(({
         isMoved
           ? 'bg-cyan-500/5 ring-1 ring-cyan-500/30'
           : isForwarded
-            ? 'bg-orange-500/5 ring-1 ring-orange-500/20'
+            ? 'bg-[var(--bg-secondary)] outline outline-1 -outline-offset-1 outline-orange-500/60'
             : 'bg-[var(--bg-secondary)]',
         // Rounded corners: top only for first, bottom only for last, all for solo
         isFirstInGroup && isLastInGroup && 'rounded-xl border-b border-[var(--border-secondary)]',

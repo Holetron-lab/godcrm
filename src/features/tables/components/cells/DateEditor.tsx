@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { calcCellPortalPosition } from '@/shared/components/ui/CellPortal';
 import { ChevronLeft, ChevronRight, Clock, Calendar, X } from 'lucide-react';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
+import type { DateColumnConfig } from '../../types/table.types';
 
-type DateMode = 'date' | 'datetime' | 'month' | 'year' | 'week' | 'quarter';
+type DateMode = NonNullable<DateColumnConfig['mode']>;
 
 interface DateEditorProps {
   value: string;

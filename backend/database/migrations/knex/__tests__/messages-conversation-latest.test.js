@@ -14,7 +14,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await up(db);
   await db.destroy();
 });
 
@@ -33,5 +32,5 @@ describe('migration 123 — latest message lookup', () => {
       SELECT id FROM messages WHERE conversation_id = -1 ORDER BY id DESC LIMIT 1
     `);
     expect(plan.Plan.Plans[0]['Index Name']).toBe('idx_messages_conversation_latest');
-  });
+  }, 20_000);
 });

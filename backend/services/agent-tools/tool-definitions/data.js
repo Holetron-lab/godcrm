@@ -5,7 +5,7 @@
  * and statistical analysis.
  */
 
-import { COLUMN_TYPES } from '../../../../shared/column-types.js';
+import { columnProperties } from '../column-schema.js';
 
 export const DATA_TOOLS = [
   // === CONSULTING TOOLS ===
@@ -105,7 +105,7 @@ export const DATA_TOOLS = [
               properties: {
                 name: { type: 'string', description: 'Column display name in any language' },
                 key: { type: 'string', pattern: '^[a-z0-9_]+$', maxLength: 255, description: 'Technical column key: lowercase Latin letters, digits and underscores only; derived from name when omitted' },
-                type: { type: 'string', enum: [...COLUMN_TYPES], description: 'Canonical column type' },
+                ...columnProperties,
                 icon: { type: 'string', description: 'Emoji icon' },
                 required: { type: 'boolean', description: 'Is column required' }
               },
@@ -328,8 +328,7 @@ export const DATA_TOOLS = [
           column_id: { type: 'number', description: 'Column ID (required for update/delete)' },
           name: { type: 'string', description: 'Column display name in any language (for create/update)' },
           key: { type: 'string', pattern: '^[a-z0-9_]+$', maxLength: 255, description: 'Technical column key for create: lowercase Latin letters, digits and underscores only; derived from name when omitted' },
-          type: { type: 'string', enum: [...COLUMN_TYPES], description: 'Canonical column type' },
-          config: { type: 'object', description: 'Column configuration (icon, width, required, options, etc.)' }
+          ...columnProperties
         },
         required: ['table_id', 'action']
       }

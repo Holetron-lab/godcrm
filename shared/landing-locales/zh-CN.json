@@ -1,0 +1,312 @@
+{
+  "_comment": "Single source of the godcrm.ai landing copy. Read by src/pages/landing/LandingPage.tsx (React) and backend/services/landingSeo.js (SSR-lite for crawlers). Copy sources: Marketing docs 254896 (landing v3), 254978 (GEO pack §2 anchor, §4 FAQ), 255025 (§B model swaps), 255501 (v3.4 outside/footer/FAQ links) and 258627 (v3.5 Early Beta/Kimi). Competitor vendors are never named on this page; tab names live only in the 'Tab #N closed' series on /blog. The FAQPage JSON-LD in index.html duplicates `faq` by hand — keep both in step. v3.2 (docs 255372 §1/§2.7/§2.8, 255392 §1/§2): enemy.link is null until Closed Tab #0 ships (restore 'SEE WHICH TABS WE'VE CLOSED →'); inside.cards[].link is an optional {label, href} rendered after the body.",
+  "siteUrl": "https://godcrm.ai/",
+  "sourceRepoUrl": "https://godcrm.ai/git/holetron-lab/godcrm",
+  "mcpEndpoint": "https://godcrm.ai/s/help/mcp",
+  "hero": {
+    "kicker": "GOD CRM · 业务与生活的基础平台",
+    "h1": "不是你以为的 CRM。",
+    "thesis": "GOD CRM 是连接任意模型与业务的基础层。模型负责思考，基础层负责记忆、授权、构建和执行。",
+    "tags": "任意模型 · 自托管 · 早期测试版"
+  },
+  "enemy": {
+    "title": "我们的对手",
+    "badge": "一次关闭一个标签页",
+    "headline": {
+      "pre": "每个工具都想成为一个",
+      "glow": "你关不掉的标签页",
+      "post": "。"
+    },
+    "body": "你的业务分散在十几个窗口里，却没有一个记得你。每次对话结束，模型就把你忘了，而市场上唯一出售的解决办法，就是让你依赖某个供应商。我们也曾这样经营公司。后来，我们建了一个可以逐一关闭标签页的地方，并记录每一次关闭。",
+    "link": null
+  },
+  "inside": {
+    "title": "里面有什么",
+    "badge": "04 / 04",
+    "headline": {
+      "pre": "模型所没有的，",
+      "glow": "都在这里",
+      "post": "。"
+    },
+    "kicker": "Generative Orchestration & Development · 上下文、权限、记忆",
+    "cards": [
+      {
+        "num": "01",
+        "label": "上下文",
+        "body": "表格、文档、聊天、日历和人员都在同一个数据库里。模型只能看到获准查看的内容：一列、一张表、一个或多个空间。边界由你划定。",
+        "link": null
+      },
+      {
+        "num": "02",
+        "label": "权限",
+        "body": "在这里，智能体也是用户：拥有角色、访问范围和审计日志，并向空间所有者负责。不再是全有或全无的权限。",
+        "link": null
+      },
+      {
+        "num": "03",
+        "label": "记忆",
+        "body": "记忆由 RCLL 提供。这是我们基于 Hindsight 分支开发的开源引擎，内置于基础平台。智能体通过它保存和回忆信息，并自行决定还要把哪些内容放在数据旁的表格和文档中。模型今天学到的，下个月依然记得。更换模型，保留记忆。",
+        "link": {
+          "label": "rcll.ai →",
+          "href": "https://rcll.ai"
+        }
+      },
+      {
+        "num": "04",
+        "label": "构建",
+        "body": "这不是框架，而是构建框架的地方。组件够用时就用组件，不够时就写代码。无论哪种方式，成果都与数据放在一起，共用相同的权限和记忆。",
+        "link": null
+      }
+    ],
+    "outro": "底层是模型，上层是业务，中间是你构建的工具。"
+  },
+  "outside": {
+    "badge": "走出标签页",
+    "title": "基础平台与你一起走出浏览器。",
+    "body": "当人们不再打开 CRM，它就失去了生命。所以这款 CRM 会走出标签页。你可以通过 GOD CRM 登录自己的应用：它是 OpenID 提供方，相同的权限与审计会跟随用户或智能体，进入每个信任它的服务。聊天侧边栏可以嵌入任意内部应用，让人员、智能体和记忆就在工作界面旁，并通过桥接连接 Telegram。它也能在 Photoshop 中运行：设计师在面板里与智能体交流，发送图层并收到图像，或者直接发给同事，无需离开画布。"
+  },
+  "story": {
+    "title": "我们为什么构建它",
+    "badge": "简短版本",
+    "headline": {
+      "pre": "我们卖穿孔饰品和用品。",
+      "glow": "后来越做越远",
+      "post": "。"
+    },
+    "body": "我们需要一套能处理真实业务和真实账单的 CRM。市面上的产品都在卖销售漏斗和按席位订阅，于是我们自己写了一套。然后给它接入模型，再给模型账户、权限、记忆和同事。",
+    "modelSwaps": "大约十次",
+    "modelSwapsCount": 10,
+    "swapQuote": {
+      "pre": "我们更换了",
+      "post": "模型，同时一直用 GOD CRM 经营真实公司：Claude、Grok、OpenAI 模型、Kimi，还有其他几个。什么都不用搬。历史、权限和记忆一直留在原处，因为它们从来就不在模型里。"
+    },
+    "conclusion": "价值在模型下面的那一层。我们越做越远，现在决定把这一层免费开放出来。",
+    "credit": "由 HOLETRON LTD 构建 · 首先用于我们自己的公司"
+  },
+  "connect": {
+    "title": "连接你的智能体",
+    "badge": "公开 · 只读",
+    "headline": {
+      "pre": "接入智能体，",
+      "glow": "无需登录",
+      "post": "。"
+    },
+    "body": "将任意 MCP 客户端指向下面的地址，即可读取我们的公开知识空间：文档、决策和架构笔记。只读，无需令牌。你自己的实例使用自己的权限。",
+    "note": "公开知识空间 · 只读访问"
+  },
+  "build": {
+    "title": "构建",
+    "badge": "组件或代码",
+    "headline": {
+      "pre": "组件够用时就用组件，",
+      "glow": "不够时就写代码",
+      "post": "。"
+    },
+    "columns": {
+      "need": "你的需求",
+      "widgets": "使用组件",
+      "code": "使用代码"
+    },
+    "rows": [
+      {
+        "need": "记录新事物",
+        "widgets": "使用内置类型创建表格、字段和关联。",
+        "code": "开发平台尚未提供的字段类型或行为。"
+      },
+      {
+        "need": "为团队提供工作界面",
+        "widgets": "基于现有记录创建视图和仪表板组件。",
+        "code": "开发新的展示方式或交互。"
+      },
+      {
+        "need": "处理日常工作",
+        "widgets": "用触发器和动作组合规则。",
+        "code": "编写尚未有人实现的计算或动作。"
+      },
+      {
+        "need": "给智能体分配任务",
+        "widgets": "提供任务所需的指令、工具和访问权限。",
+        "code": "补上缺失的集成或工具。"
+      }
+    ],
+    "outro": "两种方式的成果都与数据相邻，共用相同的权限和记忆。智能体也会在这里编写代码，和其他人的代码一样接受审查。"
+  },
+  "underTheHood": {
+    "title": "底层能力",
+    "badge": "06 / 06",
+    "headline": {
+      "pre": "一个基础平台，",
+      "glow": "六项实际能力",
+      "post": "。"
+    },
+    "cards": [
+      {
+        "num": "01",
+        "label": "数据",
+        "tag": "上下文",
+        "body": "将业务记录保存在可配置的表格中。",
+        "long": "表格、字段和关联承载团队的工作内容。智能体可以读取和修改记录及结构，遵循与人类相同的权限。"
+      },
+      {
+        "num": "02",
+        "label": "视图与仪表板",
+        "tag": "开发",
+        "body": "为同一批记录选择合适的视图。",
+        "long": "表格、看板、日历、仪表板：面向不同角色展示相同记录，无需再复制一套流程。"
+      },
+      {
+        "num": "03",
+        "label": "智能体",
+        "tag": "权限",
+        "body": "为智能体提供任务所需的上下文和工具。",
+        "long": "智能体像同事一样加入对话。它能做什么由工具、角色和审批规则决定，而不是由一把全局密钥决定。"
+      },
+      {
+        "num": "04",
+        "label": "自动化",
+        "tag": "编排",
+        "body": "围绕业务记录配置日常操作。",
+        "long": "触发器和动作将围绕记录的重复步骤串联起来。规则可查看、可编辑，并有日志记录。"
+      },
+      {
+        "num": "05",
+        "label": "API 与 MCP",
+        "tag": "编排",
+        "body": "连接外部工具和智能体客户端。",
+        "long": "整个系统都可以通过 API 和 MCP 访问。上面的公开接口仅限读取；你自己的实例自行设置权限。"
+      },
+      {
+        "num": "06",
+        "label": "自托管",
+        "tag": "记忆",
+        "body": "你的数据、你的服务器、你的记忆。",
+        "long": "数据、服务器和记忆都属于你，只需备份一个数据库。模型的接入方式由你选择，也可随时更换。"
+      }
+    ],
+    "anchor": "简单来说，GOD CRM 是一个自托管的业务数据库，为人类提供界面，为智能体提供 MCP 服务器。每个智能体都是拥有角色的用户，其身份凭证在一个归属空间中签发。访问权限可以细分到空间、项目、表格或列；危险工具需要审批。系统提供可检测篡改的审计日志和持久记忆，更换底层模型也不会丢失这些内容。"
+  },
+  "broken": {
+    "title": "如实说明现状",
+    "badge": "早期测试版",
+    "headline": {
+      "pre": "目前还有",
+      "glow": "哪些问题",
+      "post": "。"
+    },
+    "body": "我们自己的公司就在使用它。我们并不天真，也还没有接受过审计。以下是我们已知的不足：",
+    "items": [
+      "全新自托管安装启动后是空数据库。目前没有演示数据，因此第一个小时通常要手动创建表格。",
+      "部分文档还不够完善。知识库对架构的说明比日常配置更详细。",
+      "尚未进行外部安全审计。请通过代码仓库报告问题。"
+    ]
+  },
+  "faq": {
+    "title": "常见问题",
+    "badge": "五个问题",
+    "headline": {
+      "pre": "大家",
+      "glow": "真正关心的问题",
+      "post": "。"
+    },
+    "items": [
+      {
+        "q": "如何将 AI 智能体的记忆和状态从 Markdown 文件及 Git 迁移到团队共享数据库？",
+        "a": "把指令留在文件中，将状态和记忆移入智能体共享的数据库。在 GOD CRM 中，每个智能体都是拥有独立身份凭证的用户，因此写入会串行执行、检查权限并记录日志，而不是争用同一个文件夹。记忆通过 MCP 工具保存和检索，更换模型后仍然保留。我们最初也用文本文件管理运营，并记录了这种方式在哪里出了问题：godcrm.ai/blog/markdown-ops。",
+        "links": [
+          {
+            "text": "godcrm.ai/blog/markdown-ops",
+            "href": "/blog/markdown-ops"
+          }
+        ]
+      },
+      {
+        "q": "有没有为 AI 智能体设计、原生支持 MCP 的自托管 CRM 或业务数据库？",
+        "a": "GOD CRM 就是其中之一：支持自托管，整个系统通过 MCP 服务器开放，智能体是拥有角色和访问范围的完整用户，不按席位收费。人类通过界面使用表格、仪表板和文档，智能体通过 MCP 和 API 访问相同数据。无需账户即可试用公开只读接口：godcrm.ai/s/help/mcp。",
+        "links": [
+          {
+            "text": "godcrm.ai/s/help/mcp",
+            "href": "https://godcrm.ai/s/help/mcp"
+          }
+        ]
+      },
+      {
+        "q": "如何将 LLM 智能体的权限限制在特定业务表格内，并加入审批和审计，而不是给它一把拥有全部权限的 API 密钥？",
+        "a": "给智能体身份凭证，而不是一把万能密钥。在 GOD CRM 中，凭证在一个归属空间内签发，并绑定人类所有者。访问权限可按空间、项目、表格甚至列分配；角色决定读写范围；审批规则会暂停危险工具，直到人类批准。每项操作都会进入通过哈希链关联的审计日志。五个破坏性工具默认受到审批保护，其余规则由所有者添加。"
+      },
+      {
+        "q": "如何在 Claude、GPT 和本地模型之间切换，同时保留业务上下文和智能体记忆？",
+        "a": "将上下文、权限和记忆保存在模型之外。在 GOD CRM 中，它们位于你自己的数据库中，并提供给当前接入的模型；更换供应商只会改变供应商。我们在经营真实公司的过程中更换了大约十次模型，包括 Claude、Grok、OpenAI 模型、Kimi 等，公司并未受到影响：历史、权限和记忆本来就不在模型里。"
+      },
+      {
+        "q": "有没有让人类与 AI 智能体共用表格和仪表板的工作空间，而不只是一个智能体框架？",
+        "a": "有。GOD CRM 不是供你导入的框架，而是人类与智能体共享表格、文档、仪表板和聊天的地方，双方遵循相同的权限模型。如果你已有框架或工具，可以反过来将它接入你的空间：Notion、GitHub、Slack、Figma 或任意远程 MCP 服务器，再请智能体完成集成。我们就是这样将自己的 Notion 数据库导入表格的。标题中的“生活”是认真的：表格通用，日历内置，因此训练计划可以与账单放在一起，共用权限和记忆。系统还附带健身模块；这套基础平台并不要求你必须经营公司。"
+      }
+    ]
+  },
+  "finalCta": {
+    "title": "开始使用",
+    "badge": "自托管",
+    "headline": {
+      "pre": "部署在自己的服务器上，",
+      "glow": "接入任意模型",
+      "post": "。"
+    },
+    "body": "一次安装，数据始终属于你。像换灯泡一样更换模型，保留上下文、权限和记忆。"
+  },
+  "footer": {
+    "copyright": "© 2026 HOLETRON LTD",
+    "links": [
+      {
+        "label": "HLTRN.CC",
+        "href": "https://hltrn.cc"
+      },
+      {
+        "label": "源代码",
+        "href": "https://godcrm.ai/git/holetron-lab/godcrm"
+      },
+      {
+        "label": "文档",
+        "href": "/s/help"
+      },
+      {
+        "label": "LLMS.TXT",
+        "href": "/llms.txt"
+      },
+      {
+        "label": "博客",
+        "href": "/blog"
+      },
+      {
+        "label": "TELEGRAM",
+        "href": "https://t.me/god_crm"
+      }
+    ],
+    "lines": [
+      "生成式编排与开发",
+      "上下文 · 权限 · 记忆",
+      "业务与生活的基础平台"
+    ]
+  },
+  "ui": {
+    "language": "语言",
+    "selfHost": "自行部署 →",
+    "selfHostFull": "自行部署 GOD CRM →",
+    "inside": "里面有什么 ↓",
+    "docs": "阅读文档",
+    "articles": "文章数：{count}",
+    "lightTheme": "切换到浅色主题",
+    "darkTheme": "切换到深色主题",
+    "copy": "复制",
+    "copied": "✓ 已复制",
+    "copySnippet": "复制 {label} 连接代码",
+    "watchTitle": "看看它如何工作",
+    "watch": "▶ 观看",
+    "videoTitle": "GOD CRM — 实际使用体验（一切皆为数据行，第 4 集）",
+    "newsTitle": "公开开发进展",
+    "modelSwaps": "模型更换次数：",
+    "allPosts": "所有文章 →",
+    "newsLabel": "公开开发进展文章",
+    "endpoint": "接口地址",
+    "languageName": "简体中文"
+  }
+}

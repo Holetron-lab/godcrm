@@ -1,3 +1,4 @@
+import { readForwardSelection } from '@/features/ai-chat/utils/forwardSelection';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import React, { useState } from 'react';
 import {
@@ -311,23 +312,12 @@ export const TurnFooter: React.FC<TurnFooterProps> = React.memo(({
               if (event.button === 0) event.preventDefault();
             }}
             onClick={(event) => {
-              const selection = window.getSelection();
-              const fragment = selection?.toString().trim();
-              const turn = event.currentTarget.closest('[data-chat-turn]');
-              if (fragment && selection?.rangeCount && turn) {
-                const range = selection.getRangeAt(0);
-                const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE
-                  ? range.startContainer as Element : range.startContainer.parentElement;
-                const body = startElement?.closest('[data-message-id]');
-                const source = (allMessages ?? [primaryMessage]).find(
-                  message => String(message.id) === body?.getAttribute('data-message-id'),
-                );
-                // Only accept a range fully inside one message of this bubble.
-                if (source && body && turn.contains(body) && body.contains(range.endContainer)) {
-                  onForward({ ...source, content: fragment, attachments: undefined });
-                  selection.removeAllRanges();
-                  return;
-                }
+              const turn = event.currentTarget.closest<HTMLElement>('[data-chat-turn]');
+              const selected = turn && readForwardSelection(turn, allMessages ?? [primaryMessage]);
+              if (selected) {
+                onForward(selected.message);
+                window.getSelection()?.removeAllRanges();
+                return;
               }
               // Forward only final text or last reasoning by default (not all agent steps)
               if (allMessages?.length && turnType === 'agent') {

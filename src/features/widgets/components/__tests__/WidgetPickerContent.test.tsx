@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { LanguageProvider } from '@/shared/i18n/LanguageContext';
 import { WidgetPickerContent } from '../WidgetPickerContent';
 
 const toggleFavorite = vi.fn();
@@ -15,7 +16,9 @@ vi.mock('../../hooks/useWidgetLibrary', () => ({
 it('separates card buttons and keeps a late favorite response out of the next preview', async () => {
   let finish!: () => void;
   toggleFavorite.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
-  const { container } = render(<WidgetPickerContent spaceId={1} dashboardId={1} />);
+  const { container } = render(<WidgetPickerContent spaceId={1} dashboardId={1} />, {
+    wrapper: LanguageProvider,
+  });
   expect(container.querySelector('button button')).toBeNull();
   fireEvent.click(screen.getByText('Alpha'));
   fireEvent.click(screen.getAllByTitle('Add to favorites')[0]);

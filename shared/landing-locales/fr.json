@@ -1,0 +1,312 @@
+{
+  "_comment": "Single source of the godcrm.ai landing copy. Read by src/pages/landing/LandingPage.tsx (React) and backend/services/landingSeo.js (SSR-lite for crawlers). Copy sources: Marketing docs 254896 (landing v3), 254978 (GEO pack §2 anchor, §4 FAQ), 255025 (§B model swaps), 255501 (v3.4 outside/footer/FAQ links) and 258627 (v3.5 Early Beta/Kimi). Competitor vendors are never named on this page; tab names live only in the 'Tab #N closed' series on /blog. The FAQPage JSON-LD in index.html duplicates `faq` by hand — keep both in step. v3.2 (docs 255372 §1/§2.7/§2.8, 255392 §1/§2): enemy.link is null until Closed Tab #0 ships (restore 'SEE WHICH TABS WE'VE CLOSED →'); inside.cards[].link is an optional {label, href} rendered after the body.",
+  "siteUrl": "https://godcrm.ai/",
+  "sourceRepoUrl": "https://godcrm.ai/git/holetron-lab/godcrm",
+  "mcpEndpoint": "https://godcrm.ai/s/help/mcp",
+  "hero": {
+    "kicker": "GOD CRM · Un socle pour le travail et la vie",
+    "h1": "Pas ce CRM-là.",
+    "thesis": "GOD CRM est un socle entre n’importe quel modèle et votre entreprise. Le modèle réfléchit. Le socle mémorise, autorise, construit et agit.",
+    "tags": "TOUT MODÈLE · AUTOHÉBERGÉ · BÊTA PRÉCOCE"
+  },
+  "enemy": {
+    "title": "L’ADVERSAIRE",
+    "badge": "UN ONGLET À LA FOIS",
+    "headline": {
+      "pre": "Chaque outil veut devenir un onglet ",
+      "glow": "impossible à fermer",
+      "post": "."
+    },
+    "body": "Votre entreprise vit dans une douzaine de fenêtres. Aucune ne se souvient de vous. Chaque modèle vous oublie dès que la conversation se termine, et le seul remède vendu est la dépendance au fournisseur. Nous avons géré une entreprise ainsi. Puis nous avons créé un endroit où fermer les onglets, un par un, et nous racontons chaque fermeture.",
+    "link": null
+  },
+  "inside": {
+    "title": "À L’INTÉRIEUR",
+    "badge": "04 / 04",
+    "headline": {
+      "pre": "Tout ce que le modèle ",
+      "glow": "n’a pas",
+      "post": "."
+    },
+    "kicker": "Generative Orchestration & Development · Contexte, droits, mémoire",
+    "cards": [
+      {
+        "num": "01",
+        "label": "CONTEXTE",
+        "body": "Tables, documents, conversations, calendrier et personnes dans une seule base. Le modèle ne voit que ce qui lui est autorisé : une colonne, une table, un espace ou plusieurs. Vous fixez la limite.",
+        "link": null
+      },
+      {
+        "num": "02",
+        "label": "DROITS",
+        "body": "Ici, les agents sont des utilisateurs : rôles, périmètres d’accès, journal d’audit et responsabilité envers le propriétaire de l’espace. Pas de tout ou rien.",
+        "link": null
+      },
+      {
+        "num": "03",
+        "label": "MÉMOIRE",
+        "body": "La mémoire repose sur RCLL, notre moteur open source issu de Hindsight, intégré au socle. Les agents y enregistrent et retrouvent leurs souvenirs et décident eux-mêmes de ce qu’ils conservent aussi dans des tables et documents, à côté des données. Ce que le modèle apprend aujourd’hui, il le sait encore le mois prochain. Changez de modèle, gardez la mémoire.",
+        "link": {
+          "label": "rcll.ai →",
+          "href": "https://rcll.ai"
+        }
+      },
+      {
+        "num": "04",
+        "label": "CONSTRUCTION",
+        "body": "Pas un framework. L’endroit où en construire un : des widgets quand ils suffisent, du code sinon. Dans les deux cas, le résultat reste à côté des données, avec les mêmes droits et la même mémoire.",
+        "link": null
+      }
+    ],
+    "outro": "Le modèle en dessous. Votre entreprise au-dessus. Vos outils entre les deux."
+  },
+  "outside": {
+    "badge": "HORS DE L’ONGLET",
+    "title": "LE SOCLE VOUS ACCOMPAGNE HORS DU NAVIGATEUR.",
+    "body": "Un CRM meurt dès que les gens cessent de l’ouvrir. Celui-ci sort donc de l’onglet. Connectez-vous à vos applications avec GOD CRM : c’est un fournisseur OpenID, et les mêmes droits et le même audit suivent la personne ou l’agent dans chaque service qui lui fait confiance. La conversation vit dans un panneau latéral intégrable à toute application interne : personnes, agents et mémoire à côté de votre écran de travail, avec une passerelle Telegram. Cela fonctionne aussi dans Photoshop : un panneau où le designer parle à un agent, envoie un calque et reçoit une image, ou la transmet à un collègue sans quitter la zone de travail."
+  },
+  "story": {
+    "title": "POURQUOI NOUS L’AVONS CRÉÉ",
+    "badge": "VERSION COURTE",
+    "headline": {
+      "pre": "Nous vendons du matériel de piercing. ",
+      "glow": "C’est allé trop loin",
+      "post": "."
+    },
+    "body": "Il nous fallait un CRM pour une vraie entreprise avec de vraies factures. Le marché vendait des tunnels de vente et des abonnements par utilisateur, alors nous avons créé le nôtre. Puis nous lui avons donné un modèle. Puis au modèle des comptes, des droits, de la mémoire et des collègues.",
+    "modelSwaps": "une dizaine de fois",
+    "modelSwapsCount": 10,
+    "swapQuote": {
+      "pre": "Nous avons changé de modèle ",
+      "post": " tout en gérant une vraie entreprise sur GOD CRM : Claude, Grok, les modèles OpenAI, Kimi et quelques autres. Rien n’a bougé. L’historique, les droits et la mémoire sont restés en place, parce qu’ils n’ont jamais été dans le modèle."
+    },
+    "conclusion": "La valeur était dans la couche sous le modèle. Nous sommes allés trop loin, et nous offrons cette couche à tous.",
+    "credit": "CRÉÉ PAR HOLETRON LTD · UTILISÉ D’ABORD DANS NOTRE ENTREPRISE"
+  },
+  "connect": {
+    "title": "CONNECTEZ VOTRE AGENT",
+    "badge": "PUBLIC · LECTURE SEULE",
+    "headline": {
+      "pre": "Branchez votre agent. ",
+      "glow": "Sans connexion",
+      "post": "."
+    },
+    "body": "Pointez n’importe quel client MCP vers l’adresse ci-dessous : il pourra lire notre espace de connaissances public, ses documents, décisions et notes d’architecture. En lecture seule, sans jeton. Votre propre instance aura ses propres droits.",
+    "note": "ESPACE DE CONNAISSANCES PUBLIC · ACCÈS EN LECTURE SEULE"
+  },
+  "build": {
+    "title": "CONSTRUIRE",
+    "badge": "WIDGETS OU CODE",
+    "headline": {
+      "pre": "Des widgets quand ils suffisent. ",
+      "glow": "Du code sinon",
+      "post": "."
+    },
+    "columns": {
+      "need": "VOTRE BESOIN",
+      "widgets": "AVEC DES WIDGETS",
+      "code": "AVEC DU CODE"
+    },
+    "rows": [
+      {
+        "need": "Suivre quelque chose de nouveau",
+        "widgets": "Tables, champs et relations à partir des types intégrés.",
+        "code": "Un type de champ ou un comportement absent de la plateforme."
+      },
+      {
+        "need": "Donner un écran à l’équipe",
+        "widgets": "Vues et widgets de tableau de bord sur vos données.",
+        "code": "Un nouveau rendu ou une nouvelle interaction."
+      },
+      {
+        "need": "Gérer les tâches courantes",
+        "widgets": "Des règles composées de déclencheurs et d’actions.",
+        "code": "Un calcul ou une action que personne n’a encore écrit."
+      },
+      {
+        "need": "Confier une tâche à un agent",
+        "widgets": "Instructions, outils et accès pour la tâche.",
+        "code": "Une intégration ou un outil manquant."
+      }
+    ],
+    "outro": "Les deux restent à côté des données, avec les mêmes droits et la même mémoire. Les agents écrivent aussi du code ici. Il passe en revue comme celui de tout le monde."
+  },
+  "underTheHood": {
+    "title": "SOUS LE CAPOT",
+    "badge": "06 / 06",
+    "headline": {
+      "pre": "Un seul socle. ",
+      "glow": "Six possibilités concrètes",
+      "post": "."
+    },
+    "cards": [
+      {
+        "num": "01",
+        "label": "DONNÉES",
+        "tag": "CONTEXTE",
+        "body": "Conservez vos données métier dans des tables configurables.",
+        "long": "Tables, champs et relations contiennent le travail de votre équipe. Les agents lisent et modifient les données et leur structure avec les mêmes droits que les personnes."
+      },
+      {
+        "num": "02",
+        "label": "VUES ET TABLEAUX DE BORD",
+        "tag": "DÉVELOPPEMENT",
+        "body": "Choisissez une vue utile des mêmes données.",
+        "long": "Table, tableau Kanban, calendrier, tableau de bord : des vues des mêmes données pour différents rôles. Pas de deuxième copie du processus."
+      },
+      {
+        "num": "03",
+        "label": "AGENTS",
+        "tag": "DROITS",
+        "body": "Donnez aux agents le contexte et les outils d’une tâche.",
+        "long": "Un agent rejoint une conversation comme un collègue. Ses capacités dépendent de ses outils, de son rôle et de ses règles d’approbation, pas d’une clé globale."
+      },
+      {
+        "num": "04",
+        "label": "AUTOMATISATIONS",
+        "tag": "ORCHESTRATION",
+        "body": "Configurez des actions courantes autour de vos données.",
+        "long": "Déclencheurs et actions enchaînent les étapes répétitives autour de vos données. Les règles sont visibles, modifiables et journalisées."
+      },
+      {
+        "num": "05",
+        "label": "API ET MCP",
+        "tag": "ORCHESTRATION",
+        "body": "Connectez des outils externes et des clients d’agents.",
+        "long": "Tout le système est accessible par API et MCP. L’adresse publique ci-dessus est en lecture seule ; votre instance définit ses propres droits."
+      },
+      {
+        "num": "06",
+        "label": "AUTOHÉBERGEMENT",
+        "tag": "MÉMOIRE",
+        "body": "Vos données, votre serveur, votre mémoire.",
+        "long": "Vos données, votre serveur, votre mémoire et une seule base à sauvegarder. Vous choisissez et changez l’accès aux modèles."
+      }
+    ],
+    "anchor": "Concrètement : GOD CRM est une base de données opérationnelle autohébergée avec une interface pour les personnes et un serveur MCP pour les agents. Chaque agent est un utilisateur avec un rôle et un passeport délivré dans un espace d’origine. Les accès sont accordés par espace, projet, table ou colonne. Les outils dangereux sont soumis à approbation, les modifications du journal d’audit sont détectables et la mémoire persiste. Le modèle sous-jacent peut être remplacé sans rien perdre de cela."
+  },
+  "broken": {
+    "title": "ÉTAT SANS FARD",
+    "badge": "BÊTA PRÉCOCE",
+    "headline": {
+      "pre": "Ce qui ne fonctionne pas ",
+      "glow": "pour l’instant",
+      "post": "."
+    },
+    "body": "Notre entreprise tourne dessus. Nous ne sommes pas naïfs et nous n’avons pas été audités. Voici les limites que nous connaissons :",
+    "items": [
+      "Une nouvelle installation démarre avec une base vide. Il n’y a pas encore de données de démonstration ; la première heure sert à créer des tables à la main.",
+      "La documentation est parfois insuffisante. La base de connaissances couvre mieux l’architecture que la configuration quotidienne.",
+      "Pas encore d’audit de sécurité externe. Signalez les problèmes via le dépôt."
+    ]
+  },
+  "faq": {
+    "title": "QUESTIONS",
+    "badge": "CINQ",
+    "headline": {
+      "pre": "Ce que l’on nous demande ",
+      "glow": "vraiment",
+      "post": "."
+    },
+    "items": [
+      {
+        "q": "Comment transférer la mémoire et l’état des agents IA depuis des fichiers Markdown et Git vers une base partagée par l’équipe ?",
+        "a": "Gardez les instructions dans les fichiers ; déplacez l’état et la mémoire dans une base partagée par les agents. Dans GOD CRM, chaque agent est un utilisateur avec son passeport : les écritures sont sérialisées, autorisées et journalisées au lieu de se disputer le même dossier. La mémoire est enregistrée et retrouvée via MCP et survit aux changements de modèle. Nous avons d’abord géré nos opérations dans des fichiers texte et raconté leurs limites : godcrm.ai/blog/markdown-ops.",
+        "links": [
+          {
+            "text": "godcrm.ai/blog/markdown-ops",
+            "href": "/blog/markdown-ops"
+          }
+        ]
+      },
+      {
+        "q": "Existe-t-il un CRM ou une base opérationnelle autohébergée conçue pour les agents IA avec une prise en charge native de MCP ?",
+        "a": "GOD CRM en est un : autohébergé, entièrement accessible comme serveur MCP, avec des agents utilisateurs à part entière, des rôles et des périmètres d’accès, sans tarif par utilisateur. Les personnes ont des tables, tableaux de bord et documents dans l’interface ; les agents accèdent aux mêmes données par MCP et API. Essayez l’accès public en lecture seule sans compte : godcrm.ai/s/help/mcp.",
+        "links": [
+          {
+            "text": "godcrm.ai/s/help/mcp",
+            "href": "https://godcrm.ai/s/help/mcp"
+          }
+        ]
+      },
+      {
+        "q": "Comment limiter les droits d’un agent LLM à certaines tables métier, avec approbation et audit, plutôt que lui donner une clé API toute-puissante ?",
+        "a": "Donnez-lui un passeport plutôt qu’une clé. Dans GOD CRM, le passeport est délivré dans un espace d’origine et lié à un propriétaire humain. Les accès sont accordés par espace, projet, table ou colonne. Le rôle détermine ce qui peut être lu ou modifié ; les règles d’approbation suspendent les outils dangereux jusqu’à l’accord d’une personne. Chaque action entre dans un journal d’audit chaîné par hachage. Cinq outils destructifs sont protégés par défaut ; le propriétaire ajoute les autres règles."
+      },
+      {
+        "q": "Comment passer de Claude à GPT ou à des modèles locaux sans perdre le contexte métier et la mémoire des agents ?",
+        "a": "Gardez le contexte, les droits et la mémoire hors du modèle. Dans GOD CRM, ils vivent dans votre base et sont fournis au modèle connecté ; changer de fournisseur ne change que le fournisseur. Nous avons changé de modèle une dizaine de fois en gérant une vraie entreprise : Claude, Grok, les modèles OpenAI, Kimi et d’autres. L’entreprise n’a rien remarqué : l’historique, les droits et la mémoire n’avaient jamais été dans le modèle."
+      },
+      {
+        "q": "Existe-t-il un espace où les personnes et les agents IA travaillent sur les mêmes tables et tableaux de bord, au-delà d’un simple framework d’agents ?",
+        "a": "Oui. GOD CRM n’est pas un framework à importer, mais un lieu où personnes et agents partagent tables, documents, tableaux de bord et conversations avec les mêmes règles d’accès. Vous avez déjà un framework ou un outil ? Connectez-le à votre espace — Notion, GitHub, Slack, Figma ou tout serveur MCP distant — et demandez à votre agent de l’intégrer. Nous avons ainsi importé nos bases Notion dans des tables. « Et la vie » dans le titre est littéral : les tables sont universelles et le calendrier est intégré. Un programme d’entraînement peut côtoyer une facture avec les mêmes droits et la même mémoire. Un module de fitness est inclus ; rien n’impose d’être une entreprise."
+      }
+    ]
+  },
+  "finalCta": {
+    "title": "COMMENCER",
+    "badge": "AUTOHÉBERGEMENT",
+    "headline": {
+      "pre": "Installez-le sur votre serveur. ",
+      "glow": "Choisissez votre modèle",
+      "post": "."
+    },
+    "body": "Une installation. Vos données restent les vôtres. Changez de modèle comme d’ampoule, gardez le contexte, les droits et la mémoire."
+  },
+  "footer": {
+    "copyright": "© 2026 HOLETRON LTD",
+    "links": [
+      {
+        "label": "HLTRN.CC",
+        "href": "https://hltrn.cc"
+      },
+      {
+        "label": "CODE SOURCE",
+        "href": "https://godcrm.ai/git/holetron-lab/godcrm"
+      },
+      {
+        "label": "DOCUMENTATION",
+        "href": "/s/help"
+      },
+      {
+        "label": "LLMS.TXT",
+        "href": "/llms.txt"
+      },
+      {
+        "label": "BLOG",
+        "href": "/blog"
+      },
+      {
+        "label": "TELEGRAM",
+        "href": "https://t.me/god_crm"
+      }
+    ],
+    "lines": [
+      "ORCHESTRATION GÉNÉRATIVE ET DÉVELOPPEMENT",
+      "CONTEXTE · DROITS · MÉMOIRE",
+      "UN SOCLE POUR LE TRAVAIL ET LA VIE"
+    ]
+  },
+  "ui": {
+    "language": "Langue",
+    "selfHost": "INSTALLER →",
+    "selfHostFull": "AUTOHÉBERGER GOD CRM →",
+    "inside": "À L’INTÉRIEUR ↓",
+    "docs": "LIRE LA DOCUMENTATION",
+    "articles": "Articles : {count}",
+    "lightTheme": "Activer le thème clair",
+    "darkTheme": "Activer le thème sombre",
+    "copy": "COPIER",
+    "copied": "✓ COPIÉ",
+    "copySnippet": "Copier le code de connexion {label}",
+    "watchTitle": "VOIR LE FONCTIONNEMENT",
+    "watch": "▶ REGARDER",
+    "videoTitle": "GOD CRM — l’expérience en pratique (tout est une ligne, ép. 4)",
+    "newsTitle": "DÉVELOPPEMENT OUVERT",
+    "modelSwaps": "CHANGEMENTS DE MODÈLE :",
+    "allPosts": "TOUS LES ARTICLES →",
+    "newsLabel": "Articles sur le développement ouvert",
+    "endpoint": "POINT D’ACCÈS",
+    "languageName": "Français"
+  }
+}

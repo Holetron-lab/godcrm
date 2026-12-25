@@ -7,6 +7,35 @@ export const PROJECT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'list_document_transfer_targets',
+      description: 'List writable Documents modules in other registries for a source widget. Returns space, project and widget IDs and names. Use the chosen widget_id as target_widget_id in transfer_document.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: { widget_id: { type: 'integer', minimum: 1, description: 'Source Documents widget ID.' } },
+        required: ['widget_id']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'transfer_document',
+      description: 'Move one document to another Documents module or copy it as an independent draft. Move preserves the document ID and removes it from the source registry. Requires editor access at both ends. Existing slugs are never overwritten. Returns destination widget_id, registry_table_id, document_id and table_id.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          widget_id: { type: 'integer', minimum: 1, description: 'Source Documents widget ID.' },
+          document_id: { type: 'integer', minimum: 1, description: 'Source registry row ID.' },
+          target_widget_id: { type: 'integer', minimum: 1, description: 'Destination from list_document_transfer_targets.' },
+          mode: { type: 'string', enum: ['move', 'copy'] }
+        },
+        required: ['widget_id', 'document_id', 'target_widget_id', 'mode']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_documents',
       description: 'List documents stored in the registry table bound to the given widget. The widget\'s config defines which registry & atoms tables to read. Use `get_dashboard_widgets(dashboard_id)` to discover the documents widget on a dashboard.',
       parameters: {

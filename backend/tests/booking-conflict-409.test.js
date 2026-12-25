@@ -88,7 +88,7 @@ describe('POST/PUT /api/v3/tables/:tableId/rows — booking 23P01→409 (ADR-003
     });
   });
 
-  test('parallel POSTs to the same slot — exactly one wins, the other gets 409', async () => {
+  test('parallel POSTs to the same slot — exactly one wins, all others get 409', async () => {
     ctx = await makeFreshTable();
     await enableBookingConstraint({
       table_id: ctx.tableId,
@@ -98,19 +98,20 @@ describe('POST/PUT /api/v3/tables/:tableId/rows — booking 23P01→409 (ADR-003
     });
 
     const payload = { lane_id: 'L1', start_at: '2026-05-09T16:00:00Z', end_at: '2026-05-09T17:00:00Z' };
-    const [r1, r2] = await Promise.all([
-      request(app).post(`/api/v3/tables/${ctx.tableId}/rows`).send({ data: { ...payload } }),
-      request(app).post(`/api/v3/tables/${ctx.tableId}/rows`).send({ data: { ...payload } }),
-    ]);
-
-    const statuses = [r1.status, r2.status].sort();
-    expect(statuses).toEqual([201, 409]);
-
-    const winner = r1.status === 201 ? r1 : r2;
-    const loser = r1.status === 409 ? r1 : r2;
+    const encoded = JSON.stringify(payload);
+    const responses = await Promise.all([payload, payload, encoded, encoded].map(data =>
+      request(app).post(`/api/v3/tables/${ctx.tableId}/rows`).send({ data })
+    ));
+    expect(responses.map(r => r.status).sort()).toEqual([201, 409, 409, 409]);
+    const winner = responses.find(r => r.status === 201);
     expect(winner.body.success).toBe(true);
-    expect(loser.body.error).toBe('slot_taken');
-    expect(Number(loser.body.conflicting_row_id)).toBe(Number(winner.body.data.id));
+    for (const loser of responses.filter(r => r !== winner)) {
+      expect(loser.body).toMatchObject({
+        success: false, error: 'slot_taken', conflicting_row_id: Number(winner.body.data.id),
+      });
+    }
+    expect(await dbGet('SELECT count(*)::int AS n FROM table_rows WHERE table_id = $1', [ctx.tableId]))
+      .toEqual({ n: 1 });
   });
 
   test('non-overlapping POST in same lane returns 201', async () => {

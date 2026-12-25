@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ColumnRow, type ColumnRowProps } from '../components/nodes/TableNodeColumnRow';
+import { getColumnTypeOptions } from '@/shared/types';
 
 // Handles need a ReactFlow store; the row is rendered standalone here.
 vi.mock('@xyflow/react', () => ({ Handle: () => null, Position: { Left: 'left', Right: 'right' } }));
@@ -22,6 +23,13 @@ function setup(overrides: Partial<ColumnRowProps> = {}) {
 }
 
 describe('ColumnRow keyboard controls', () => {
+  it('offers only the shared column choices after focus', () => {
+    setup();
+    const picker = screen.getByRole<HTMLSelectElement>('combobox');
+    fireEvent.focus(picker);
+    expect(Array.from(picker.options, option => option.value)).toEqual(getColumnTypeOptions().map(option => option.value));
+  });
+
   it('selects a column without expanding the data preview', async () => {
     const user = userEvent.setup();
     const props = setup();

@@ -55,7 +55,12 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
     apiLogger.debug({ tableId, data }, 'POST row request');
 
     const table = await dbGet(`
-      SELECT data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id, name
+      SELECT id, data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id, name,
+             EXISTS (
+               SELECT 1 FROM pg_constraint
+               WHERE conrelid = 'table_rows'::regclass AND contype = 'x'
+                 AND conname = 'booking_excl_' || universal_tables.id
+             ) AS has_booking_constraint
       FROM universal_tables
       WHERE id = ?
     `, [tableId]);
@@ -299,10 +304,35 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
     const base_id = generateBaseId();
     const userId = req.user?.id || null;
 
+    // Speculative insertion avoids two simultaneous GiST exclusion checks
+    // waiting on each other. Leave unrelated unique violations untouched.
+    const onConflict = table.has_booking_constraint
+      ? `ON CONFLICT ON CONSTRAINT "booking_excl_${Number(table.id)}" DO NOTHING`
+      : '';
     const result = await dbRun(`
       INSERT INTO table_rows (table_id, base_id, data, created_by, created_at, updated_at)
       VALUES (?, ?, ?, ?, ${sqlNow()}, ${sqlNow()})
-    `, [tableId, base_id, JSON.stringify(validatedData), userId]);
+      ${onConflict}
+    `, [tableId, base_id, JSON.stringify(validatedData), userId]).catch(err => {
+      // The constraint may have been enabled since the table lookup.
+      if (!isBookingConflictError(err)) throw err;
+      return null;
+    });
+
+    if (!result || (onConflict && result.changes === 0)) {
+      let conflicting_row_id = null;
+      try {
+        conflicting_row_id = await findConflictingRowId({ table_id: tableId, data: validatedData });
+      } catch (lookupErr) {
+        apiLogger.warn({ err: lookupErr }, 'booking-constraint conflict lookup failed; returning 409 without row id');
+      }
+      return res.status(409).json({
+        success: false,
+        error: 'slot_taken',
+        message: 'Slot already taken — refresh',
+        conflicting_row_id,
+      });
+    }
 
     const newRowId = result.lastInsertRowid;
     void notifyRowChange({ tableId, rowId: newRowId, action: 'created', source: 'api' });
@@ -336,31 +366,6 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
     created(res, newRow || { id: newRowId, base_id, data: validatedData, created_by: userId }, 'Row created successfully');
   } catch (err) {
     apiLogger.error({ err }, 'POST /tables/:tableId/rows error');
-
-    // ADR-0034 §7 — booking-constraint exclusion violation → 409 with
-    // conflicting_row_id so optimistic UI can rollback + toast.
-    if (isBookingConflictError(err)) {
-      try {
-        const conflicting_row_id = await findConflictingRowId({
-          table_id: req.params.tableId,
-          data: req.body?.data || {},
-        });
-        return res.status(409).json({
-          success: false,
-          error: 'slot_taken',
-          message: 'Slot already taken — refresh',
-          conflicting_row_id,
-        });
-      } catch (lookupErr) {
-        apiLogger.warn({ err: lookupErr }, 'booking-constraint conflict lookup failed; returning 409 without row id');
-        return res.status(409).json({
-          success: false,
-          error: 'slot_taken',
-          message: 'Slot already taken — refresh',
-          conflicting_row_id: null,
-        });
-      }
-    }
 
     let userMessage = err.message;
     let errorCode = 'ROW_CREATE_FAILED';

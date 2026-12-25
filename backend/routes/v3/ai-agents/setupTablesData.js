@@ -4,7 +4,7 @@
  * for the POST /setup-tables endpoint.
  */
 
-import { COLUMN_TYPES } from '../../../../shared/column-types.js';
+import { columnProperties } from '../../../services/agent-tools/column-schema.js';
 
 /**
  * Workspace Manager system prompt
@@ -36,23 +36,8 @@ You are working in **Business CRM** — a modern low-code platform for business 
 \`\`\`
 
 ### Column Types
-- **text** — short text
-- **long_text** — multiline text, supports Markdown
-- **number** — numbers (configurable format, min/max)
-- **select** — single value from a list
-- **multi-select** — multiple values
-- **date** — date
-- **datetime** — date and time
-- **checkbox** — boolean (true/false)
-- **url** — link
-- **email** — email address
-- **phone** — phone number
-- **user** — reference to a user
-- **link** — relationship to a record from another table
-- **rollup** — aggregation of data from linked records
-- **formula** — computed field
-- **file** — attached files
-- **color** — color (HEX)
+Choose only from ${columnProperties.type.enum.join(', ')}.
+${columnProperties.type.description}
 
 ## Your Role
 
@@ -216,7 +201,7 @@ export function getDefaultTools() {
     { name: 'list_tables', display_name: 'List Tables', description: 'Get a list of all tables in the workspace with metadata (ID, name, project, row count, columns). Use to explore data structure.', category: 'workspace', endpoint: '/api/v3/tables', method: 'GET', parameters_schema: JSON.stringify({ type: 'object', properties: { project_id: { type: 'integer', description: 'Project ID to filter by (optional)' }, space_id: { type: 'integer', description: 'Space ID to filter by (optional)' } }, required: [] }), required_scopes: ['tables:read'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
     { name: 'get_workspace_info', display_name: 'Get Workspace Info', description: 'Get general workspace information: list of projects, table and row statistics, recent activity.', category: 'workspace', endpoint: '/api/v3/workspace/info', method: 'GET', parameters_schema: JSON.stringify({ type: 'object', properties: { space_id: { type: 'integer', description: 'Space ID (optional)' } }, required: [] }), required_scopes: ['tables:read'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
     { name: 'get_table_schema', display_name: 'Get Table Schema', description: 'Get complete table schema: all columns with types, settings, relationships.', category: 'tables', endpoint: '/api/v3/tables/:tableId/columns', method: 'GET', parameters_schema: JSON.stringify({ type: 'object', properties: { tableId: { type: 'integer', description: 'Table ID' } }, required: ['tableId'] }), required_scopes: ['tables:read'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
-    { name: 'create_table', display_name: 'Create Table', description: 'Create a new table with columns.', category: 'tables', endpoint: '/api/v3/tables', method: 'POST', parameters_schema: JSON.stringify({ type: 'object', properties: { project_id: { type: 'integer', description: 'Project ID' }, name: { type: 'string', description: 'Table name' }, icon: { type: 'string', description: 'Emoji icon' }, description: { type: 'string' }, columns: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z0-9_]+$', maxLength: 255, description: 'Technical column key: lowercase Latin letters, digits and underscores only' }, display_name: { type: 'string', description: 'Column display name in any language' }, type: { type: 'string', enum: [...COLUMN_TYPES] }, is_required: { type: 'boolean' } } } } }, required: ['project_id', 'name'] }), required_scopes: ['tables:write'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
+    { name: 'create_table', display_name: 'Create Table', description: 'Create a new table with columns.', category: 'tables', endpoint: '/api/v3/tables', method: 'POST', parameters_schema: JSON.stringify({ type: 'object', properties: { project_id: { type: 'integer', description: 'Project ID' }, name: { type: 'string', description: 'Table name' }, icon: { type: 'string', description: 'Emoji icon' }, description: { type: 'string' }, columns: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z0-9_]+$', maxLength: 255, description: 'Technical column key: lowercase Latin letters, digits and underscores only' }, display_name: { type: 'string', description: 'Column display name in any language' }, ...columnProperties, is_required: { type: 'boolean' } } } } }, required: ['project_id', 'name'] }), required_scopes: ['tables:write'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
     { name: 'query_table_data', display_name: 'Query Table Data', description: 'Get data from a table with pagination.', category: 'data', endpoint: '/api/v3/tables/:tableId/rows', method: 'GET', parameters_schema: JSON.stringify({ type: 'object', properties: { tableId: { type: 'integer', description: 'Table ID' }, limit: { type: 'integer', description: 'Max rows (default 50)' }, page: { type: 'integer' }, sort_by: { type: 'string' }, sort_order: { type: 'string', enum: ['asc', 'desc'] } }, required: ['tableId'] }), required_scopes: ['rows:read'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
     { name: 'search_data', display_name: 'Search Data', description: 'Full-text search across all tables in the workspace.', category: 'data', endpoint: '/api/v3/search', method: 'GET', parameters_schema: JSON.stringify({ type: 'object', properties: { query: { type: 'string', description: 'Search query' }, tables: { type: 'array', items: { type: 'integer' } }, limit: { type: 'integer' } }, required: ['query'] }), required_scopes: ['rows:read'], is_active: true, usage_count: 0, avg_execution_ms: 0 },
     { name: 'sql_query_readonly', display_name: 'SQL Query (Read-Only)', description: 'Execute arbitrary SQL SELECT queries. Read-only.', category: 'data', endpoint: '/api/v3/ai/sql', method: 'POST', parameters_schema: JSON.stringify({ type: 'object', properties: { query: { type: 'string', description: 'SQL SELECT query' }, limit: { type: 'integer' } }, required: ['query'] }), required_scopes: ['rows:read', 'tables:read'], is_active: true, usage_count: 0, avg_execution_ms: 0 },

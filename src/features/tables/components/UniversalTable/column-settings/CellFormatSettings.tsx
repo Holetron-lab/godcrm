@@ -3,6 +3,7 @@
  * Извлечено из ColumnSettingsDrawer для модульности
  */
 
+import { CELL_FORMAT_MODES } from '../../../../../../shared/column-types.js';
 import React, { useId } from 'react';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { Select } from '@/shared/components/ui';
@@ -26,17 +27,15 @@ export const CellFormatSettings: React.FC<ColumnSettingsProps> = ({ draft, setDr
               ...draft.config,
               cellFormat: {
                 ...draft.config?.cellFormat,
-                mode: value as 'text' | 'markdown' | 'html' | 'formula'
+                mode: value as (typeof CELL_FORMAT_MODES)[number]
               }
             }
           })
         }
-        options={[
-          { label: t('columnSettings.cell.modeText'), value: 'text' },
-          { label: t('columnSettings.cell.modeMarkdown'), value: 'markdown' },
-          { label: t('columnSettings.cell.modeHtml'), value: 'html' },
-          { label: t('columnSettings.cell.modeFormula'), value: 'formula' }
-        ]}
+        options={CELL_FORMAT_MODES.map(value => ({
+          value,
+          label: t(`columnSettings.cell.mode${value[0].toUpperCase()}${value.slice(1)}`),
+        }))}
       />
 
       {draft.config?.cellFormat?.mode === 'markdown' && (

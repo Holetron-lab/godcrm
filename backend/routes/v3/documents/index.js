@@ -36,6 +36,7 @@
 import express from 'express';
 
 import crudRouter from './crud.js';
+import transferRouter from './transfer.js';
 import contentRouter from './content.js';
 import languagesRouter from './languages.js';
 import legacyRouter from './legacy.js';
@@ -49,6 +50,7 @@ const router = express.Router();
 
 // Folder init, list, create, delete documents
 router.use(crudRouter);
+router.use(transferRouter);
 
 // Content retrieval, v4 import
 router.use(contentRouter);

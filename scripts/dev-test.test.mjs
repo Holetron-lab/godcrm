@@ -13,6 +13,15 @@ test('G9 preflight pins the canonical staging runtime and its database', () => {
   expect(source).toContain("test \"$test_db_identity\" = 'godcrm_test:5434'");
 });
 
+test('G9 checks the actual snapshot against the source before and after testing', () => {
+  expect(source).toContain("git checkout -q --detach '$sha'");
+  expect(source).toContain('test "$snapshot_sha" = "$sha"');
+  const [before, after] = source.split('npm run test:baseline');
+  expect(before).toContain('test "$(git rev-parse HEAD)" = "$snapshot_sha"');
+  expect(before).toContain('git diff --quiet "$snapshot_sha" --');
+  expect(after).toContain('test "$(git rev-parse HEAD)" = "$snapshot_sha"');
+});
+
 test('G9 locks installation and tests together with memory preflights', () => {
   expect(source).toContain('exec 9>/tmp/godcrm-test.lock');
   expect(source).toContain('flock -n -E 75 9');

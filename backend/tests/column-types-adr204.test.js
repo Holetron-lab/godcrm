@@ -122,15 +122,16 @@ describe('write paths on godcrm_test (AC3, AC8)', () => {
     expect(patch.body.data.config.contact).toEqual({ version: 1 });
   });
 
-  it('MCP manage_columns persists the keys and the config block', async () => {
+  it('MCP can switch existing contact columns to content but cannot create hidden contact types', async () => {
     const result = await columnToolHandlers.manage_columns({ table_id: ws.tableId, action: 'create', name: 'Who', type: 'contact' }, ws.userId);
-    expect(result.success).toBe(true);
-    const stored = await dbGet('SELECT type, config FROM table_columns WHERE id = ?', [result.column_id]);
-    expect(stored.type).toBe('contact');
-    expect(JSON.parse(stored.config).contact).toEqual({ version: 1 });
-    const update = await columnToolHandlers.manage_columns({ table_id: ws.tableId, column_id: result.column_id, action: 'update', type: 'content', config: { content: { mode: 'audio' } } }, ws.userId);
+    expect(result.error).toBeTruthy();
+    const create = await request(app).post(`/api/v3/tables/${ws.tableId}/columns`)
+      .send({ name: 'who', display_name: 'Who', column_type: 'contact', config: { icon: '📝' } });
+    expect(create.status).toBe(201);
+    const column_id = create.body.data.id;
+    const update = await columnToolHandlers.manage_columns({ table_id: ws.tableId, column_id, action: 'update', type: 'content', config: { content: { mode: 'audio' } } }, ws.userId);
     expect(update.success).toBe(true);
-    const switched = await dbGet('SELECT type, config FROM table_columns WHERE id = ?', [result.column_id]);
+    const switched = await dbGet('SELECT type, config FROM table_columns WHERE id = ?', [column_id]);
     expect(switched.type).toBe('content');
     expect(JSON.parse(switched.config)).toMatchObject({ icon: '📝', contact: { version: 1 }, content: { version: 1, mode: 'audio' } });
     expect(await columnToolHandlers.manage_columns({ table_id: ws.tableId, action: 'create', name: 'Nope', type: 'content', config: { content: { version: 3 } } }, ws.userId)).toMatchObject({ error: expect.stringMatching(/version/) });

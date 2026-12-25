@@ -4,15 +4,17 @@
  * Handles: manage_columns (create/update/delete columns)
  */
 
-import { dbGet, dbRun, dbAll, sqlNow, safeJsonParse } from '../../database/connection.js';
-import { z } from 'zod';
-import { VALID_COLUMN_TYPES, persistColumnType, validateColumnConfig } from '../ColumnService.js';
+import { dbGet, dbRun, sqlNow, safeJsonParse } from '../../database/connection.js';
+import { persistColumnType } from '../ColumnService.js';
+import { agentColumnType, checkAgentColumnConfig } from './column-schema.js';
 import { columnKeySchema, deriveColumnKey } from '../../utils/columnKeySchema.js';
 
 export const columnToolHandlers = {
-  async manage_columns({ table_id, action, column_id, name, key, type, config = {} }, userId) {
+  async manage_columns({ table_id, action, column_id, name, key, type, subtype, config }) {
+    if (subtype !== undefined) return { error: 'Use the type-specific config block instead of subtype' };
     if ((action === 'create' || action === 'update') && type !== undefined) {
-      if (!z.enum(VALID_COLUMN_TYPES).safeParse(type).success) return { error: 'Invalid column type' };
+      const parsed = agentColumnType.safeParse(type);
+      if (!parsed.success) return { error: parsed.error.issues[0].message };
       type = persistColumnType(type);
     }
     const table = await dbGet('SELECT id FROM universal_tables WHERE id = ?', [table_id]);
@@ -24,7 +26,7 @@ export const columnToolHandlers = {
         const keyResult = columnKeySchema.safeParse(key === undefined ? deriveColumnKey(name) : key);
         if (!keyResult.success) return { error: keyResult.error.issues[0].message };
         const columnName = keyResult.data;
-        const cfgCheck = validateColumnConfig(type, config); // ADR-204: content/contact config block
+        const cfgCheck = checkAgentColumnConfig(type, config);
         if (!cfgCheck.ok) return { error: `Invalid ${type} config: ${cfgCheck.error}` };
         config = cfgCheck.normalized ?? config;
         const maxOrder = await dbGet(
@@ -42,10 +44,9 @@ export const columnToolHandlers = {
         if (!column_id) return { error: 'column_id is required for update' };
         const col = await dbGet('SELECT * FROM table_columns WHERE id = ? AND table_id = ?', [column_id, table_id]);
         if (!col) return { error: `Column ${column_id} not found` };
-        if (type === 'content' || type === 'contact') {
-          // ADR-204: switching to a new key stamps its config block over the existing config.
-          const cfgCheck = validateColumnConfig(type, { ...(safeJsonParse(col.config) || {}), ...config });
-          if (!cfgCheck.ok) return { error: `Invalid ${type} config: ${cfgCheck.error}` };
+        if (type || config !== undefined) {
+          const cfgCheck = checkAgentColumnConfig(type ?? col.type, config, safeJsonParse(col.config) ?? {});
+          if (!cfgCheck.ok) return { error: `Invalid ${type ?? col.type} config: ${cfgCheck.error}` };
           config = cfgCheck.normalized;
         }
 
@@ -53,7 +54,7 @@ export const columnToolHandlers = {
         const params = [];
         if (name) { updates.push('display_name = ?'); params.push(name); }
         if (type) { updates.push('type = ?'); params.push(type); }
-        if (Object.keys(config).length > 0) { updates.push('config = ?'); params.push(JSON.stringify(config)); }
+        if (config && Object.keys(config).length > 0) { updates.push('config = ?'); params.push(JSON.stringify(config)); }
         if (updates.length === 0) return { error: 'No fields to update' };
 
         updates.push(`updated_at = ${sqlNow()}`);

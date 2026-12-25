@@ -10,6 +10,7 @@ import { authenticate } from '../../../middleware/auth.js';
 import { dbGet, dbAll, dbRun, isPostgres } from '../../../database/connection.js';
 import { apiLogger } from '../../../utils/logger.js';
 import { success, notFound, badRequest, error } from '../../../utils/response.js';
+import { requestWhisper } from '../../../services/whisper.js';
 import { getSecret } from '../../../services/secrets/getSecret.js';
 import { safeParseJSON } from './shared.js';
 
@@ -123,25 +124,7 @@ router.post('/transcribe', authenticate, async (req, res) => {
     const maxSize = 25 * 1024 * 1024;
     if (audioBuffer.length > maxSize) return badRequest(res, 'Audio file too large. Maximum size is 25MB.');
 
-    const mimeTypes = {
-      'webm': 'audio/webm', 'mp3': 'audio/mpeg', 'wav': 'audio/wav',
-      'm4a': 'audio/m4a', 'ogg': 'audio/ogg', 'flac': 'audio/flac'
-    };
-    const mimeType = mimeTypes[format] || 'audio/webm';
-
-    const formData = new FormData();
-    formData.append('file', new Blob([audioBuffer], { type: mimeType }), `audio.${format}`);
-    formData.append('model', 'whisper-1');
-    if (language) formData.append('language', language);
-
-    const whisperUrl = `${apiUrl.replace(/\/$/, '')}/audio/transcriptions`;
-
-    const response = await fetch(whisperUrl, {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${apiKey}` },
-      body: formData
-    });
-
+    const response = await requestWhisper(audioBuffer, format, language, apiKey, apiUrl);
     if (!response.ok) {
       const errorText = await response.text();
       apiLogger.error({ status: response.status, error: errorText, context: 'Whisper API' }, 'Whisper API error');

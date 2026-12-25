@@ -8,6 +8,7 @@
  * (or the `useCall*` selectors in `./useCall.ts`).
  */
 
+import { recordCall } from './callRecording';
 import { create } from 'zustand';
 import type { Room, RemoteParticipant, LocalParticipant, Participant } from 'livekit-client';
 import { apiClient } from '@/shared/utils/apiClient';
@@ -29,18 +30,15 @@ interface TokenResponse {
     url: string;
     room: string;
     identity: string;
+    space_id: number;
     participants: Array<{ id: number; name: string }>;
   };
   // direct shape (some endpoints don't wrap in `data`)
+  space_id?: number;
   token?: string;
   url?: string;
   room?: string;
   identity?: string;
-}
-
-interface RecordingStartResponse {
-  data?: { egress_id?: string };
-  egress_id?: string;
 }
 
 export interface CallStoreState {
@@ -53,7 +51,12 @@ export interface CallStoreState {
   isMuted: boolean;
   isSpeakerOn: boolean;
   isRecording: boolean;
-  egressId: string | null;
+  caption: string;
+  remoteRecorder: string | null;
+  recordingError: string | null;
+  delivery: 'sending' | 'failed' | null;
+  retryDelivery: () => Promise<void>;
+  discardDelivery: () => void;
 
   startCall: (conversationId: number, opts?: { withRecording?: boolean }) => Promise<void>;
   endCall: () => Promise<void>;
@@ -65,7 +68,14 @@ export interface CallStoreState {
 // ─── Closure-scoped runtime references ────────────────────────────────────────
 let room: Room | null = null;
 let elapsedTimer: ReturnType<typeof setInterval> | null = null;
-let pendingWithRecording = true;
+let callGeneration = 0;
+let spaceId: number | undefined;
+let recording: ReturnType<typeof recordCall> | undefined;
+let deliver: (() => Promise<void>) | undefined;
+const recordingTopic = 'call-recording';
+// The first byte identifies the event, followed by UTF-8 for captions only.
+const packet = { stop: 0, start: 1, caption: 2, query: 3 };
+const playback = new Set<HTMLMediaElement>();
 
 const INITIAL_STATE = {
   state: 'idle' as CallState,
@@ -77,8 +87,14 @@ const INITIAL_STATE = {
   isMuted: false,
   isSpeakerOn: true,
   isRecording: false,
-  egressId: null,
+  caption: '',
+  remoteRecorder: null,
+  recordingError: null,
 };
+
+function appendCaption(previous: string, line: string) {
+  return [previous, line].join('\n').trim().split('\n').slice(-3).join('\n');
+}
 
 function stopElapsedTimer() {
   if (elapsedTimer) {
@@ -109,6 +125,25 @@ function toParticipant(p: Participant, isLocal: boolean): CallParticipant {
 
 export const useCallStore = create<CallStoreState>((set, get) => ({
   ...INITIAL_STATE,
+  delivery: null,
+
+  retryDelivery: async () => {
+    if (!deliver || get().delivery === 'sending') return;
+    set({ delivery: 'sending' });
+    try {
+      await deliver();
+      deliver = undefined;
+      set({ delivery: null });
+    } catch {
+      set({ delivery: 'failed' });
+    }
+  },
+
+  discardDelivery: () => {
+    if (get().delivery !== 'failed') return;
+    deliver = undefined;
+    set({ delivery: null });
+  },
 
   startCall: async (conversationId, opts) => {
     const current = get();
@@ -116,26 +151,17 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       // Already in a call — no-op rather than double-connect.
       return;
     }
-    pendingWithRecording = opts?.withRecording !== false;
-
-    set({
-      state: 'connecting',
-      conversationId,
-      errorMessage: null,
-      participants: [],
-      elapsedSeconds: 0,
-      isMuted: false,
-      isSpeakerOn: true,
-      isRecording: false,
-      egressId: null,
-    });
+    const generation = ++callGeneration;
+    set({ ...INITIAL_STATE, state: 'connecting', conversationId });
 
     try {
       const tokenResp = await apiClient.post<TokenResponse>(
         `/chat/conversations/${conversationId}/call/token`,
         {},
       );
+      if (generation !== callGeneration) return;
       const payload = tokenResp.data ?? tokenResp;
+      spaceId = Number(payload.space_id);
       const token = payload.token;
       const url = payload.url;
       const roomName = payload.room;
@@ -147,6 +173,7 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       // bundle cost up-front.
       const { Room, RoomEvent, AudioPresets } = await import('livekit-client');
 
+      if (generation !== callGeneration) return;
       const lkRoom = new Room({
         adaptiveStream: false,
         dynacast: false,
@@ -155,12 +182,62 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       room = lkRoom;
 
       const refreshParticipants = () => {
+        if (room !== lkRoom) return;
+        recording?.sync();
         const list = buildParticipantList(lkRoom);
         set({ participants: list });
       };
 
-      lkRoom.on(RoomEvent.ParticipantConnected, refreshParticipants);
-      lkRoom.on(RoomEvent.ParticipantDisconnected, refreshParticipants);
+      const announce = () => {
+        if (room === lkRoom && recording) {
+          void lkRoom.localParticipant.publishData(Uint8Array.of(packet.start), { reliable: true, topic: recordingTopic })
+            .catch(() => set({ recordingError: 'Не удалось сообщить участникам о записи' }));
+        }
+      };
+      lkRoom.on(RoomEvent.ParticipantConnected, () => { refreshParticipants(); announce(); });
+      lkRoom.on(RoomEvent.Reconnected, () => {
+        if (room !== lkRoom) return;
+        refreshParticipants();
+        if (recording) return announce();
+        set({ remoteRecorder: null, caption: '' });
+        void lkRoom.localParticipant.publishData(Uint8Array.of(packet.query), { reliable: true, topic: recordingTopic })
+          .catch(() => set({ recordingError: 'Не удалось проверить статус записи' }));
+      });
+      lkRoom.on(RoomEvent.ParticipantDisconnected, person => {
+        if (room !== lkRoom) return;
+        if (get().remoteRecorder === person.identity) set({ remoteRecorder: null, caption: '' });
+        refreshParticipants();
+      });
+      lkRoom.on(RoomEvent.DataReceived, (bytes, person, _kind, topic) => {
+        if (room !== lkRoom || !person || topic !== recordingTopic) return;
+        if (bytes[0] === packet.query) return announce();
+        if (bytes[0] === packet.start) {
+          // Simultaneous starts converge on a single recorder.
+          if (recording && lkRoom.localParticipant.identity < person.identity) return announce();
+          if (recording) {
+            recording.stop();
+            recording = undefined;
+          }
+          set({ isRecording: false, remoteRecorder: person.identity });
+        }
+        if (bytes[0] === packet.stop && get().remoteRecorder === person.identity) set({ remoteRecorder: null, caption: '' });
+        if (bytes[0] === packet.caption && get().remoteRecorder === person.identity) {
+          set({ caption: appendCaption(get().caption, new TextDecoder().decode(bytes.subarray(1, 4096))) });
+        }
+      });
+      lkRoom.on(RoomEvent.TrackSubscribed, track => {
+        if (track.kind !== 'audio' || room !== lkRoom) return;
+        const element = track.attach();
+        element.muted = !get().isSpeakerOn;
+        playback.add(element);
+        refreshParticipants();
+      });
+      lkRoom.on(RoomEvent.TrackUnsubscribed, track => {
+        for (const element of track.detach()) playback.delete(element);
+        refreshParticipants();
+      });
+      lkRoom.on(RoomEvent.LocalTrackPublished, refreshParticipants);
+      lkRoom.on(RoomEvent.LocalTrackUnpublished, refreshParticipants);
       lkRoom.on(RoomEvent.TrackMuted, refreshParticipants);
       lkRoom.on(RoomEvent.TrackUnmuted, refreshParticipants);
       lkRoom.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
@@ -178,7 +255,9 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       });
 
       await lkRoom.connect(url, token);
+      if (room !== lkRoom) return;
       await lkRoom.localParticipant.setMicrophoneEnabled(true);
+      if (room !== lkRoom) return;
 
       set({
         state: 'connected',
@@ -191,20 +270,9 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
         set((s) => ({ elapsedSeconds: s.elapsedSeconds + 1 }));
       }, 1000);
 
-      if (pendingWithRecording) {
-        try {
-          const rec = await apiClient.post<RecordingStartResponse>(
-            `/chat/conversations/${conversationId}/call/recording/start`,
-            {},
-          );
-          const egressId = rec.data?.egress_id ?? rec.egress_id ?? null;
-          set({ isRecording: !!egressId, egressId });
-        } catch {
-          // Recording is best-effort; the call continues without it.
-          set({ isRecording: false, egressId: null });
-        }
-      }
+      if (opts?.withRecording) await get().toggleRecording();
     } catch (err) {
+      if (generation !== callGeneration) return;
       const msg = err instanceof Error ? err.message : String(err);
       const friendly = /permission|denied|NotAllowed/i.test(msg)
         ? 'Нет доступа к микрофону. Разрешите доступ в настройках браузера.'
@@ -224,30 +292,14 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
   },
 
   endCall: async () => {
-    const { conversationId, egressId } = get();
+    callGeneration++;
     stopElapsedTimer();
-
+    if (recording) void get().toggleRecording();
     const endingRoom = room;
     room = null;
-    if (endingRoom) {
-      try {
-        await endingRoom.disconnect();
-      } catch {
-        /* noop */
-      }
-    }
-
-    // Recording stop + transcription is fire-and-forget; the bubble
-    // appears via polling once the backend inserts it.
-    if (conversationId && egressId) {
-      apiClient
-        .post(`/chat/conversations/${conversationId}/call/recording/stop`, { egress_id: egressId })
-        .catch(() => {
-          /* swallow — recording was best-effort */
-        });
-    }
-
+    playback.clear();
     set({ ...INITIAL_STATE });
+    await endingRoom?.disconnect().catch(() => {});
   },
 
   toggleMute: async () => {
@@ -262,35 +314,47 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
   },
 
   toggleSpeaker: async () => {
-    // Web has no Hardware.setSpeakerphoneOn — keep state in lockstep with
-    // mobile so the UI can mirror, but do not actually re-route audio. The
-    // device-picker is a v1.1 follow-up (ADR-0059 §4.3 note).
-    set((s) => ({ isSpeakerOn: !s.isSpeakerOn }));
+    const isSpeakerOn = !get().isSpeakerOn;
+    for (const element of playback) element.muted = !isSpeakerOn;
+    set({ isSpeakerOn });
   },
 
   toggleRecording: async () => {
-    const { conversationId, isRecording, egressId } = get();
-    if (!conversationId) return;
-    if (isRecording && egressId) {
-      try {
-        await apiClient.post(`/chat/conversations/${conversationId}/call/recording/stop`, {
-          egress_id: egressId,
-        });
-      } catch {
-        /* noop */
-      }
-      set({ isRecording: false, egressId: null });
+    const { conversationId, state, remoteRecorder, delivery } = get();
+    if (!room || !conversationId || state !== 'connected' || delivery) return;
+    const local = room.localParticipant;
+    const send = (payload: Uint8Array<ArrayBuffer>) =>
+      local.publishData(payload, { reliable: true, topic: recordingTopic });
+    if (recording) {
+      deliver = recording.stop();
+      recording = undefined;
+      set({ isRecording: false, caption: '', recordingError: null });
+      void send(Uint8Array.of(packet.stop)).catch(() => {});
+      await get().retryDelivery();
       return;
     }
+    if (remoteRecorder) return;
+    if (!spaceId) {
+      set({ recordingError: 'Не определено пространство звонка' });
+      return;
+    }
+    let session: ReturnType<typeof recordCall> | undefined;
     try {
-      const rec = await apiClient.post<RecordingStartResponse>(
-        `/chat/conversations/${conversationId}/call/recording/start`,
-        {},
-      );
-      const newId = rec.data?.egress_id ?? rec.egress_id ?? null;
-      set({ isRecording: !!newId, egressId: newId });
+      session = recordCall(room, spaceId, conversationId, line => {
+        if (recording !== session) return;
+        set({ caption: appendCaption(get().caption, line) });
+        void send(new TextEncoder().encode(String.fromCharCode(packet.caption) + line)).catch(() => {});
+      });
+      recording = session;
+      set({ isRecording: true, caption: '', recordingError: null });
+      await send(Uint8Array.of(packet.start));
     } catch {
-      /* noop */
+      if (recording !== session) return;
+      if (recording) {
+        recording.stop();
+        recording = undefined;
+      }
+      set({ isRecording: false, caption: '', recordingError: 'Не удалось начать запись. Проверьте подключение и поддержку записи в браузере.' });
     }
   },
 }));

@@ -1,16 +1,28 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { COLUMN_TYPE_METADATA } from '../shared/column-types.js';
 import {
   analyzeFrontendSource,
   checkDictionaryParity,
+  loadTranslations,
   parseChangedLines,
 } from './check-frontend-translations.mjs';
 
 const translations = {
   en: { widgets: { hide: 'Hide in widget', nested: { title: 'Title' } } },
   ru: { widgets: { hide: 'Скрыть в виджете', nested: { title: 'Заголовок' } } },
+  fr: { widgets: { hide: 'Masquer', nested: { title: 'Titre' } } },
+  de: { widgets: { hide: 'Ausblenden', nested: { title: 'Titel' } } },
+  zh: { widgets: { hide: '隐藏', nested: { title: '标题' } } },
 };
 
 describe('frontend translation gate', () => {
+  it('loads real EN/RU column labels from outside the i18n directory', async () => {
+    const { translations: { en, ru } } = await loadTranslations();
+    expect(en.columnTypes.datetime.label).toBe(COLUMN_TYPE_METADATA.datetime.labelEn);
+    expect(ru.columnTypes.datetime.label).toBe(COLUMN_TYPE_METADATA.datetime.label);
+  });
+
   it('rejects user-facing strings introduced by the widget regression', () => {
     const source = `
       const items = [{ value: 'hide', label: 'Скрыть в виджете' }];
@@ -60,15 +72,39 @@ describe('frontend translation gate', () => {
     expect(issues.every(issue => issue.kind === 'hardcoded')).toBe(true);
   });
 
-  it('requires every added translation key in both languages', () => {
+  it('requires every added translation key in all five languages', () => {
     const source = `t('widgets.hide'); t('widgets.missing'); t('widgets.nested.title');`;
     const issues = analyzeFrontendSource(source, {
       fileName: 'src/features/widgets/Widget.tsx',
       changedLines: [1],
       translations,
     });
-    expect(issues).toHaveLength(2);
+    expect(issues.map(issue => issue.text)).toEqual([
+      'missing en translation', 'missing ru translation', 'missing fr translation',
+      'missing de translation', 'missing zh translation',
+    ]);
     expect(issues.every(issue => issue.kind === 'missing-key' && issue.key === 'widgets.missing')).toBe(true);
+  });
+
+  it.each(['fr', 'de', 'zh'])('identifies missing and blank %s values', language => {
+    const incomplete = { ...translations, [language]: { widgets: { hide: '  ' } } };
+    const issues = analyzeFrontendSource("t('widgets.hide'); t('widgets.hide'); t('widgets.nested.title');", {
+      fileName: 'src/Widget.tsx', translations: incomplete,
+    });
+    expect(issues.map(issue => issue.text)).toEqual(Array(2).fill(`missing ${language} translation`));
+    expect(checkDictionaryParity(incomplete)).toEqual([
+      `widgets.hide: ${language} translation must be a non-empty string`,
+      `widgets.nested.title: missing ${language} translation`,
+    ]);
+  });
+
+  it('checks draft keys together without requiring untouched namespaces before registration', () => {
+    const { en, ru, fr, de } = translations;
+    const drafts = { fr: { widgets: { hide: fr.widgets.hide } }, de: { widgets: { hide: de.widgets.hide } }, zh: {} };
+    expect(checkDictionaryParity({ en, ru }, drafts)).toEqual(['widgets.hide: missing zh translation']);
+    expect(checkDictionaryParity({ en, ru, fr, de })).toEqual([
+      'widgets.hide: missing zh translation', 'widgets.nested.title: missing zh translation',
+    ]);
   });
 
   it('checks only changed lines and skips tests', () => {
@@ -96,6 +132,7 @@ describe('frontend translation gate', () => {
 
   it('rejects empty translations in source calls and dictionaries', () => {
     const emptyTranslations = {
+      ...translations,
       en: { widgets: { hide: '' } },
       ru: { widgets: { hide: '   ' } },
     };
@@ -103,7 +140,10 @@ describe('frontend translation gate', () => {
       fileName: 'src/Widget.tsx', changedLines: [1], translations: emptyTranslations,
     })).toHaveLength(2);
     expect(checkDictionaryParity(emptyTranslations)).toEqual([
-      'widgets.hide: both translations must be non-empty strings',
+      'widgets.hide: en translation must be a non-empty string',
+      'widgets.hide: ru translation must be a non-empty string',
+      'widgets.nested.title: missing en translation',
+      'widgets.nested.title: missing ru translation',
     ]);
   });
 

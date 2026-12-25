@@ -65,7 +65,7 @@ export function QuoteChipStrip({ messages, setMessages, tone, leadIcon, footer }
               : (msg.sender_name || msg.agentName || (msg.role === 'user' ? translate('aiChat.ui.user') : translate('aiChat.ui.agent')));
             return (
               <div
-                key={msg.id || idx}
+                key={`${msg.id}-${idx}`}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${t.chipBg} border ${t.chipBorder} text-[11px] max-w-[200px]`}
                 style={chipColor ? { background: `${chipColor}15`, borderColor: `${chipColor}30` } : undefined}
               >
@@ -80,7 +80,8 @@ export function QuoteChipStrip({ messages, setMessages, tone, leadIcon, footer }
                   {msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }) : ''}
                 </span>
                 <button
-                  onClick={() => setMessages?.(prev => prev.filter(m => m.id !== msg.id))}
+                  aria-label={translate('aiChat.ui.removeQuote', { content: msg.content })}
+                  onClick={() => setMessages?.(prev => prev.filter((_, index) => index !== idx))}
                   className={`${t.closeText} hover:text-red-400 transition-colors flex-shrink-0`}
                 >
                   <X className="w-2.5 h-2.5" />
@@ -97,7 +98,7 @@ export function QuoteChipStrip({ messages, setMessages, tone, leadIcon, footer }
                 ? 'system'
                 : (msg.sender_name || msg.agentName || translate('aiChat.ui.user'));
               return (
-                <span key={msg.id || idx} className={`text-[11px] ${t.overflowName}`}>
+                <span key={`${msg.id}-${idx}`} className={`text-[11px] ${t.overflowName}`}>
                   {overflowName}
                 </span>
               );

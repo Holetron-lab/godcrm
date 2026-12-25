@@ -6,7 +6,8 @@
  */
 
 import { useState } from 'react';
-import { X, Menu, PanelLeft } from 'lucide-react';
+import { X, Menu, PanelLeft, FolderInput } from 'lucide-react';
+import { TransferDocumentModal } from './modals/TransferDocumentModal';
 import { cn } from '@/shared/utils/cn';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useDocumentsContext } from './DocumentsContext';
@@ -21,7 +22,9 @@ import { ToolbarMobileOverflow } from './toolbar/ToolbarMobileOverflow';
 
 export function DocumentsToolbar() {
   const ctx = useDocumentsContext();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferResult, setTransferResult] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
 
   return (
@@ -71,6 +74,16 @@ export function DocumentsToolbar() {
             {/* === Always visible: Language selector === */}
             <ToolbarLanguageSelector />
 
+            {!ctx.isReadOnly && ctx.selectedDocument && ctx.widgetId && (
+              <button type="button"
+                aria-label={t('documents.transferTitle')}
+                title={t('documents.transferTitle')}
+                onClick={() => { setTransferResult(''); setTransferOpen(true); }}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md hover:bg-[var(--bg-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--color-primary-500)]">
+                <FolderInput className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+
             {/* === Desktop-only: refresh / export / print / copy / delete / view scale === */}
             {!ctx.isMobile && <ToolbarExportActions />}
 
@@ -79,6 +92,24 @@ export function DocumentsToolbar() {
           </>
         )}
       </div>
+      <span role="status" className="sr-only">{transferResult}</span>
+      {transferOpen && !ctx.isReadOnly && ctx.selectedDocument && ctx.widgetId && (
+        <TransferDocumentModal key={`${ctx.widgetId}-${ctx.selectedDocument.id}`}
+          widgetId={ctx.widgetId} documentId={ctx.selectedDocument.id} documentName={ctx.selectedDocument.name}
+          onClose={() => setTransferOpen(false)}
+          onSuccess={mode => {
+            setTransferOpen(false);
+            setTransferResult(mode === 'move'
+              ? (language === 'ru' ? 'Документ перенесён' : 'Document moved')
+              : (language === 'ru' ? 'Документ скопирован' : 'Document copied'));
+            if (mode === 'move') {
+              ctx.setSelectedDocumentId(null);
+              ctx.setSelectedItemId(null);
+              ctx.setRightPanelOpen(false);
+            }
+            ctx.refresh();
+          }} />
+      )}
     </div>
   );
 }

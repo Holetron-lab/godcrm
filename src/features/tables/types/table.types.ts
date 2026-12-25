@@ -1,3 +1,4 @@
+import type { DATE_MODES, CELL_FORMAT_MODES, JSON_MODES } from '../../../../shared/column-types.js';
 import { ColumnType } from '@/shared/types';
 import type { ColorColumnConfig } from '../utils/color-utils';
 import type { ContentConfig } from '../components/cells/contentValue';
@@ -445,7 +446,7 @@ export interface VectorColumnConfig {
 }
 
 export interface DateColumnConfig {
-  mode?: 'date' | 'datetime' | 'month' | 'year' | 'week' | 'quarter';  // ADR-070: date mode
+  mode?: (typeof DATE_MODES)[number]['value'];  // ADR-070: date mode
   /** @deprecated Use storageFormat instead */
   dateFormat?: 'iso' | 'eu' | 'us' | 'unix';  // Legacy storage format
   displayFormat?: string;           // Display format (varies by mode)
@@ -476,7 +477,7 @@ export interface BackLinkSingleConfig {
 
 // Cell format configuration
 export interface CellFormatConfig {
-  mode?: 'text' | 'markdown' | 'html' | 'formula';
+  mode?: (typeof CELL_FORMAT_MODES)[number];
   formula?: string;
   textWrap?: TextWrapMode;  // Text wrap mode
 }
@@ -484,7 +485,7 @@ export interface CellFormatConfig {
 // JSON column configuration (ADR-0017)
 export interface JsonColumnConfig {
   template?: string;                              // Optional default JSON skeleton (raw string, validated)
-  defaultMode?: 'code' | 'tree' | 'form';         // Default editor mode in cell modal (Phase 3)
+  defaultMode?: (typeof JSON_MODES)[number];         // Default editor mode in cell modal (Phase 3)
   prettyInCell?: boolean;                         // Pretty-print summary in cell preview
   previewLines?: number;                          // 1-10, lines shown in cell preview
   cellView?: 'preview' | 'table';                 // 'table' renders arrays/objects as an editable grid in the cell
