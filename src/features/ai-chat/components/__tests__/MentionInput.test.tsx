@@ -3,11 +3,79 @@
  * ADR-023: Agent-as-User & Infinite Chat Architecture
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders as render } from '@/tests/renderWithProviders';
 import userEvent from '@testing-library/user-event';
 import { MentionInput, MentionUser } from '../MentionInput';
+
+describe('MentionInput sizing', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('fits content on value and row-limit changes without ResizeObserver', () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(48);
+    const props = { value: 'Draft', onChange: vi.fn(), availableUsers: [] };
+    const { rerender } = render(<MentionInput {...props} />);
+    const input = screen.getByRole('textbox');
+    expect(input).toHaveStyle({ height: '48px', overflowY: 'hidden' });
+
+    scrollHeight.mockReturnValue(120);
+    rerender(<MentionInput {...props} value="Longer draft" />);
+    expect(input).toHaveStyle({ height: '72px', overflowY: 'auto' });
+    rerender(<MentionInput {...props} value="Longer draft" maxRows={6} />);
+    expect(input).toHaveStyle({ height: '120px', overflowY: 'hidden' });
+    rerender(<MentionInput {...props} height={180} />);
+    expect(input).toHaveStyle({ height: '180px', overflowY: 'auto' });
+  });
+
+  it('refits on width changes and disconnects on effect cleanup', () => {
+    const observers: { resize: () => void; observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      constructor(callback: ResizeObserverCallback) {
+        observers.push({
+          resize: () => callback([], this as unknown as ResizeObserver),
+          observe: this.observe,
+          disconnect: this.disconnect,
+        });
+      }
+    });
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(24);
+    const props = { value: 'Draft', onChange: vi.fn(), availableUsers: [] };
+    const { rerender, unmount } = render(<MentionInput {...props} />);
+    const input = screen.getByRole('textbox');
+    expect(observers[0].observe).toHaveBeenCalledWith(input);
+    expect(input).toHaveStyle({ height: '24px', overflowY: 'hidden' });
+
+    scrollHeight.mockReturnValue(120);
+    observers[0].resize();
+    expect(input).toHaveStyle({ height: '24px' });
+    width.mockReturnValue(200);
+    observers[0].resize();
+    expect(input).toHaveStyle({ height: '72px', overflowY: 'auto' });
+    scrollHeight.mockReturnValue(24);
+    width.mockReturnValue(400);
+    observers[0].resize();
+    expect(input).toHaveStyle({ height: '24px', overflowY: 'hidden' });
+
+    rerender(<MentionInput {...props} value="Changed draft" />);
+    expect(observers[0].disconnect).toHaveBeenCalledTimes(1);
+    rerender(<MentionInput {...props} height={180} />);
+    expect(observers[1].disconnect).toHaveBeenCalledTimes(1);
+    expect(observers).toHaveLength(2);
+    expect(input).toHaveStyle({ height: '180px', overflowY: 'auto' });
+    rerender(<MentionInput {...props} />);
+    expect(observers).toHaveLength(3);
+    unmount();
+    expect(observers[2].disconnect).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('MentionInput', () => {
   const mockUsers: MentionUser[] = [

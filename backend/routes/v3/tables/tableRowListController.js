@@ -16,6 +16,15 @@ const sortingSchema = z.object({
   sortColumn: z.string().regex(/^(\d+|__(sys_created_at|sys_updated_at|row_id|base_id))$/).optional(),
   sortDirection: z.enum(['asc', 'desc']).optional(),
 }).refine(value => Boolean(value.sortColumn) === Boolean(value.sortDirection));
+const systemSortingSchema = sortingSchema.safeExtend({
+  sortColumn: z.string().regex(/^(\d+|col-\d+-\d+|[a-zA-Z_][a-zA-Z0-9_]*)$/)
+    .refine(key => !/^\d+$/.test(key) || Number(key) <= 2147483647).optional(), // table_columns.id is int4
+});
+const rowFields = new Map([
+  ['__sys_created_at', 'created_at'], ['__sys_updated_at', 'updated_at'],
+  ['__row_id', 'id'], ['__base_id', 'base_id'],
+]);
+const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
 const SOURCE_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -82,14 +91,37 @@ router.get('/tables/:tableId/rows', async (req, res) => {
     if (table && table.is_system && table.sync_target) {
       apiLogger.debug({ syncTarget: table.sync_target, projectId: table.project_id }, 'Reading from system table');
 
+      const sorting = systemSortingSchema.safeParse(req.query);
+      if (!sorting.success) return error(res, 'INVALID_SORT', 'Provide a column ID and asc/desc direction together', 400);
+      const { sortColumn, sortDirection } = sorting.data;
+      const { getSystemTableColumns, getSystemTableData, getMailMessagesPage } = await import('../../../services/SystemTableService.js');
+      const rowField = rowFields.get(sortColumn);
+      let column;
+      if (sortColumn && !rowField) {
+        // The grid uses persisted IDs, raw field names or synthetic col-<table>-<index> IDs.
+        const schema = getSystemTableColumns(table.sync_target);
+        const numeric = /^\d+$/.test(sortColumn);
+        let name = sortColumn;
+        if (numeric || !schema.length) {
+          const stored = await dbGet(
+            `SELECT column_name, type FROM table_columns WHERE table_id = ? AND ${numeric ? 'id' : 'column_name'} = ?`,
+            [tableId, sortColumn]
+          );
+          name = stored?.column_name;
+          if (!schema.length && stored) column = { name, type: stored.type };
+        }
+        column ??= schema.find((col, i) => col.id === name || `col-${tableId}-${i}` === sortColumn);
+        if (!column) return error(res, 'INVALID_SORT', 'Sort column does not belong to this table', 400);
+      }
+
       // ADR-175 P1 — mail is the only system table at business scale (100k+/account),
       // so it uses a SQL push-down path (WHERE/ORDER/LIMIT/OFFSET in the DB) instead of
       // the in-memory search/filter/slice() below used by the small system tables.
       // Same response shape; correct totals + fast pages at scale.
       if (table.sync_target === 'mail_messages') {
-        const { getMailMessagesPage } = await import('../../../services/SystemTableService.js');
         const { rows, total } = await getMailMessagesPage(table.project_id, {
-          search, searchColumns, filter: filterObj, page, limit
+          search, searchColumns, filter: filterObj, page, limit, sortDirection,
+          sortColumn: rowField ? (rowField.endsWith('_at') ? 'date' : 'id') : column?.name
         });
         return await sendRows({
           rows,
@@ -102,7 +134,6 @@ router.get('/tables/:tableId/rows', async (req, res) => {
         });
       }
 
-      const { getSystemTableData } = await import('../../../services/SystemTableService.js');
       let systemRowsResult = await getSystemTableData(table.sync_target, table.project_id);
 
       // Apply search filter if provided
@@ -133,6 +164,19 @@ router.get('/tables/:tableId/rows', async (req, res) => {
             if (cellValue === undefined || cellValue === null) return false;
             return String(cellValue) === String(val);
           });
+        });
+      }
+
+      if (sortColumn) {
+        const value = row => rowField ? row[rowField] : row.data[column.name];
+        const direction = sortDirection === 'asc' ? 1 : -1;
+        systemRowsResult.sort((a, b) => {
+          const x = value(a), y = value(b);
+          let diff;
+          if (x == null || y == null) diff = Number(x == null) - Number(y == null);
+          else if (column?.type === 'number' || x instanceof Date) diff = direction * (x - y);
+          else diff = direction * collator.compare(x, y);
+          return diff || collator.compare(b.id, a.id);
         });
       }
 
@@ -391,10 +435,7 @@ router.get('/tables/:tableId/rows', async (req, res) => {
     // cell can never throw and break the list (cf. the doc_* floor-guard ethos).
     let orderByClause = 'ORDER BY created_at DESC';
     if (sortColumn) {
-      const rowField = {
-        __sys_created_at: 'created_at', __sys_updated_at: 'updated_at',
-        __row_id: 'id', __base_id: 'base_id',
-      }[sortColumn];
+      const rowField = rowFields.get(sortColumn);
       let expression = rowField;
       if (!rowField) {
         const column = columns.find(col => String(col.id) === sortColumn);

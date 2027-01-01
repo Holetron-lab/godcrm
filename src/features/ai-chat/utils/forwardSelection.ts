@@ -28,7 +28,8 @@ export function sameForward(a: ChatMessage, b: ChatMessage) {
 }
 
 export function forwardHighlightRange(body: HTMLElement, message: ChatMessage) {
-  const { start = 0, end = body.textContent?.length ?? 0 } = message.forwardSelection ?? {};
+  if (!message.forwardSelection) return null;
+  const { start, end } = message.forwardSelection;
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let offset = 0;
@@ -40,7 +41,7 @@ export function forwardHighlightRange(body: HTMLElement, message: ChatMessage) {
     if (started && end <= next) {
       range.setEnd(node, end - offset);
       // A translation or content update must not highlight unrelated text.
-      return !message.forwardSelection || range.toString() === message.content ? range : null;
+      return range.toString() === message.content ? range : null;
     }
     offset = next;
   }

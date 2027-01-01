@@ -1,4 +1,9 @@
+import { connectorOAuth } from './connectorOAuth';
+
 export const spaces = {
+  fr: { connectors: { ...connectorOAuth.fr, status: { expired: 'Expiré' } } },
+  de: { connectors: { ...connectorOAuth.de, status: { expired: 'Abgelaufen' } } },
+  zh: { connectors: { ...connectorOAuth.zh, status: { expired: '已过期' } } },
   en: {
     variables: {
       tableCreated: "Variables table created",
@@ -29,16 +34,12 @@ export const spaces = {
       formula: "Formula",
     },
     connectors: {
+      ...connectorOAuth.en,
       popupBlocked: "Pop-up blocked. Allow pop-ups for this site and try again.",
-      yandexConfirmationCode: "Yandex confirmation code",
-      submitCode: "Submit code",
       registerRedirectUri: "Register redirect URI",
       oauthDashboardHint: "in your OAuth app dashboard.",
       vkCallbackHint: "Save this Callback URL in the VK community settings. It contains a secret intake token; rotate it by running setup again.",
       vkCallbackUrl: "VK Callback URL",
-      yandexCodeHint: "Authorize in Yandex, then return here and paste the confirmation code. If no tab opened, use the link below.",
-      yandexCodeRequired: "Enter the confirmation code from Yandex.",
-      yandexOpenAuthorization: "Open Yandex authorization",
       filterLabel: "Connection type",
       filters: {"all": "All", "mcp": "MCP", "api_key": "API key", "oauth2": "OAuth"},
       noMatchingTypes: "No connectors of this type.",
@@ -426,16 +427,12 @@ export const spaces = {
       formula: "Формула",
     },
     connectors: {
+      ...connectorOAuth.ru,
       popupBlocked: "Всплывающее окно заблокировано. Разрешите всплывающие окна для этого сайта и повторите попытку.",
-      yandexConfirmationCode: "Код подтверждения Яндекса",
-      submitCode: "Отправить код",
       registerRedirectUri: "Зарегистрируйте URI перенаправления",
       oauthDashboardHint: "в настройках вашего OAuth-приложения.",
       vkCallbackHint: "Сохраните этот Callback URL в настройках сообщества VK. Он содержит секретный токен приёма событий; для смены токена запустите настройку повторно.",
       vkCallbackUrl: "Callback URL VK",
-      yandexCodeHint: "Авторизуйтесь в Яндексе, затем вернитесь сюда и вставьте код подтверждения. Если вкладка не открылась, воспользуйтесь ссылкой ниже.",
-      yandexCodeRequired: "Введите код подтверждения Яндекса.",
-      yandexOpenAuthorization: "Открыть авторизацию Яндекса",
       filterLabel: "Тип подключения",
       filters: {"all": "Все", "mcp": "MCP", "api_key": "API key", "oauth2": "OAuth"},
       noMatchingTypes: "Нет коннекторов этого типа.",

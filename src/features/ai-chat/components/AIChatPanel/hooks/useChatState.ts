@@ -8,6 +8,7 @@ import { ChatState, ChatActions, PanelTab, ChatPartner, TasksSourceConfig, Files
 import { MentionUser } from '../../../components/MentionInput';
 import { BoundRow } from '../../../components/RowBindingV2';
 import { Participant } from '../../../components/ParticipantSelector';
+import { readChatPanelWidth } from './chatPanelUrl';
 
 const DEFAULT_QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '💯', '🙏', '😍', '😮'];
 
@@ -49,6 +50,8 @@ export function useChatState(opts?: {
     // Embed fill: start at the frame width so the first paint already fills (no
     // gap flash before sync() re-glues to the live viewport).
     if (fillContainer && typeof window !== 'undefined') return window.innerWidth;
+    const urlWidth = readChatPanelWidth();
+    if (typeof urlWidth === 'number') return urlWidth;
     try {
       const v = localStorage.getItem('chat-panel-width');
       const n = v ? parseInt(v, 10) : NaN;
@@ -74,6 +77,8 @@ export function useChatState(opts?: {
   // free-mode width).
   const [isGlued, setIsGlued] = useState<boolean>(() => {
     if (fillContainer) return true; // embed fill: glued to the frame from the start
+    const urlWidth = readChatPanelWidth();
+    if (urlWidth !== null) return urlWidth === 'max';
     try { return localStorage.getItem('chat-panel-glued') === '1'; } catch { return false; }
   });
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {

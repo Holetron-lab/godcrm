@@ -3,7 +3,7 @@ import { useConversationSettings } from './hooks/useConversationSettings';
 import { ConversationSpaceDialog } from './components/ConversationSpace';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 /** AIChatPanel v2 — Modular Composition (ADR-119) */
-import React, { lazy, Suspense, useCallback } from 'react';
+import React, { lazy, Suspense, useCallback, useLayoutEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/shared/utils/cn';
 import type { AIChatPanelProps } from '../AIChatPanel.types';
@@ -29,7 +29,6 @@ import { ChevronDown, ChevronUp, Maximize2 } from 'lucide-react';
 import { logger } from '@/shared/utils/logger';
 import { showToast } from '@/shared/hooks/useToast';
 import { apiClient } from '@/shared/utils/apiClient';
-import { filesApi } from '@/features/files/api/filesApi';
 import { ValidSlugsProvider } from '../../context/ValidSlugsContext';
 import { MentionUsersProvider } from '../MentionUsersContext';
 import { HumanChatPresenceContext, useHumanChatPresence } from '../../hooks/useHumanChatPresence';
@@ -326,6 +325,24 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
   );
 
   const humanPresence = useHumanChatPresence(activeConversationId, isOpen);
+  const [mobileTop, setMobileTop] = useState(0);
+  useLayoutEffect(() => {
+    if (!isMobile || !isOpen) return;
+    const header = fillContainer
+      ? document.querySelector('header')
+      : document.querySelector('[data-testid="navigation-menu-toggle"]')?.closest('header');
+    if (!header) return;
+    const syncTop = () => setMobileTop(header.getBoundingClientRect().bottom);
+    syncTop();
+    const observer = new ResizeObserver(syncTop);
+    observer.observe(header);
+    window.addEventListener('resize', syncTop);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', syncTop);
+    };
+  }, [fillContainer, isMobile, isOpen]);
+
 
   if (!isOpen) return null;
   return (
@@ -335,12 +352,12 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
     <>
       {logic.conversationSpace && <ConversationSpaceDialog binding={logic.conversationSpace} userId={currentUser?.id ? Number(currentUser.id) : undefined} />}
       {isMobile && (
-        <button type="button" aria-label={t('aiChat.ui.close')} className="fixed top-14 left-0 right-0 bottom-0 bg-black/50 z-30" onClick={closeChat} />
+        <button type="button" aria-label={t('aiChat.ui.close')} className="fixed left-0 right-0 bottom-0 bg-black/50 z-30" style={{ top: mobileTop }} onClick={closeChat} />
       )}
 
       <div data-chat-presence={activeConversationId} className={cn('bg-[var(--bg-primary)] shadow-lg flex',
-        isMobile ? 'fixed top-14 left-0 right-0 z-40 flex-col overflow-hidden' : 'relative z-30 flex-shrink-0 h-full border-l border-[var(--border-primary)]', className)}
-        style={isMobile ? { bottom: `${mobileKeyboardHeight > 0 ? mobileKeyboardHeight : 0}px` } : { width: fillContainer ? '100%' : panelWidth }}>
+        isMobile ? 'fixed left-0 right-0 z-40 flex-col overflow-hidden' : 'relative z-30 flex-shrink-0 h-full border-l border-[var(--border-primary)]', className)}
+        style={isMobile ? { top: mobileTop, bottom: `${mobileKeyboardHeight > 0 ? mobileKeyboardHeight : 0}px` } : { width: fillContainer ? '100%' : panelWidth }}>
 
         {/* Left resize handle — wider hit-area on touch devices.
             Hidden in fillContainer (embed split): the host shell's divider owns
@@ -348,7 +365,7 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
         {!isMobile && !fillContainer && (
           <div role="slider" tabIndex={0} aria-label={t('aiChat.ui.chatWidth')} aria-orientation="horizontal" aria-valuenow={panelWidth} aria-valuemin={320} aria-valuemax={resize.panelMaxWidth}
             onKeyDown={resize.handleWidthResizeKeyDown}
-            className="focus-visible:outline focus-visible:outline-2 w-1 cursor-ew-resize hover:bg-purple-500/50 transition-colors flex-shrink-0 touch-none"
+            className="absolute inset-y-0 -left-1 z-10 w-2 focus-visible:outline focus-visible:outline-2 cursor-ew-resize hover:bg-purple-500/50 transition-colors touch-none"
             onMouseDown={resize.handleWidthResizeStart}
             onTouchStart={resize.handleWidthTouchResizeStart}
             style={{ backgroundColor: isResizingWidth ? 'var(--color-purple-500)' : 'transparent' }} />
@@ -372,7 +389,7 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
                 createNewConversation={createNewConversation} closeChat={closeChat}
                 chatPartner={chatPartner as any} isWideMode={isWideMode}
                 contactsSearch={contactsSearch} setContactsSearch={setContactsSearch}
-                cycleWidth={resize.cycleWidth}
+                cycleWidth={isMobile ? undefined : resize.cycleWidth}
                 isGlued={isGlued}
                 panelWidth={panelWidth}
                 tasksSource={tasksSource as any}
@@ -633,6 +650,8 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
               showFilePicker={showFilePicker} setShowFilePicker={setShowFilePicker as any}
               attachTab={attachTab} setAttachTab={setAttachTab}
               filesSource={filesSource} updateFilesSource={updateFilesSource}
+              filesProjectId={logic.conversationSpace.conversation?.file_project_id}
+              filesSpaceId={logic.filesSpaceId ?? undefined} attachStoredFile={events.attachStoredFile}
               projectFiles={projectFiles} isLoadingFiles={isLoadingFiles}
               filesSearch={filesSearch} setFilesSearch={setFilesSearch}
               effectiveSpaceId={effectiveSpaceId} tasksSource={tasksSource as any}
@@ -657,37 +676,25 @@ export function AIChatPanel({ className, fillContainer = false }: AIChatPanelPro
               moveMessages={moveMessages}
               setMoveMessages={setMoveMessages}
               onMoveAttempt={() => setActivePanel('inbox')}
-              currentConversationId={currentConversationId ?? userConversationId ?? undefined}
+              currentConversationId={logic.conversationSpace.conversation?.id ?? selectedConversationId ?? undefined}
               scheduledActive={scheduledActive}
               setScheduledActive={setScheduledActive}
               scheduledCount={scheduled.scheduledMessages?.length ?? 0}
               isScheduling={scheduled.isScheduling}
               initialScheduleDate={editScheduleDate}
               onScheduleMessage={async (isoDate, series) => {
-                const convId = currentConversationId ?? userConversationId;
+                const convId = logic.conversationSpace.conversation?.id ?? selectedConversationId;
                 if (!convId || !inputValue.trim()) return;
                 if (!isoDate && !series) return;
-                // Upload attachments if any
-                let uploadedAttachments: Array<{ id: string; name: string; type: string; size: number; url?: string; preview?: string }> | undefined;
-                if (attachments.length > 0) {
-                  try {
-                    const uploadResult = await filesApi.upload([...attachments], { spaceId: effectiveSpaceId });
-                    const uploadedFiles = Array.isArray(uploadResult) ? uploadResult : [uploadResult];
-                    uploadedAttachments = attachments.map((file, idx) => {
-                      const uploaded = uploadedFiles[idx];
-                      return { id: uploaded?.id || `att_${Date.now()}_${file.name}`, name: file.name, type: file.type, size: file.size, url: uploaded?.url || '', preview: file.type.startsWith('image/') ? (uploaded?.url || '') : undefined };
-                    });
-                  } catch {
-                    uploadedAttachments = attachments.map(file => ({ id: `att_${Date.now()}_${file.name}`, name: file.name, type: file.type, size: file.size }));
-                  }
-                }
+                const uploadedAttachments = await events.uploadAttachments(attachments, convId);
+                logic.conversationSpace.assertActive();
                 await scheduled.scheduleMessage({
                   conversationId: convId,
                   content: inputValue.trim(),
                   // ADR-208 D6: series may omit scheduled_at (backend takes the next cron tick)
                   ...(isoDate && { scheduled_at: isoDate }),
                   ...(series && { recurrence_cron: series.recurrence_cron, timezone: series.timezone, max_runs: series.max_runs }),
-                  ...(uploadedAttachments && uploadedAttachments.length > 0 && { attachments: uploadedAttachments }),
+                  ...(uploadedAttachments.length > 0 && { attachments: uploadedAttachments }),
                 });
                 setInputValue('');
                 setAttachments(() => []);

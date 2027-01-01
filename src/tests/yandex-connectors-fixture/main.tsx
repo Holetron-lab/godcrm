@@ -18,12 +18,22 @@ const type: CatalogueType = {
   client_env: { id: 'YANDEX_CLIENT_ID', secret: 'YANDEX_CLIENT_SECRET' },
   scopes_default: [], scopes_choices: [], refresh_supported: true,
 };
-connectorsApi.catalogue = async () => [type];
-connectorsApi.list = async () => [];
-connectorsApi.startOAuth = async () => ({
-  authorize_url: 'https://oauth.yandex.ru/authorize?client_id=fixture-client&redirect_uri=https%3A%2F%2Foauth.yandex.ru%2Fverification_code&response_type=code',
-  state: 'signed-state',
-});
+const reconnect = params.has('reconnect');
+connectorsApi.catalogue = async () => reconnect ? [type, { ...type, slug: 'google', display_name: 'Google' }] : [type];
+connectorsApi.list = async () => reconnect ? ['google', 'yandex', 'google', 'imap'].map((slug, index) => ({
+  id: 56 + index, space_id: 11, type_slug: slug, display_name: slug,
+  kind: slug === 'imap' ? 'api_key' as const : 'oauth2' as const,
+  status: index === 2 ? 'revoked' as const : 'expired' as const,
+  scopes_requested: [], scopes_granted: [], account_label: 'account@example.org',
+  custom_definition: null, expires_at: null, last_refresh_at: null, last_error: 'invalid_grant',
+  created_by: 7, created_at: '', updated_at: '', has_payload: true,
+})) : [];
+if (!reconnect) connectorsApi.startOAuth = async () => {
+  return {
+    authorize_url: 'https://oauth.yandex.ru/authorize?client_id=fixture-client&redirect_uri=https%3A%2F%2Foauth.yandex.ru%2Fverification_code&response_type=code',
+    state: 'signed-state',
+  };
+};
 window.open = ((url: string | URL | undefined, target?: string) => {
   if (target === '_self') {
     document.body.dataset.callbackUrl = String(url);

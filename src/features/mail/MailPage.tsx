@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, MessageCirclePlus } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
-import { Button, Modal } from '@/shared/components/ui';
+import { Button } from '@/shared/components/ui';
 import { useInfiniteScroll } from '@/shared/hooks/useInfiniteScroll';
-import { AccountSwitcher, useConnectedAccounts, SpaceConnectorsTab } from '@/features/connectors';
+import { AccountSwitcher, useConnectedAccounts } from '@/features/connectors';
 import { useCurrentSpace } from '@/features/spaces/store/spacesStore';
 import { useAIChat } from '@/features/ai-chat/context/AIChatContext';
+import { MailConnectDialog } from './components/MailConnectDialog';
 import { MailList } from './components/MailList';
 import { MailDisplay } from './components/MailDisplay';
 import { MailReplyBar, type ComposeMode } from './components/MailReplyBar';
@@ -70,7 +70,6 @@ export interface MailPageProps {
 export function MailPage({ spaceId: spaceIdProp }: MailPageProps = {}) {
   const currentSpace = useCurrentSpace();
   const spaceId = spaceIdProp ?? currentSpace?.id;
-  const queryClient = useQueryClient();
   const { t } = useLanguage();
 
   // Folder selection defaults to single-select (click a folder → show only it).
@@ -206,8 +205,9 @@ export function MailPage({ spaceId: spaceIdProp }: MailPageProps = {}) {
   // "Прикрепить к сообщению" — hand the mail row to the chat composer. Rides the
   // chat's bound-row pipeline: `mailRef` is what the chip renders from;
   // `table_id: 0` marks "not a universal-table row" (dedupe by row_id = message id).
+  const [replyQuote, setReplyQuote] = useState<{ messageId: string; text: string } | null>(null);
   const { attachRowToMessage } = useAIChat();
-  const attachToMessage = (m: MailMessage) => {
+  const attachToMessage = (m: MailMessage, quoteText?: string) => {
     if (spaceId == null) return;
     attachRowToMessage({
       table_id: 0,
@@ -227,7 +227,9 @@ export function MailPage({ spaceId: spaceIdProp }: MailPageProps = {}) {
         date: m.date ?? null,
         read: m.read,
         attachmentCount: m.attachments?.length ?? 0,
-        preview: m.preview,
+        preview: quoteText ?? m.preview,
+        bodyText: quoteText ? undefined : new DOMParser().parseFromString(m.body.replace(/<br\s*\/?\s*>|<\/(?:p|div|li|h[1-6])>/gi, '\n'), 'text/html').body.textContent ?? '',
+        quoteText,
       },
     });
   };
@@ -739,19 +741,32 @@ export function MailPage({ spaceId: spaceIdProp }: MailPageProps = {}) {
                       type="button"
                       onClick={() => attachToMessage(selected)}
                       title={t('mail.list.attachToChat')}
-                      className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-dashed border-[var(--border-primary)] px-2 py-0.5 text-xs font-medium text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-secondary)]"
+                      aria-label={t('mail.list.attachToChat')}
+                      className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-xs font-medium text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-secondary)]"
                     >
-                      <MessageCirclePlus size={12} className="flex-shrink-0" />
-                      <span className="truncate">{t('mail.list.attachToChat')}</span>
+                      <MessageCirclePlus size={16} className="flex-shrink-0" />
                     </button>
                   }
                 />
                 <div className="shrink-0 md:min-h-0 md:flex-1 md:overflow-hidden">
-                  <MailDisplay message={selected} renderHtml={renderHtml} bodyTheme={settings.bodyTheme} spaceId={spaceId} />
+                  <MailDisplay
+                    key={selected.id}
+                    message={selected}
+                    renderHtml={renderHtml}
+                    bodyTheme={settings.bodyTheme}
+                    spaceId={spaceId}
+                    onAttachQuote={(text) => attachToMessage(selected, text)}
+                    onReplyQuote={(text) => {
+                      setInlineMode('reply');
+                      setReplyQuote({ messageId: selected.id, text });
+                    }}
+                  />
                 </div>
                 {/* Docked composer — reply by default, forward when the toolbar
                     flips it; a sent forward drops back to reply on the same thread. */}
                 <MailReplyBar
+                  onQuoteConsumed={() => setReplyQuote(null)}
+                  quote={replyQuote?.messageId === selected.id ? replyQuote : null}
                   message={selected}
                   mode={inlineMode}
                   spaceId={spaceId}
@@ -768,28 +783,7 @@ export function MailPage({ spaceId: spaceIdProp }: MailPageProps = {}) {
       </div>
     </div>
 
-    <Modal
-      open={connectOpen}
-      onOpenChange={(open) => {
-        setConnectOpen(open);
-        // A freshly-linked mailbox should surface in the account switcher, which
-        // reads the compatible-accounts query — invalidate it as the modal closes.
-        if (!open) {
-          void queryClient.invalidateQueries({ queryKey: ['connectors', 'compatible'] });
-        }
-      }}
-      title={t('mail.page.connectTitle')}
-      description={t('mail.page.connectDescription')}
-      size="lg"
-    >
-      {spaceId ? (
-        <SpaceConnectorsTab spaceId={spaceId} initialExpandedSlug="imap" />
-      ) : (
-        <p className="text-sm text-[var(--text-tertiary)]">
-          {t('mail.page.noSpace')}
-        </p>
-      )}
-    </Modal>
+    <MailConnectDialog open={connectOpen} onOpenChange={setConnectOpen} spaceId={spaceId} />
     </>
   );
 }

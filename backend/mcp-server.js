@@ -68,7 +68,7 @@ async function resolveCallerIdentity() {
         `SELECT tr.data
            FROM table_rows tr
            JOIN universal_tables ut ON tr.table_id = ut.id
-          WHERE ut.name = 'AI Agents' AND tr.id = $1`,
+          WHERE (ut.table_type = 'ai_agents' OR ut.name = 'AI Agents') AND tr.id = $1`,
         [agentId]
       );
       const data = row ? safeJsonParse(row.data, {}) : {};

@@ -24,5 +24,5 @@ it.each(['offline', 'missing-url', 'unbound'])('fallback fails closed for %s, be
   await act(async () => { await expect(result.current('draft', [file])).rejects.toThrow(); });
   expect(options.setMessages).not.toHaveBeenCalled();
   expect(apiClient.post).not.toHaveBeenCalled();
-  if (mode !== 'unbound') expect(filesApi.upload).toHaveBeenCalledWith([file], { spaceId: 12 });
+  if (mode !== 'unbound') expect(filesApi.upload).toHaveBeenCalledWith([file], { spaceId: 12, conversationId: 44 });
 });

@@ -7,11 +7,14 @@ export async function reserveAgentJob({ conversationId, agentRowId, agentUserId,
   return withTransactionAsync(async tx => {
     const conversation = await tx.get('SELECT id FROM conversations WHERE id = $1 FOR UPDATE', [conversationId]);
     if (!conversation) throw new Error('Conversation not found');
-    const active = await tx.get(`SELECT id, job_id FROM agent_jobs
+    const active = await tx.get(`SELECT id, job_id, context::jsonb->>'invocation_type' AS invocation_type FROM agent_jobs
       WHERE conversation_id = $1 AND status IN ('pending', 'processing')
         AND (agent_row_id = $2 OR ($2::bigint IS NULL AND agent_user_id = $3))
       ORDER BY id LIMIT 1 FOR UPDATE`, [conversationId, agentRowId, agentUserId]);
     if (!active) return create(tx);
+    if (message && (active.invocation_type || null) !== (message.invocationType || null)) {
+      throw new Error('Agent is busy in another invocation mode. Retry when that run finishes.');
+    }
     if (message) await tx.run(`UPDATE agent_jobs SET context = jsonb_set(COALESCE(context::jsonb, '{}'::jsonb),
       '{pending_invocations}', COALESCE(context::jsonb->'pending_invocations', '[]'::jsonb) || $1::jsonb)
       WHERE id = $2`, [JSON.stringify([message]), active.id]);

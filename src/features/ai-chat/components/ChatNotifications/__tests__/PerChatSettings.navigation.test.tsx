@@ -1,12 +1,16 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { apiClient } from '@/shared/utils/apiClient';
 import { renderWithProviders } from '@/tests/renderWithProviders';
 import { ChatToolbarOverflowMenu } from '../../AIChatPanel/components/ChatToolbarOverflowMenu';
 import { PerChatSettingsInline } from '../PerChatSettingsInline';
 import type { useConversationSpace } from '../../AIChatPanel/hooks/useConversationSpace';
 
 vi.mock('@/features/spaces/hooks/useSpacesQuery', () => ({ useSpacesQuery: () => ({ data: [{ id: 11, name: 'Development' }] }) }));
-vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { get: vi.fn().mockResolvedValue({ data: { prefs: null, participants: [] } }) } }));
+vi.mock('@/features/projects/hooks/useProjectsQuery', () => ({ useProjectsQuery: () => ({ data: [
+  { id: 21, space_id: 11, name: 'Alpha' }, { id: 22, space_id: 12, name: 'Foreign' },
+] }) }));
+vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { patch: vi.fn().mockResolvedValue({ success: true }), get: vi.fn().mockResolvedValue({ data: { prefs: null, participants: [] } }) } }));
 vi.mock('../../ParticipantSelector', () => ({ ParticipantSelector: () => null }));
 
 describe('conversation settings navigation', () => {
@@ -19,6 +23,23 @@ describe('conversation settings navigation', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Настройки чата' }));
     expect(settings).toHaveBeenCalledOnce();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('limits project choices to the chat space and locks the table project for a row', async () => {
+    const binding = {
+      conversation: { id: 44, type: 'chat', space_id: 11 }, isOwner: true,
+    } as ReturnType<typeof useConversationSpace>;
+    const { rerender } = renderWithProviders(<PerChatSettingsInline conversationId={44} initialTab="settings" conversationSpace={binding} onClose={vi.fn()} />);
+    const select = screen.getByRole('combobox', { name: 'Проект чата' });
+    expect(select).toHaveValue('');
+    expect(screen.queryByText(/Foreign/)).not.toBeInTheDocument();
+    fireEvent.change(select, { target: { value: '21' } });
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalledWith('/chat/conversations/44/project', { project_id: 21 }));
+    await waitFor(() => expect(select).toBeEnabled());
+    const row = { ...binding, conversation: { id: 44, type: 'chat', created_by: 1, space_id: 11, bound_table_id: 5, bound_row_id: 7, file_project_id: 21 } };
+    rerender(<PerChatSettingsInline conversationId={44} initialTab="settings" conversationSpace={row} onClose={vi.fn()} />);
+    expect(select).toHaveValue('21');
+    expect(select).toBeDisabled();
   });
 
   it('disables settings without a conversation', () => {

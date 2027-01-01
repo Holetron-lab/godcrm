@@ -8,6 +8,7 @@ import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import { dbGet, dbAll, dbRun } from '../database/connection.js';
 import { createEphemeralWorkspace } from './helpers/workspace-fixture.js';
+import { createFilesSystemTable } from '../services/system-tables-creator/system-tables.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wp4-scope-'));
 process.env.UPLOAD_PATH = root;
@@ -48,6 +49,33 @@ afterAll(async () => {
 });
 
 describe('REST upload scope', () => {
+  test('the Files source lists space-only chat uploads alongside direct uploads, scoped to its space', async () => {
+    const tableId = await createFilesSystemTable(ws.projectId);
+    await post({ tableId }).expect(200);
+    const upload = await post({ spaceId: ws.spaceId }).expect(200);
+    actor = { id: stranger.userId, role: 'user' };
+    await post({ spaceId: stranger.spaceId }).expect(200);
+    const list = query => request(app).get('/api/v3/files').query(query);
+    const foreign = await list({ tableId });
+    actor = { id: ws.userId, role: 'user' };
+
+    for (const query of [{ tableId }, { projectId: ws.projectId }, { spaceId: ws.spaceId, tableId, projectId: ws.projectId }]) {
+      const { files, pagination } = (await list(query).expect(200)).body.data;
+      expect(files.map(f => f.id)).toContain(upload.body.data.id);
+      expect(files).toHaveLength(2);
+      expect(Number(pagination.total)).toBe(2);
+      expect(files.every(f => f.space_id === ws.spaceId)).toBe(true);
+    }
+    expect(foreign.status).toBe(403);
+    await list({ tableId, spaceId: stranger.spaceId }).expect(400);
+    await list({ tableId: 'invalid' }).expect(400);
+    expect((await list({ tableId, projectId: stranger.projectId }).expect(200)).body.data.files).toEqual([]);
+    expect((await list({ tableId: ws.tableId }).expect(200)).body.data.files).toEqual([]);
+    expect((await list({ tableId, rowId }).expect(200)).body.data.files).toEqual([]);
+    actor.projectId = ws.projectId;
+    expect((await list({ tableId }).expect(200)).body.data.files).toHaveLength(1);
+  });
+
   test.each(['projectId', 'tableId', 'columnId', 'rowId'])('derives space from %s and serves private bytes only to a member', async (key) => {
     const res = await post({ [key]: { projectId: ws.projectId, tableId: ws.tableId, columnId, rowId }[key], visibility: 'private' });
     expect(res.status).toBe(200);

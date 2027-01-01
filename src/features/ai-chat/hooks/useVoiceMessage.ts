@@ -5,11 +5,14 @@ import { apiClient } from '@/shared/utils/apiClient';
 interface Options {
   scopeKey: string;
   resolveSpaceId: () => Promise<number>;
+  draft?: { value: string; setValue: React.Dispatch<React.SetStateAction<string>> };
   onResult?: (text: string) => void;
   onRecorded?: (file: File) => void;
 }
 
-/** Keep one continuous recording; Whisper receives independently decodable segments. */
+type Transcript = { text?: string; engine?: string };
+
+/** Keep a continuous recording alongside independently decodable live segments. */
 export function useVoiceMessage(options: Options) {
   const { t } = useLanguage();
   const callbacks = useRef(options);
@@ -39,7 +42,7 @@ export function useVoiceMessage(options: Options) {
     if (busy.current) return;
     busy.current = true;
     const id = ++session.current;
-    const { resolveSpaceId } = callbacks.current;
+    const { resolveSpaceId, draft } = callbacks.current;
     setTranscriptionBlocked(false);
     const active = () => session.current === id;
     setState({ isRecording: false, isProcessing: true, error: null, duration: 0 });
@@ -60,6 +63,13 @@ export function useVoiceMessage(options: Options) {
       const pendingSegments: Blob[] = [];
       let blocked = false;
       const fullChunks: Blob[] = [];
+      let finishFile!: (file: File & { duration: number }) => void;
+      const completedFile = new Promise<File & { duration: number }>(resolve => { finishFile = resolve; });
+      const prefix = draft?.value ? draft.value + (/\s$/.test(draft.value) ? '' : ' ') : '';
+      let preview = '';
+      let localSpace: number | undefined;
+      let segmentCount = 0;
+      let edited = false;
       const recorder = new MediaRecorder(stream, { mimeType });
       const release = () => {
         clearTimeout(segmentTimer);
@@ -75,11 +85,11 @@ export function useVoiceMessage(options: Options) {
       const reportError = (error: unknown) => {
         if (active()) setState(prev => ({ ...prev, error: error instanceof Error ? error.message : t('aiChat.ui.transcriptionAudioSaved') }));
       };
-      const transcribe = async (blob: Blob) => {
+      const transcribe = async (blob: Blob, final = false) => {
         if (!active() || !blob.size) return;
         // Binding errors retain this segment; they must not fall through to upload.
         const targetSpaceId = await resolveSpaceId();
-        if (!active()) return;
+        if (!active() || (final && localSpace !== targetSpaceId)) return;
         try {
           if (blob.size > 25 * 1024 * 1024) throw new Error(t('aiChat.ui.segmentTooLarge'));
           const audio = await new Promise<string>((resolve, reject) => {
@@ -89,14 +99,27 @@ export function useVoiceMessage(options: Options) {
             reader.readAsDataURL(blob);
           });
           if (!active()) return;
-          const response = await apiClient.post<{ success: boolean; data?: { text?: string; data?: { text?: string } }; error?: { message?: string } }>('/ai/transcribe', {
+          const response = await apiClient.post<{ success: boolean; data?: Transcript & { data?: Transcript }; error?: { message?: string } }>('/ai/transcribe', {
             audio, format, language: 'ru', space_id: targetSpaceId,
+            engine: final ? 'tinyasr-final' : 'tinyasr',
           });
           if (!active()) return;
           if (!response.success) throw new Error(response.error?.message || t('aiChat.ui.transcriptionAudioSaved'));
-          const text = response.data?.data?.text ?? response.data?.text;
-          if (text?.trim()) callbacks.current.onResult?.(text.trim());
-        } catch (error) { reportError(error); }
+          const result = response.data?.data ?? response.data;
+          const text = result?.text?.trim();
+          if (final) {
+            // The user can keep typing while the full recording is processed.
+            if (text && result?.engine === 'tinyasr') {
+              draft?.setValue(current => current === (preview || draft.value) ? prefix + text : current);
+            }
+            return;
+          }
+          if (result?.engine === 'tinyasr') localSpace = targetSpaceId;
+          if (text) {
+            preview = (preview ? preview + ' ' : prefix) + text;
+            callbacks.current.onResult?.(text);
+          }
+        } catch (error) { if (!final) reportError(error); }
       };
       const drainSegments = async () => {
         while (active() && !blocked && pendingSegments.length) {
@@ -130,10 +153,15 @@ export function useVoiceMessage(options: Options) {
         part.onstop = () => {
           clearTimeout(segmentTimer);
           if (!active()) return;
+          segmentCount++;
           pendingSegments.push(new Blob(chunks, { type: mimeType }));
           queue = queue.then(drainSegments);
           if (recording) startSegment();
-          else void queue.finally(() => {
+          else void queue.then(async () => {
+            if (!active() || blocked || !localSpace || !draft || edited || segmentCount < 2) return;
+            const file = await completedFile;
+            if (file.duration <= 60 && file.size <= 3 * 1024 * 1024) await transcribe(file, true);
+          }).catch(reportError).finally(() => {
             if (active()) { busy.current = false; setState(prev => ({ ...prev, isProcessing: false })); }
           });
         };
@@ -143,6 +171,7 @@ export function useVoiceMessage(options: Options) {
       stop.current = () => {
         if (!recording) return;
         recording = false;
+        edited = callbacks.current.draft?.value !== (preview || draft?.value);
         setRecordingStream(null);
         clearTimeout(segmentTimer); clearInterval(timers.duration);
         setState(prev => ({ ...prev, isRecording: false, isProcessing: true }));
@@ -154,6 +183,7 @@ export function useVoiceMessage(options: Options) {
       recorder.onstop = () => {
         if (!active()) return;
         const file = Object.assign(new File(fullChunks, `voice-${Date.now()}.${format}`, { type: mimeType }), { duration: (Date.now() - startedAt) / 1000 });
+        finishFile(file);
         if (file.size) callbacks.current.onRecorded?.(file);
         else reportError(new Error(t('aiChat.ui.recordingEmpty')));
       };

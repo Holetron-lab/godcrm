@@ -164,6 +164,7 @@ export const EditSpaceModal = ({ open, onOpenChange, onDeleteClick, space }: Edi
       size="xl"
       fixedHeight={true}
       heightOffset={200}
+      contentClassName="flex flex-col !overflow-y-hidden"
       footer={
         <div className="flex-1 flex items-center gap-2">
           {onDeleteClick && (
@@ -194,7 +195,7 @@ export const EditSpaceModal = ({ open, onOpenChange, onDeleteClick, space }: Edi
         onClick: () => onOpenChange(false)
       }}
     >
-      <div className="flex flex-col h-full">
+      <div className="flex min-h-0 flex-1 flex-col">
         {error && (
           <div className="rounded-lg bg-red-500/10 border border-red-500/30 p-3 text-sm text-red-400 mb-4 shrink-0">
             {error}

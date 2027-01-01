@@ -67,6 +67,10 @@ async function executeAgentResponse(conversationId, agent, triggeredByUserId, op
 
       logAgentMentioned(agentName || 'unknown', conversationId, triggeredByUserId);
 
+      // Attribution only. A local command never acquires the sender's passport rights.
+      if (invocation_type === 'command' && !agent.id) {
+        agent = { ...agent, id: await resolveAgentSenderId(agent) };
+      }
       let asyncStatusMsgId = null;
       const job = await createAndDispatchJob({
         conversationId, agent, triggeredByUserId, messageContent: message_content,
@@ -118,7 +122,7 @@ async function executeAgentResponse(conversationId, agent, triggeredByUserId, op
     try { statusMessageId = await _resolveStatusPlaceholder(conversationId, agent, agentRowId); }
     catch (placeholderErr) { apiLogger.error({ err: placeholderErr, conversationId }, 'Failed to create/reuse status placeholder — continuing without'); }
 
-    await triggerAgentResponse(conversationId, message_content, agent, triggeredByUserId, { agent_mode, thinking_enabled, attachments, attachmentBaseUrl, statusMessageId, trigger_message_id });
+    await triggerAgentResponse(conversationId, message_content, agent, triggeredByUserId, { agent_mode, thinking_enabled, attachments, attachmentBaseUrl, statusMessageId, trigger_message_id, invocation_type });
 
     logTaskCompleted(agentName || 'unknown', conversationId, { duration_ms: Date.now() - _activityStartTime });
 
@@ -164,7 +168,7 @@ async function triggerAgentResponse(conversationId, userMessage, agent, userId, 
       if (agentRow) agentConfig = normalizeAgentConfig(safeJsonParse(agentRow.data, {}));
     }
 
-    if (!agentConfig.operator_id) {
+    if (!options.invocation_type && !agentConfig.operator_id) {
       apiLogger.info({ agentName: agent.name }, 'No operator_id in config, searching AI Agents table');
       // ADR-164 Phase 3a: marker-aware agent-table resolve. tableIn is internal integer PKs — safe to inline.
       const agentTableIds = await getAgentTableIds();
@@ -181,7 +185,7 @@ async function triggerAgentResponse(conversationId, userMessage, agent, userId, 
       }
     }
 
-    if (!agentConfig.operator_id) {
+    if (!options.invocation_type && !agentConfig.operator_id) {
       apiLogger.info({ agentName: agent.name }, 'Using default Anthropic operator');
       const defaultOperator = await dbGet(
         isPostgres()
@@ -293,7 +297,7 @@ async function triggerAgentResponse(conversationId, userMessage, agent, userId, 
     apiLogger.info({ conversationId, agentName: agent.name, senderId, agentRowId, resolved: senderId != null },
       'ADR-095: sender_id resolution complete for agent response');
 
-    const resolved = await sharedResolveAgentProvider(agentConfig);
+    const resolved = await sharedResolveAgentProvider(agentConfig, { spaceId: agentSpaceId });
     const allowedTools = await resolveAllowedTools(agentConfig, convForSpace?.space_id);
     const hasTools = allowedTools.length > 0;
 
@@ -306,6 +310,7 @@ async function triggerAgentResponse(conversationId, userMessage, agent, userId, 
         conversationId, systemPrompt, history: formattedHistory,
         userMessage: enrichedUserMessage, agentConfig, resolved, agentRowId, senderId,
         spaceId: convForSpace?.space_id || null, userId, statusMessageId,
+        invocationType: options.invocation_type,
         triggerMessageId: trigger_message_id,
       });
 

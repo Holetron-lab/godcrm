@@ -328,7 +328,7 @@ router.get('/authorize', async (req, res) => {
 
   // Get user from database
   const user = await dbGet('SELECT * FROM users WHERE id = ?', [authUser.id]);
-  if (!user) {
+  if (!user || user.role === 'blocked') {
     return res.status(400).json({
       error: 'invalid_request',
       error_description: 'User not found',
@@ -536,7 +536,7 @@ router.post('/token', async (req, res) => {
 
     // Get user
     const user = await dbGet('SELECT * FROM users WHERE id = ?', [codeData.userId]);
-    if (!user) {
+    if (!user || user.role === 'blocked') {
       return res.status(400).json({
         error: 'invalid_grant',
         error_description: 'User not found',
@@ -589,7 +589,7 @@ router.get('/userinfo', async (req, res) => {
 
   // Get user from database
   const user = await dbGet('SELECT * FROM users WHERE id = ?', [decoded.sub]);
-  if (!user) {
+  if (!user || user.role === 'blocked') {
     return res.status(401).json({
       error: 'invalid_token',
       error_description: 'User not found',

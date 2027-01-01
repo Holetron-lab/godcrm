@@ -132,6 +132,15 @@ describe('MCP uploads use the runtime-bound human initiator', () => {
     for (const space_id of [undefined, outsider.spaceId]) expect((await upload({ space_id })).error).toBeTruthy();
     expect(await rows()).toEqual([]);
   });
+  test('inherits the project of the authenticated job chat', async () => {
+    await dbRun("UPDATE conversations SET type='chat', settings=? WHERE id=?", [JSON.stringify({ file_project_id: owner.projectId }), conversationId]);
+    try {
+      expect((await upload()).success).toBe(true);
+      expect((await rows())[0].project_id).toBe(owner.projectId);
+    } finally {
+      await dbRun("UPDATE conversations SET type='group', settings='{}' WHERE id=?", [conversationId]);
+    }
+  });
   test('derives the same space from the project without losing privacy', async () => {
     expect((await upload({ space_id: undefined, project_id: owner.projectId })).success).toBe(true);
     expect((await rows())[0].space_id).toBe(owner.spaceId);

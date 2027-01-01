@@ -176,7 +176,7 @@ export default function registerTelegramOAuthRoutes(router) {
         [telegramEmail]
       );
 
-      if (!user) {
+      if (!user || user.role === 'blocked') {
         authLogger.debug('[Telegram OAuth] User not found:', telegramEmail);
         return respondError(res, 401, 'USER_NOT_FOUND', `User with email ${telegramEmail} is not registered in the system. Please contact administrator.`);
       }

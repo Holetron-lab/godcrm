@@ -261,7 +261,7 @@ export async function agentLoop(params) {
     conversationId,
     userId: userId || senderId || null,
     spaceId: spaceId || null,
-    sourceAgentId: senderId || null,
+    sourceAgentId: agentRowId || null,
   };
 
   // ── T-148527 (WP-A) — lost-during-run mitigation ──
@@ -725,7 +725,7 @@ export async function agentLoop(params) {
         const _toolStart = Date.now();
         const result = sanitizeToolResult(await executeTool(toolName, args, userId, {
           conversationId, agentName: agentConfig.name, agentId: agentRowId,
-          ticketData, triggerMessageId, spaceId,
+          ticketData, triggerMessageId, spaceId, invocationType: params.invocationType, senderId,
           requestGoogleApproval: createGoogleApprovalHandler({
             conversationId, messageId: toolCallMsgId, toolName, args, agentRowId, senderId, stepMetadata,
           }),
@@ -1035,7 +1035,7 @@ export async function agentLoop(params) {
         const _toolStartOAI = Date.now();
         const result = sanitizeToolResult(await executeTool(toolName, args, userId, {
           conversationId, agentName: agentConfig.name, agentId: agentRowId,
-          ticketData, triggerMessageId, spaceId,
+          ticketData, triggerMessageId, spaceId, invocationType: params.invocationType, senderId,
           requestGoogleApproval: createGoogleApprovalHandler({
             conversationId, messageId: toolCallMsgIdOAI, toolName, args, agentRowId, senderId, stepMetadata,
           }),

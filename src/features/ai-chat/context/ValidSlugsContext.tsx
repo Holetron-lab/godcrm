@@ -33,16 +33,12 @@ export function ValidSlugsProvider({ mentionUsers = [], slashAgents = [], childr
   const value = useMemo<ValidSlugs>(() => {
     const mentionSlugs = new Set<string>();
     for (const u of mentionUsers) {
-      if (u.name) mentionSlugs.add(toSlug(u.name));
+      if (u.name && u.type === 'human') mentionSlugs.add(toSlug(u.name));
       if (u.handle) mentionSlugs.add(u.handle.toLowerCase());
     }
-    // Agents are valid mentions too (<<@agent>> or @agent)
-    for (const a of slashAgents) {
-      if (a.name) mentionSlugs.add(toSlug(a.name));
-    }
-
     const commandSlugs = new Set<string>();
     for (const a of slashAgents) {
+      if (a.command) commandSlugs.add(a.command.toLowerCase());
       if (a.name) commandSlugs.add(toSlug(a.name));
     }
 

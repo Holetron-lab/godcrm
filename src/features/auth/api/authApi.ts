@@ -52,6 +52,12 @@ export const authApi = {
       skipAuth: true
     }),
   me: () => apiClient.request<AuthResponse>('/auth/me'),
+  restoreSession: () =>
+    apiClient.request<AuthResponse | null>('/auth/refresh', {
+      method: 'POST',
+      headers: { 'X-Session-Probe': '1' },
+      skipAuth: true
+    }),
   refresh: () =>
     apiClient.request<AuthResponse>('/auth/refresh', {
       method: 'POST',
@@ -146,9 +152,9 @@ export const authApi = {
     ),
 
   // ADR-183-A D6 — public read of the promo toggle (pre-auth, drives the signup
-  // form). Contract owned with @developer-ralph: GET /auth/registration-config.
+  // form). The public router exposes this read without authentication.
   getRegistrationConfig: () =>
-    apiClient.request<{ success: boolean; data: RegistrationConfig }>('/auth/registration-config', {
+    apiClient.request<{ success: boolean; data: RegistrationConfig }>('/public/registration-config', {
       skipAuth: true
     }),
 

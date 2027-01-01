@@ -325,7 +325,7 @@ export const fileToolHandlers = {
       if (!runtime.success) return { error: 'Upload requires a runtime-bound agent job' };
       const { jobId, agentId, spaceId } = runtime.data;
       user = await dbGet(`
-        SELECT u.id, u.role FROM agent_jobs j
+        SELECT u.id, u.role, j.conversation_id FROM agent_jobs j
         JOIN conversations c ON c.id = j.conversation_id
         JOIN users u ON u.id = j.trigger_user_id AND u.user_type = 'human'
         JOIN conversation_participants human ON human.conversation_id = c.id AND human.user_id = u.id
@@ -336,7 +336,11 @@ export const fileToolHandlers = {
     } else {
       user = userId ? await dbGet('SELECT id, role FROM users WHERE id = ?', [userId]) : null;
     }
-    const scope = await resolveUploadScope({ spaceId: space_id, projectId: project_id }, user);
+    // Space-only uploads from a live chat job inherit its current file destination.
+    const scope = await resolveUploadScope({
+      spaceId: space_id, projectId: project_id,
+      conversationId: project_id == null ? user?.conversation_id : undefined,
+    }, user);
     if (scope.error) return { error: scope.error };
     if (context.source === 'mcp' && scope.spaceId !== context.spaceId) return { error: 'Upload must target the current job space' };
     space_id = scope.spaceId;

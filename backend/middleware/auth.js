@@ -37,7 +37,7 @@ async function authenticateApiKey(apiKey) {
     WHERE ak.key_prefix = ? AND ak.key_hash = ?
   `, [keyPrefix, keyHash]);
 
-  if (!keyRecord) {
+  if (!keyRecord || keyRecord.role === 'blocked') {
     return { 
       success: false, 
       error: 'API key not found',
@@ -93,6 +93,28 @@ async function authenticateApiKey(apiKey) {
   };
 }
 
+// server.js mounts authenticate on multiple routers for the same request.
+// Check restrictions once per request, never cache them across requests.
+const sessionAccount = Symbol('sessionAccount');
+
+export async function verifySession(req, token, secret) {
+  const claims = jwt.verify(token, secret);
+  if (!claims.id || claims.type === 'refresh' || claims.purpose === 'password-reset') {
+    throw new Error('Invalid access token');
+  }
+  if (req[sessionAccount]?.id !== claims.id) {
+    const account = await dbGet('SELECT role FROM users WHERE id = ?', [claims.id]);
+    req[sessionAccount] = { id: claims.id, role: account?.role };
+  }
+  const { role } = req[sessionAccount];
+  if (role === 'blocked' || claims.role === 'blocked') throw new Error('Invalid access token');
+  // Never grant elevated privileges to a token issued with fewer rights.
+  if (role === 'viewer' || (role && role !== 'owner' && ['owner', 'admin'].includes(claims.role))) {
+    claims.role = role;
+  }
+  return claims;
+}
+
 export async function authenticate(req, res, next) {
   // SEC-9: Removed debug logging for /tree paths
   
@@ -140,7 +162,7 @@ export async function authenticate(req, res, next) {
     
     // Otherwise treat as JWT
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      const decoded = await verifySession(req, token, process.env.JWT_SECRET);
       req.user = decoded;
       req.authMethod = 'jwt';
       return next();
@@ -153,7 +175,7 @@ export async function authenticate(req, res, next) {
   const accessToken = req.cookies?.access_token;
   if (accessToken) {
     try {
-      const decoded = jwt.verify(accessToken, process.env.JWT_SECRET);
+      const decoded = await verifySession(req, accessToken, process.env.JWT_SECRET);
       req.user = decoded;
       req.authMethod = 'cookie';
       return next();
@@ -166,7 +188,7 @@ export async function authenticate(req, res, next) {
   const queryToken = req.query?.token;
   if (queryToken) {
     try {
-      const decoded = jwt.verify(queryToken, process.env.JWT_SECRET);
+      const decoded = await verifySession(req, queryToken, process.env.JWT_SECRET);
       req.user = decoded;
       req.authMethod = 'query_token';
       return next();

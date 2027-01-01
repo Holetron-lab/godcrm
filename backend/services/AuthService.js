@@ -295,12 +295,12 @@ export async function loginUser(email, password, ipAddress = null, userAgent = n
   // Verify password
   const passwordMatch = await bcrypt.compare(password, user.password_hash);
   
-  if (!passwordMatch) {
+  if (!passwordMatch || user.role === 'blocked') {
     // Log failed login attempt
     await dbRun(`
       INSERT INTO audit_log (user_id, action, entity_type, entity_id, details, ip_address, user_agent)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `, [user.id, 'login_failed', 'user', user.id.toString(), JSON.stringify({ email, reason: 'wrong_password' }), ipAddress, userAgent]);
+    `, [user.id, 'login_failed', 'user', user.id.toString(), JSON.stringify({ email, reason: passwordMatch ? 'blocked' : 'wrong_password' }), ipAddress, userAgent]);
     
     return { success: false, error: 'Invalid email or password' };
   }

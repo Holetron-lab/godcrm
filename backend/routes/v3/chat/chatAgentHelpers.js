@@ -5,6 +5,7 @@
  * for backward compatibility.
  */
 
+import { getEffectiveRole } from '../../../services/EffectiveRoleService.js';
 import {
   dbRun, dbGet, dbAll, isPostgres, safeJsonParse, apiLogger,
   _resolveAgentUserService,
@@ -17,50 +18,39 @@ export {
   resolveAgentInfoForMessages,
 } from './chatAgentSubAgents.js';
 
-/**
- * Ticket #41834: Resolve @mention slug to ANY user (human OR agent).
- */
-async function resolveMentionedUser(slug) {
-  if (!slug || typeof slug !== 'string') return null;
-  const normalizedSlug = slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  if (!normalizedSlug) return null;
-
-  try {
-    // ADR-164 D3: agents resolve through the single canonical pointer-first
-    // service (handle -> passport -> residence config, then a deprecated
-    // exact slug-by-name fallback — no fuzzy). This is the only agent path.
-    const agentResolved = await _resolveAgentUserService(normalizedSlug);
-    if (agentResolved && agentResolved.user) {
-      return { user: agentResolved.user, isAgent: true };
+// A handle identifies an existing space member. Never provision a user on lookup.
+async function resolveMentionedUser(slug, spaceId) {
+  if (!spaceId || !slug) return null;
+  const users = await dbAll(
+    `SELECT u.id, u.name, u.handle, u.user_type, u.managed_by_agent_row_id,
+            u.managed_by_agent_table_id, tr.data
+       FROM users u
+       LEFT JOIN universal_tables ut ON ut.id = u.managed_by_agent_table_id
+         AND (ut.table_type = 'ai_agents' OR ut.name = 'AI Agents')
+       LEFT JOIN table_rows tr ON tr.table_id = ut.id AND tr.id = u.managed_by_agent_row_id
+      WHERE (u.status IS NULL OR u.status = 'active')
+        AND COALESCE(u.agent_config::jsonb->'passport'->>'status', 'active') <> 'revoked'
+        AND (lower(u.handle) = $1 OR (u.user_type = 'human'
+             AND regexp_replace(lower(u.name), '[^a-z0-9]+', '-', 'g') = $1))`, [slug]
+  );
+  let match = null;
+  for (const user of users) {
+    const isAgent = user.user_type === 'agent';
+    const byHandle = user.handle?.toLowerCase() === slug;
+    if (!byHandle && (user.user_type !== 'human' || user.name?.toLowerCase().replace(/[^a-z0-9]+/g, '-') !== slug)) continue;
+    if (!isAgent && user.user_type !== 'human') continue;
+    const { effectiveRole, source } = await getEffectiveRole(user.id, { spaceId });
+    if (source !== 'space' || effectiveRole === 'denied') continue;
+    if (isAgent) {
+      const config = safeJsonParse(user.data, null);
+      if (!config?.name || config.status === 'inactive') return null;
+      user._isAiAgentRow = true;
+      user._agentConfig = { ...config, row_id: user.managed_by_agent_row_id };
     }
-
-    // Non-agent (human) users: exact match on handle or name-slug only.
-    // The substring fuzzy fallback (cross-identity collisions) and the
-    // by-name AI-Agents backfill (the auto-write anti-pattern) are removed.
-    const allUsers = await dbAll(
-      `SELECT * FROM users WHERE user_type IN ('human', 'agent', 'bot', 'service') ORDER BY id`
-    );
-    let matchedUser = null;
-    for (const user of allUsers) {
-      const handleSlug = user.handle ? String(user.handle).toLowerCase() : null;
-      const nameSlug = user.name ? user.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : null;
-      if (handleSlug === normalizedSlug || nameSlug === normalizedSlug) {
-        matchedUser = user;
-        break;
-      }
-    }
-
-    if (!matchedUser) {
-      apiLogger.debug({ slug, normalizedSlug }, 'ADR-164 resolveMentionedUser: no user found for @mention slug');
-      return null;
-    }
-
-    const isAgent = matchedUser.user_type === 'agent' || matchedUser.user_type === 'bot';
-    return { user: matchedUser, isAgent };
-  } catch (err) {
-    apiLogger.error({ err, slug }, 'ADR-164 resolveMentionedUser: error resolving mentioned user');
-    return null;
+    if (byHandle) return { user, isAgent };
+    match = match === null ? { user, isAgent } : false;
   }
+  return match || null;
 }
 
 /**
@@ -143,51 +133,30 @@ async function resolveAgentSenderId(agent) {
  * ADR-069: Find AI Agent by /command name
  */
 async function findAiAgentByCommand(command, spaceId = null) {
-  const aiAgentRows = spaceId
-    ? await dbAll(
-        isPostgres()
-          ? `SELECT tr.id as row_id, tr.data FROM table_rows tr
-             JOIN universal_tables ut ON tr.table_id = ut.id
-             JOIN projects p ON ut.project_id = p.id
-             WHERE ut.name = 'AI Agents' AND p.space_id = $1`
-          : `SELECT tr.id as row_id, tr.data FROM table_rows tr
-             JOIN universal_tables ut ON tr.table_id = ut.id
-             JOIN projects p ON ut.project_id = p.id
-             WHERE ut.name = 'AI Agents' AND p.space_id = ?`,
-        [spaceId]
-      )
-    : await dbAll(
-        isPostgres()
-          ? `SELECT tr.id as row_id, tr.data FROM table_rows tr
-             JOIN universal_tables ut ON tr.table_id = ut.id
-             WHERE ut.name = 'AI Agents'`
-          : `SELECT tr.id as row_id, tr.data FROM table_rows tr
-             JOIN universal_tables ut ON tr.table_id = ut.id
-             WHERE ut.name = 'AI Agents'`
-      );
-
-  for (const row of aiAgentRows) {
-    const agentData = safeJsonParse(row.data, {});
-    if (!agentData.name || agentData.status === 'inactive') continue;
-    const nameSlug = agentData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    // Bug 1552/228714: the row's own `slug` (e.g. developer-ralph, marketer)
-    // is what people type after `/`; the name-derived slug stays as fallback.
-    const explicitSlug = typeof agentData.slug === 'string' ? agentData.slug.trim().toLowerCase() : null;
-    if (nameSlug === command || explicitSlug === command) {
-      apiLogger.info({ command, foundAgent: agentData.name, rowId: row.row_id }, 'Found AI Agent (exact match)');
-      return {
-        id: null,
-        name: agentData.name,
-        email: null,
-        managed_by_agent_row_id: row.row_id,
-        _isAiAgentRow: true,
-        _agentConfig: { ...agentData, row_id: row.row_id }
-      };
-    }
+  if (!spaceId || !command) return null;
+  const rows = await dbAll(
+    `SELECT tr.id AS row_id, tr.data FROM table_rows tr
+       JOIN universal_tables ut ON tr.table_id = ut.id
+       JOIN projects p ON ut.project_id = p.id
+      WHERE p.space_id = $1 AND (ut.table_type = 'ai_agents' OR ut.name = 'AI Agents')`,
+    [spaceId]
+  );
+  const exact = [], aliases = [];
+  for (const row of rows) {
+    const data = safeJsonParse(row.data, {});
+    if (!data.name || data.status === 'inactive') continue;
+    const slug = data.agent_slug || data.slug;
+    if (typeof slug === 'string' && slug.trim().toLowerCase() === command) exact.push(row);
+    else if (data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') === command) aliases.push(row);
   }
-
-  apiLogger.debug({ command }, 'ADR-083: No exact match for agent command');
-  return null;
+  const matches = exact.length ? exact : aliases;
+  if (matches.length !== 1) return null;
+  const { row_id, data } = matches[0];
+  const config = safeJsonParse(data, {});
+  return {
+    id: null, name: config.name, managed_by_agent_row_id: row_id,
+    _isAiAgentRow: true, _agentConfig: { ...config, row_id },
+  };
 }
 
 /**

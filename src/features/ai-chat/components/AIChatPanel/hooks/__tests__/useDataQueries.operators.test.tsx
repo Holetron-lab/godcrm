@@ -2,11 +2,15 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ProvidersWrapper } from '@/tests/renderWithProviders';
 import { apiClient } from '@/shared/utils/apiClient';
+import { filesApi } from '@/features/files/api/filesApi';
 import { useDataQueries } from '../useDataQueries';
 
 vi.mock('@/features/spaces/store/spacesStore', () => ({ useCurrentSpace: () => ({ id: 35 }) }));
-vi.mock('@/features/tables/hooks/useAllTables', () => ({ useAllTables: () => ({ data: [] }) }));
+vi.mock('@/features/tables/hooks/useAllTables', () => ({ useAllTables: () => ({
+  data: { projects: [{ id: 101, spaceId: 37, tables: [{ id: '1538' }] }] },
+}) }));
 vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { get: vi.fn() } }));
+vi.mock('@/features/files/api/filesApi', () => ({ filesApi: { list: vi.fn() } }));
 const params: Parameters<typeof useDataQueries>[0] = {
   activePanel: 'ai-agents', effectiveSpaceId: 11, showAllContacts: false,
   tasksSource: undefined, tasksSearch: '', filesSource: undefined, showFilePicker: false,
@@ -33,6 +37,22 @@ beforeEach(() => {
   });
 });
 
+it('lists chat files only in the persisted conversation space, ignoring a stale source', async () => {
+  const file = { id: 'file_1', name: 'file_1.png', originalName: 'screen.png', mimeType: 'image/png', size: 12, url: '/uploads/spaces/12/file_1.png' };
+  vi.mocked(filesApi.list).mockResolvedValue({ files: [file], pagination: { page: 1, limit: 100, total: 1, pages: 1 } });
+  const { result, rerender } = renderHook(({ filesSpaceId }: { filesSpaceId: number | null }) => useDataQueries({
+    ...params, filesSpaceId, showFilePicker: true, filesSource: { tableId: 1538, projectId: 101, tableName: 'Files' },
+  }), { initialProps: { filesSpaceId: null } as { filesSpaceId: number | null }, wrapper: ProvidersWrapper });
+  expect(filesApi.list).not.toHaveBeenCalled();
+  rerender({ filesSpaceId: 12 });
+  await waitFor(() => expect(result.current.projectFiles).toEqual([file]));
+  expect(filesApi.list).toHaveBeenCalledExactlyOnceWith({ spaceId: 12, limit: 100 });
+  rerender({ filesSpaceId: 37 });
+  await waitFor(() => expect(filesApi.list).toHaveBeenLastCalledWith({ spaceId: 37, tableId: 1538, limit: 100 }));
+  rerender({ filesSpaceId: null });
+  expect(result.current.projectFiles).toEqual([]);
+});
+
 it('loads table operators for the chat space instead of the page space', async () => {
   const { result } = renderHook(() => useDataQueries(params), { wrapper: ProvidersWrapper });
   await waitFor(() => expect(result.current.operators).toEqual([kimi]));
@@ -54,4 +74,13 @@ it('waits for a chat space instead of loading a global fallback catalog', async 
   renderHook(() => useDataQueries({ ...params, effectiveSpaceId: undefined, contextSpaceId: undefined }), { wrapper: ProvidersWrapper });
   await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('/chat/unread'));
   expect(vi.mocked(apiClient.get).mock.calls.some(([url]) => url.startsWith('/ai/providers'))).toBe(false);
+});
+
+it('uses the chat project even when empty, without falling back to the space registry', async () => {
+  vi.mocked(filesApi.list).mockClear().mockResolvedValue({ files: [], pagination: { page: 1, limit: 100, total: 0, pages: 0 } });
+  renderHook(() => useDataQueries({
+    ...params, filesSpaceId: 37, filesProjectId: 102, showFilePicker: true,
+    filesSource: { tableId: 1538, projectId: 101, tableName: 'Files' },
+  }), { wrapper: ProvidersWrapper });
+  await waitFor(() => expect(filesApi.list).toHaveBeenCalledExactlyOnceWith({ spaceId: 37, projectId: 102, limit: 100 }));
 });

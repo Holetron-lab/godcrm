@@ -17,6 +17,7 @@ export interface MentionUser {
   name: string;
   /** Global invocation identity granted by an agent passport. */
   handle?: string | null;
+  command?: string;
   email?: string;
   avatar?: string;
   icon?: string;
@@ -43,6 +44,7 @@ export interface MentionInputProps {
   className?: string;
   inputClassName?: string;
   maxRows?: number;
+  height?: number;
 }
 
 export const MentionInput = forwardRef<HTMLTextAreaElement, MentionInputProps>(function MentionInput({
@@ -57,6 +59,7 @@ export const MentionInput = forwardRef<HTMLTextAreaElement, MentionInputProps>(f
   disabled = false,
   className,
   inputClassName,
+  height,
   maxRows = 3
 }: MentionInputProps, externalRef) {
   const { t } = useLanguage();
@@ -99,6 +102,7 @@ export const MentionInput = forwardRef<HTMLTextAreaElement, MentionInputProps>(f
     const query = mentionQuery.toLowerCase();
     return (
       user.name.toLowerCase().includes(query) ||
+      user.command?.toLowerCase().includes(query) ||
       user.handle?.toLowerCase().includes(query) ||
       user.email?.toLowerCase().includes(query)
     );
@@ -113,13 +117,29 @@ export const MentionInput = forwardRef<HTMLTextAreaElement, MentionInputProps>(f
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
-    input.style.height = 'auto';
-    const lineHeight = 24;
-    const maxHeight = lineHeight * maxRows;
-    const newHeight = Math.min(input.scrollHeight, maxHeight);
-    input.style.height = `${newHeight}px`;
-    input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden';
-  }, [value, maxRows]);
+    if (height !== undefined) {
+      input.style.height = `${height}px`;
+      input.style.overflowY = 'auto';
+      return;
+    }
+    const fitContent = () => {
+      input.style.height = 'auto';
+      const maxHeight = 24 * maxRows;
+      input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
+      input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden';
+    };
+    fitContent();
+    // Keep content-driven sizing in environments without element resize observation.
+    if (typeof ResizeObserver === 'undefined') return;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      fitContent();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [value, maxRows, height]);
 
   // Handle input change
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
@@ -179,10 +199,8 @@ export const MentionInput = forwardRef<HTMLTextAreaElement, MentionInputProps>(f
     const beforeMention = value.substring(0, mentionStartPos);
     const afterMention = value.substring(mentionStartPos + 1 + mentionQuery.length);
 
-    // Create slug from name
-    const nameSlug = currentTrigger === '@' && user.handle
-      ? user.handle.toLowerCase()
-      : user.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const identity = currentTrigger === '@' ? user.handle : user.command;
+    const nameSlug = identity?.toLowerCase() || user.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     // ADR-116: Wrap in structured invocation token <<@slug>> or <</slug>>
     // This ensures only intentional invocations trigger agent delegation.
     const token = `<<${currentTrigger}${nameSlug}>>`;

@@ -407,6 +407,7 @@ export function ChatEmbeddedWidget({ widgetEmbed }: ChatEmbeddedWidgetProps) {
                 />
               ) : view === 'table' ? (
                 <TableViewWidget
+                  embedded
                   widget={enrichedWidget}
                   data={filteredRows}
                   columnsInfo={columnsInfo}

@@ -25,7 +25,7 @@ import {
 import { cn } from '@/shared/utils/cn';
 import { DropdownMenu } from '@/shared/components/ui';
 import type { DropdownMenuItem } from '@/shared/components/ui/DropdownMenu';
-import { useVoiceInput } from '@/features/ai-chat/hooks/useVoiceInput';
+import { useVoiceMessage } from '@/features/ai-chat/hooks/useVoiceMessage';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 
 const QUILL_FORMATS = ['bold', 'italic', 'strike', 'code', 'link', 'list', 'blockquote'];
@@ -39,6 +39,8 @@ const maxHeight = () => (typeof window !== 'undefined' ? window.innerHeight * 0.
 const COLLAPSE_BELOW = MIN_HEIGHT / 2;
 
 export interface MailComposerProps {
+  spaceId?: number;
+  voiceScope?: string;
   /** HTML body. Controlled — Quill emits `<p><br></p>` when visually empty. */
   value: string;
   onChange: (html: string) => void;
@@ -105,7 +107,7 @@ function fileIcon(type: string) {
 }
 
 export function MailComposer({
-  value, onChange, onSend, onSchedule, onSaveDraft, onSaveTemplate,
+  spaceId, voiceScope, value, onChange, onSend, onSchedule, onSaveDraft, onSaveTemplate,
   sendLabel, sendIcon, menuItems,
   sending = false, disabled = false,
   placeholder, attachments, onAttachmentsChange,
@@ -125,7 +127,6 @@ export function MailComposer({
 
   const files = useMemo(() => attachments ?? [], [attachments]);
   const isEmpty = isHtmlEmpty(value) && files.length === 0;
-  const canSend = !disabled && !sending && !isEmpty;
 
   // Secondary actions in the caret menu. Save-as-template/draft don't need a live
   // mailbox (they persist the composition, not transmit it), so they gate on
@@ -136,7 +137,6 @@ export function MailComposer({
   if (onSaveTemplate) derivedMenuItems.push({ label: t('mail.composer.saveTemplate'), value: 'template', icon: <BookmarkPlus className="h-4 w-4" />, onSelect: onSaveTemplate });
   const sendMenuItems = menuItems ?? derivedMenuItems;
   const hasSendMenu = sendMenuItems.length > 0;
-  const canUseMenu = !sending && !isEmpty;
 
   /* ── Formatting: toggle inline marks / list / link on the current selection ── */
   const toggleFmt = useCallback((fmt: InlineFmt) => {
@@ -163,17 +163,25 @@ export function MailComposer({
     if (url) editor.format('link', url.trim());
   }, [t]);
 
-  /* ── Voice → insert transcript at the cursor (webSpeech: free, no backend) ── */
-  const voice = useVoiceInput({
+  /* Use the chat transcription engine, scoped to this draft. */
+  const voice = useVoiceMessage({
+    scopeKey: voiceScope ?? `mail:${spaceId}`,
+    resolveSpaceId: async () => {
+      if (spaceId == null) throw new Error(t('mail.page.noSpace'));
+      return spaceId;
+    },
     onResult: (text) => {
       const editor = quillRef.current?.getEditor();
       if (!editor) return;
       const range = editor.getSelection(true);
       const index = range ? range.index : editor.getLength();
-      editor.insertText(index, text);
-      editor.setSelection(index + text.length, 0);
+      editor.insertText(index, `${text} `);
+      editor.setSelection(index + text.length + 1, 0);
     },
   });
+
+  const canUseMenu = !sending && !isEmpty && !voice.isRecording && !voice.isProcessing;
+  const canSend = !disabled && canUseMenu;
 
   /* ── Vertical resize: drag the top handle up to grow the editor. A collapsible
         composer treats the bar as height 0: dragging up past COLLAPSE_BELOW opens
@@ -278,16 +286,18 @@ export function MailComposer({
         </div>
       ) : (
         <button
-          type="button" onClick={voice.startRecording}
+          type="button" onClick={voice.startRecording} disabled={disabled || sending || voice.isProcessing || spaceId == null}
           title={voice.error || t('mail.composer.voice')} aria-label={t('mail.composer.voice')}
           className={cn(
             'rounded-lg p-1.5 transition-colors',
             voice.error ? 'text-red-400 hover:bg-red-500/10' : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
           )}
         >
-          <Mic className="h-4 w-4" />
+          {voice.isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}
         </button>
       )}
+
+      {voice.error && <span role="alert" className="text-xs text-red-400">{voice.error}</span>}
 
       {/* Send is a split button when secondary actions exist: the primary half
           sends; the caret half opens schedule / draft / save-as-template. */}

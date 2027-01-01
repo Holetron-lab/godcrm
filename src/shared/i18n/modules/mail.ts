@@ -123,6 +123,9 @@ export const mail = {
     },
     display: {
       pickMessage: 'Select a message to read',
+      quoteSelection: 'Quote selection',
+      quoteToChat: 'Quote to chat',
+      quoteInReply: 'Quote in reply',
       attachments: { one: '{count} attachment', few: '{count} attachments', many: '{count} attachments' },
     },
     attachments: {
@@ -493,6 +496,9 @@ export const mail = {
     },
     display: {
       pickMessage: 'Выберите письмо для чтения',
+      quoteSelection: 'Цитирование',
+      quoteToChat: 'Цитата в чат',
+      quoteInReply: 'Цитата в ответ',
       attachments: { one: '{count} вложение', few: '{count} вложения', many: '{count} вложений' },
     },
     attachments: {
@@ -741,5 +747,35 @@ export const mail = {
       noSender: 'Без отправителя',
       hasAttachments: 'есть вложения',
     },
+  },
+  fr: {
+    page: {
+      connectTitle: 'Connecter une boîte mail',
+      connectDescription: 'Associez un compte IMAP/SMTP ou un fournisseur OAuth à cet espace.',
+      noSpace: 'Impossible de déterminer l’espace. Ouvrez la messagerie depuis le tableau de bord de l’espace et réessayez.',
+    },
+    list: { attachToChat: 'Joindre au message de chat' },
+    chip: { hasAttachments: 'Contient des pièces jointes' },
+    display: { quoteSelection: 'Citer la sélection', quoteToChat: 'Citer dans le chat', quoteInReply: 'Citer dans la réponse' },
+  },
+  de: {
+    page: {
+      connectTitle: 'Postfach verbinden',
+      connectDescription: 'Verknüpfen Sie ein IMAP/SMTP-Konto oder einen OAuth-Anbieter mit diesem Bereich.',
+      noSpace: 'Der Bereich konnte nicht ermittelt werden. Öffnen Sie die E-Mails über das Dashboard des Bereichs und versuchen Sie es erneut.',
+    },
+    list: { attachToChat: 'An Chatnachricht anhängen' },
+    chip: { hasAttachments: 'Enthält Anhänge' },
+    display: { quoteSelection: 'Auswahl zitieren', quoteToChat: 'Im Chat zitieren', quoteInReply: 'In der Antwort zitieren' },
+  },
+  zh: {
+    page: {
+      connectTitle: '连接邮箱',
+      connectDescription: '将 IMAP/SMTP 账户或 OAuth 服务关联到此空间。',
+      noSpace: '无法确定所属空间。请从空间仪表板打开邮件，然后重试。',
+    },
+    list: { attachToChat: '附加到聊天消息' },
+    chip: { hasAttachments: '包含附件' },
+    display: { quoteSelection: '引用选中文本', quoteToChat: '引用到聊天', quoteInReply: '在回复中引用' },
   },
 };

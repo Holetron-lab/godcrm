@@ -13,6 +13,7 @@ function Fixture() {
   const [inputValue, setInputValue] = useState('');
   const [attachments, setAttachments] = useState<File[]>([]);
   const voice = useVoiceMessage({
+    draft: { value: inputValue, setValue: setInputValue },
     scopeKey: 'fixture', resolveSpaceId: async () => 11,
     onResult: text => setInputValue(previous => previous + (previous && !/\s$/.test(previous) ? ' ' : '') + text),
     onRecorded: file => setAttachments(previous => [...previous, file]),

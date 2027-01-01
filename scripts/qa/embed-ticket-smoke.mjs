@@ -117,6 +117,10 @@ try {
   });
   await page.getByRole('button', { name: 'Open AI chat' }).click();
   await frame.waitForSelector('button[title="Level"]', { state: 'visible' });
+  const header = await frame.locator('header').boundingBox();
+  const toolbar = await frame.locator('[data-chat-header]').boundingBox();
+  assert.ok(header && toolbar);
+  assert.equal(toolbar.y, header.y + header.height, 'Embedded chat toolbar must start below the host header');
 
   assert.equal(ticketRequests, 1);
   assert.equal(refreshRequests, 0);

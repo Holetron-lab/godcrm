@@ -16,14 +16,14 @@ import { moveMessages, MoveValidationError, MoveAuthError } from '../../../servi
 import { spawnTicketFromCriterion, SpawnValidationError } from '../../../services/criterionTicketSpawnService.js';
 import { canAdminister } from '../../../services/EffectiveRoleService.js';
 import {
-  resolveMentionedUser, resolveAgentUser, findAiAgentByCommand,
+  resolveMentionedUser, findAiAgentByCommand,
   autoJoinAgentToConversation, resolveAgentInfoForMessages,
 } from './chatAgentHelpers.js';
 // ADR-0068 WP-B — comment-thread child lookup (single source of truth).
 import { getCommentThreadChildId } from '../../../services/chat/rowAttachment.js';
 import { executeAgentResponse } from './chatAgentExecution.js';
 import { resolveCommandContent } from '../../../services/chat/invocation-dispatcher.js';
-import { getAutoRespondAgents, shouldAutoRespondWithAI, getDefaultAgentForConversation } from './chatAgentAutoRespond.js';
+import { getAutoRespondAgents } from './chatAgentAutoRespond.js';
 // ADR-0057-A WP-B — UNION _inflight_runs ∪ agent_jobs for the presence array.
 // Adds reason/resume_at/paused_at; older agent_jobs-only fields stay populated.
 import { queryActiveInflight } from '../../../services/inflight/queryActive.js';
@@ -250,35 +250,27 @@ export default function registerMessageRoutes(router) {
           agentCommands.push(cmd);
         }
       }
-      // Cross-deduplicate: if same slug is both @mentioned and /commanded, only trigger once (via command)
-      const commandSlugs = new Set(agentCommands.map(c => c.slug));
-      const mentionsFiltered = agentMentions.filter(slug => !commandSlugs.has(slug));
-      const hasExplicitTriggers = agentCommands.length > 0 || mentionsFiltered.length > 0;
+      const hasExplicitTriggers = agentCommands.length > 0 || agentMentions.length > 0;
 
       apiLogger.info({ conversationId: id, messageId, content: content?.substring(0, 100), agentCommands, agentMentions, hasExplicitTriggers, agent_mode, thinking_enabled },
         'Ticket #41834: Single entry point — message saved, determining agents (@ and / separated)');
 
       const parsedAttachments = attachments ? (typeof attachments === 'string' ? JSON.parse(attachments) : attachments) : [];
       const attachmentBaseUrl = getAttachmentBaseUrl(req);
-      const agentOptions = { agent_mode: agent_mode || 'agent', thinking_enabled: !!thinking_enabled, attachments: parsedAttachments, attachmentBaseUrl };
+      const agentOptions = { trigger_message_id: messageId, agent_mode: agent_mode || 'agent', thinking_enabled: !!thinking_enabled, attachments: parsedAttachments, attachmentBaseUrl };
 
       const convForSpaceId = await dbGet(isPostgres() ? `SELECT space_id FROM conversations WHERE id = $1` : `SELECT space_id FROM conversations WHERE id = ?`, [id]);
       const _convSpaceId = convForSpaceId?.space_id || null;
 
-      if (hasExplicitTriggers) {
-        (async () => {
-          let anyAgentResolved = false;
-
+      (async () => {
+        if (hasExplicitTriggers) {
+          const commandedRows = new Set();
           for (const cmd of agentCommands) {
             const { slug, commandIndex } = cmd;
             apiLogger.info({ slug, commandIndex, trigger: '/' }, 'Ticket #41834: Resolving /command agent');
-            let agent = await resolveAgentUser(slug, _convSpaceId);
-            if (!agent) {
-              agent = await findAiAgentByCommand(slug, _convSpaceId);
-            }
+            const agent = await findAiAgentByCommand(slug, _convSpaceId);
             if (agent) {
-              anyAgentResolved = true;
-              if (agent.id) await autoJoinAgentToConversation(Number(id), agent.id, { source: 'command' });
+              commandedRows.add(agent.managed_by_agent_row_id);
 
               // Bug 1552/228714: main_instruction is a prefix, the task text stays.
               // One implementation for this path and the ADR-117 dispatcher.
@@ -290,16 +282,16 @@ export default function registerMessageRoutes(router) {
                 ...agentOptions, message_content: commandContent, invocation_type: 'command',
               }));
             } else {
-              apiLogger.warn({ slug }, 'Ticket #41834: Agent not found for /command — will fallback to auto-respond if no other agents resolve');
+              apiLogger.warn({ slug }, 'Ticket #41834: Agent not found for /command');
             }
           }
 
-          for (const slug of mentionsFiltered) {
+          for (const slug of agentMentions) {
             apiLogger.info({ slug, trigger: '@' }, 'Ticket #41834: Resolving @mention user');
-            const resolved = await resolveMentionedUser(slug);
+            const resolved = await resolveMentionedUser(slug, _convSpaceId);
             if (resolved) {
               const { user: mentionedUser, isAgent } = resolved;
-              anyAgentResolved = true;
+              if (isAgent && commandedRows.has(mentionedUser.managed_by_agent_row_id)) continue;
               if (mentionedUser.id) await autoJoinAgentToConversation(Number(id), mentionedUser.id, { source: 'mention' });
               if (isAgent) {
                 apiLogger.info({ conversationId: id, slug, userName: mentionedUser.name, userId: mentionedUser.id, isAgent: true }, 'Ticket #41834: @mentioned agent — triggering response');
@@ -308,61 +300,24 @@ export default function registerMessageRoutes(router) {
                 apiLogger.info({ conversationId: id, slug, userName: mentionedUser.name, userId: mentionedUser.id, isAgent: false }, 'Ticket #41834: @mentioned human user — added as participant');
               }
             } else {
-              const agent = await resolveAgentUser(slug, _convSpaceId);
-              if (agent) {
-                anyAgentResolved = true;
-                if (agent.id) await autoJoinAgentToConversation(Number(id), agent.id, { source: 'mention' });
-                apiLogger.info({ conversationId: id, slug, agentName: agent.name }, 'Ticket #41834: @mention fallback to agent resolution');
-                await conversationLock.withLock(Number(id), () => executeAgentResponse(Number(id), agent, userId, { ...agentOptions, message_content: content, invocation_type: 'mention' }));
-              } else {
-                apiLogger.warn({ slug }, 'Ticket #41834: User not found for @mention');
-                try {
-                  await dbRun(
-                    isPostgres() ? `INSERT INTO messages (conversation_id, sender_type, role, content, content_type, created_at, updated_at) VALUES ($1, 'system', 'system', $2, 'system', NOW(), NOW())`
-                    : `INSERT INTO messages (conversation_id, sender_type, role, content, content_type, created_at, updated_at) VALUES (?, 'system', 'system', ?, 'system', datetime('now'), datetime('now'))`,
-                    [Number(id), `User '@${slug}' not found. Check the username and try again.`]
-                  );
-                } catch (msgErr) { apiLogger.error({ err: msgErr }, 'Ticket #41834: Failed to save user-not-found message'); }
-              }
+              apiLogger.warn({ slug }, 'Ticket #41834: User not found for @mention');
+              try {
+                await dbRun(
+                  isPostgres() ? `INSERT INTO messages (conversation_id, sender_type, role, content, content_type, created_at, updated_at) VALUES ($1, 'system', 'system', $2, 'system', NOW(), NOW())`
+                  : `INSERT INTO messages (conversation_id, sender_type, role, content, content_type, created_at, updated_at) VALUES (?, 'system', 'system', ?, 'system', datetime('now'), datetime('now'))`,
+                  [Number(id), `User '@${slug}' not found. Check the username and try again.`]
+                );
+              } catch (msgErr) { apiLogger.error({ err: msgErr }, 'Ticket #41834: Failed to save user-not-found message'); }
             }
           }
+          return;
+        }
 
-          if (!anyAgentResolved) {
-            apiLogger.info({ conversationId: id, agentCommands, agentMentions }, 'Bug fix: No agents resolved from explicit triggers — falling back to auto-respond');
-            const autoRespondAgents = await getAutoRespondAgents(Number(id), userId, content);
-            if (autoRespondAgents.length > 0) {
-              for (const agent of autoRespondAgents) {
-                await conversationLock.withLock(Number(id), () => executeAgentResponse(Number(id), agent, userId, { ...agentOptions, message_content: content }));
-              }
-            } else {
-              const autoRespond = await shouldAutoRespondWithAI(Number(id), userId);
-              if (autoRespond) {
-                const defaultAgent = await getDefaultAgentForConversation(Number(id));
-                if (defaultAgent) await conversationLock.withLock(Number(id), () => executeAgentResponse(Number(id), defaultAgent, userId, { ...agentOptions, message_content: content }));
-              }
-            }
-          }
-        })().catch(err => { apiLogger.error({ err, conversationId: id }, 'Ticket #41834: Error processing mentions/commands'); });
-      } else {
-        (async () => {
-          const autoRespondAgents = await getAutoRespondAgents(Number(id), userId, content);
-          if (autoRespondAgents.length > 0) {
-            apiLogger.info({ conversationId: id, agentCount: autoRespondAgents.length, agentNames: autoRespondAgents.map(a => a.name) }, 'Ticket #41349: Auto-respond agents found via getAutoRespondAgents');
-            for (const agent of autoRespondAgents) {
-              await conversationLock.withLock(Number(id), () => executeAgentResponse(Number(id), agent, userId, { ...agentOptions, message_content: content }));
-            }
-          } else {
-            const autoRespond = await shouldAutoRespondWithAI(Number(id), userId);
-            if (autoRespond) {
-              const defaultAgent = await getDefaultAgentForConversation(Number(id));
-              if (defaultAgent) {
-                apiLogger.info({ conversationId: id, agentName: defaultAgent.name }, 'Ticket #41349: Solo mode — default agent auto-respond');
-                await conversationLock.withLock(Number(id), () => executeAgentResponse(Number(id), defaultAgent, userId, { ...agentOptions, message_content: content }));
-              } else { apiLogger.debug({ conversationId: id }, 'Ticket #41349: Solo mode but no default agent configured'); }
-            }
-          }
-        })().catch(err => { apiLogger.error({ err, conversationId: id }, 'Ticket #41349: Error in auto-respond check'); });
-      }
+        const autoRespondAgents = await getAutoRespondAgents(Number(id), userId);
+        for (const agent of autoRespondAgents) {
+          await conversationLock.withLock(Number(id), () => executeAgentResponse(Number(id), agent, userId, { ...agentOptions, message_content: content }));
+        }
+      })().catch(err => { apiLogger.error({ err, conversationId: id }, 'Error dispatching chat message to agents'); });
 
       const responseMessage = { ...message, mentions: safeJsonParse(message.mentions) || [], attachments: parseAttachments(message.attachments), metadata: typeof message.metadata === 'string' ? safeJsonParse(message.metadata, {}) : (message.metadata || {}) };
       await enrichReplies([responseMessage], id);

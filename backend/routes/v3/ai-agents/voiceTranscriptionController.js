@@ -6,6 +6,8 @@
  */
 
 import { Router } from 'express';
+import { z } from 'zod';
+import { tinyAsr } from '../../../services/tinyAsr.js';
 import { authenticate } from '../../../middleware/auth.js';
 import { dbGet, dbAll, dbRun, isPostgres } from '../../../database/connection.js';
 import { apiLogger } from '../../../utils/logger.js';
@@ -60,13 +62,22 @@ router.get('/operators', authenticate, async (req, res) => {
   }
 });
 
-/**
- * POST /transcribe
- */
+const dictation = z.object({
+  engine: z.enum(['tinyasr', 'tinyasr-final']),
+  language: z.literal('ru'),
+  space_id: z.number().int().positive(),
+  operator_id: z.number().int().positive().nullish(),
+  format: z.enum(['m4a', 'webm', 'ogg']),
+  audio: z.string().min(1).max(4 * 1024 * 1024).base64(),
+});
+
 router.post('/transcribe', authenticate, async (req, res) => {
   try {
-    const { audio, format = 'webm', operator_id, space_id, language } = req.body;
+    const { audio, format = 'webm', operator_id, space_id, language, engine } = req.body;
     if (!audio) return badRequest(res, 'Missing required field: audio');
+    if (engine !== undefined && !dictation.safeParse(req.body).success) {
+      return badRequest(res, 'Invalid dictation request');
+    }
 
     let operatorData = null;
     let apiKey = null;
@@ -92,6 +103,21 @@ router.post('/transcribe', authenticate, async (req, res) => {
           if (operatorRow) operatorData = safeParseJSON(operatorRow.data, {});
         }
       }
+    }
+
+    // Explicit user/Space operators take precedence over the server default.
+    if (engine && process.env.TINYASR_DIR && !operator_id && !operatorData) {
+      try {
+        const text = await tinyAsr(Buffer.from(audio, 'base64'), format);
+        return success(res, { data: { text, language, engine: 'tinyasr' } });
+      } catch {
+        // Decoder errors can contain audio bytes. Never log them or forward audio elsewhere.
+        apiLogger.warn({ context: 'TinyASR' }, 'Local transcription failed');
+        return error(res, 'TINYASR_ERROR', 'Local transcription unavailable', 503);
+      }
+    }
+    if (engine === 'tinyasr-final') {
+      return error(res, 'TINYASR_ERROR', 'Local transcription unavailable', 503);
     }
 
     if (!operatorData) {

@@ -37,10 +37,13 @@ import {
   SpaceConnector,
   ConnectorCheck,
   ConnectorAuthKind,
+  OAuthClient,
 } from '@/features/connectors/api/connectorsApi';
 import {
   BrandedProviderForm,
   CustomTypeForm,
+  OAuthClientFields,
+  YandexConfirmation,
 } from '@/features/connectors/components/ConnectorAddForms';
 
 const POLL_INTERVAL_MS = 2000;
@@ -305,7 +308,9 @@ function ConnectorRow({
 }) {
   const { t, language } = useLanguage();
   const queryClient = useQueryClient();
-  const [busy, setBusy] = useState<'refresh' | 'revoke' | 'toggle' | 'test' | 'discover' | 'save' | null>(null);
+  const [busy, setBusy] = useState<'reconnect' | 'refresh' | 'revoke' | 'toggle' | 'test' | 'discover' | 'save' | null>(null);
+  const [confirmation, setConfirmation] = useState<{ state: string; authorize_url: string } | null>(null);
+  const [client, setClient] = useState<OAuthClient | null>(null);
   const [check, setCheck] = useState<ConnectorCheck | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
 
@@ -336,6 +341,31 @@ function ConnectorRow({
       );
     } catch {
       setMcpError(t(`spaces.connectors.mcp.${action === 'toggle' ? 'updateFailed' : 'testFailed'}`));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleReconnect = async () => {
+    setBusy('reconnect');
+    try {
+      const login = await connectorsApi.reconnectOAuth(spaceId, connector.id, client);
+      if ('needs_client_credentials' in login) {
+        setClient({ client_id: '', client_secret: '' });
+        return;
+      }
+      setClient(null);
+      if (!['https:', 'http:'].includes(new URL(login.authorize_url).protocol)) {
+        return toast.error(t('spaces.connectors.reconnectFailed'));
+      }
+      if (connector.type_slug === 'yandex') {
+        setConfirmation(login);
+        window.open(login.authorize_url, '_blank', 'noopener,noreferrer');
+      } else {
+        window.open(login.authorize_url, '_self');
+      }
+    } catch (err) {
+      toast.error(extractErrorMessage(err) || t('spaces.connectors.reconnectFailed'));
     } finally {
       setBusy(null);
     }
@@ -496,6 +526,30 @@ function ConnectorRow({
           )}
         </div>
       </div>
+      {connector.kind === 'oauth2' && !isRevoked && (
+        confirmation ? (
+          <YandexConfirmation oauthState={confirmation.state} authorizeUrl={confirmation.authorize_url}
+            onCollapse={() => setConfirmation(null)} />
+        ) : (
+          <div className="mt-3 space-y-2">
+            {client && <>
+              <p role="status" className="text-sm text-[var(--text-primary)]">{t('spaces.connectors.clientRequired')}</p>
+              <OAuthClientFields slug={connector.type_slug} clientEnv={catalogueType?.client_env}
+                value={client} onChange={setClient} />
+            </>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="secondary" loading={busy === 'reconnect'}
+                disabled={busy !== null || (client !== null && (!client.client_id.trim() || !client.client_secret.trim()))}
+                onClick={handleReconnect}>
+                {t('spaces.connectors.reconnect')}
+              </Button>
+              {client && <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => setClient(null)}>
+                {t('spaces.connectors.cancelLogin')}
+              </Button>}
+            </div>
+          </div>
+        )
+      )}
       {(isMcp || isMidjourney) && (
         <div className="mt-3 space-y-3">
           {isMidjourney ? <p className="text-xs text-[var(--text-secondary)]">{t('spaces.connectors.midjourney.hint')}</p>
@@ -542,7 +596,7 @@ function StatusPill({ status }: { status: ConnectorStatus }) {
     },
     active: { label: t('spaces.connectors.status.active'), cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
     disabled: { label: t('spaces.connectors.status.disabled'), cls: 'bg-[var(--bg-tertiary)] text-[var(--text-secondary)]' },
-    expired: { label: t('spaces.connectors.status.expired'), cls: 'bg-orange-500/10 text-orange-600 dark:text-orange-400' },
+    expired: { label: t('spaces.connectors.status.expired'), cls: 'bg-orange-500/10 text-orange-800 dark:text-orange-400' },
     revoked: { label: t('spaces.connectors.status.revoked'), cls: 'bg-red-500/10 text-red-700 dark:text-red-400' },
     error: { label: t('spaces.connectors.status.error'), cls: 'bg-red-500/10 text-red-500' },
   };

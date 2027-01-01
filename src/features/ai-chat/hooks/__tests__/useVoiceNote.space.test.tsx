@@ -47,7 +47,7 @@ it('preserves cancelled voice bytes and resumes only on explicit retry', async (
   await waitFor(() => expect(result.current.binding.dialogOpen).toBe(true));
   await act(() => result.current.binding.save(11));
   await act(() => retry);
-  expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 11 });
+  expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 11, conversationId: 44 });
   expect(apiClient.post).toHaveBeenCalledOnce();
   expect(capture.start).toHaveBeenCalledOnce();
 });
@@ -74,5 +74,5 @@ it('resolves a changed Space for a new upload attempt after upload failure', asy
   await waitFor(() => expect(result.current.voice.sendError).toBeTruthy());
   space = 12;
   await act(() => result.current.voice.retry());
-  expect(filesApi.upload).toHaveBeenLastCalledWith([file], { spaceId: 12 });
+  expect(filesApi.upload).toHaveBeenLastCalledWith([file], { spaceId: 12, conversationId: 44 });
 });

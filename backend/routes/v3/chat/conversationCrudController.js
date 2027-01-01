@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from './chatShared.js';
 import { parseAttachments } from './parseAttachments.js';
+import { conversationProjectId } from '../../../services/chat/conversation-project.js';
 import { canReadConversation } from '../../../services/chat/conversation-read-access.js';
 import {
   resolveAgentUser, validateSubAgentRowIds, enrichSubAgents,
@@ -74,6 +75,7 @@ async function _createConversationCore({ userId, body }) {
     );
     resolvedSpaceId = boundTable?.space_id ?? resolvedSpaceId;
   }
+  if (settings?.file_project_id !== undefined) return { badRequest: 'Use the conversation project endpoint' };
   const settingsJson = settings ? JSON.stringify(settings) : '{}';
 
   let subAgentsJson = '[]';
@@ -647,7 +649,7 @@ export default function registerConversationCrudRoutes(router) {
       // ADR-0068 WP-B — resolved child id (or null) for the comment-thread chip.
       const comment_thread_child_id = await getCommentThreadChildId(id);
 
-      return success(res, { ...conversation, comment_thread_child_id, messages: resolvedMessages, hasMore, nextCursor, sub_agents: enrichedSubAgents, participants });
+      return success(res, { ...conversation, file_project_id: await conversationProjectId(conversation), comment_thread_child_id, messages: resolvedMessages, hasMore, nextCursor, sub_agents: enrichedSubAgents, participants });
     } catch (err) {
       apiLogger.error('Error getting conversation:', err);
       return error(res, 'GET_CONVERSATION_ERROR', err.message, 500);

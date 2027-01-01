@@ -26,6 +26,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { z } from 'zod';
 import { resolveUploadScope } from '../../services/file-upload-scope.js';
 import { dbAll, dbGet, dbRun } from '../../database/connection.js';
 import { fileLogger } from '../../utils/logger.js';
@@ -278,6 +279,7 @@ router.post('/files/upload', upload.array('files', 10), async (req, res) => {
  *       200:
  *         description: List of files
  */
+const sourceId = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().safe());
 router.get('/files', async (req, res) => {
   try {
     const { spaceId, projectId, tableId, rowId, page = 1, limit = 50 } = req.query;
@@ -285,9 +287,26 @@ router.get('/files', async (req, res) => {
     const userId = req.user?.id;
     const userRole = req.user?.role;
     
-    // SEC-1: Verify user has access to space
-    if (spaceId) {
-      const access = await checkSpaceAccess(spaceId, userId, userRole);
+    // Chat uploads belong to the space. Only the system Files source and its
+    // project include these unbound files alongside their own direct uploads.
+    let registrySpace;
+    if ((tableId || projectId) && !rowId && !req.user?.projectId) {
+      const source = sourceId.safeParse(tableId || projectId);
+      if (!source.success) return badRequest(res, 'Invalid file source');
+      const registry = await dbGet(`
+        SELECT p.space_id, p.id AS project_id FROM universal_tables t
+        JOIN projects p ON p.id = t.project_id
+        WHERE t.is_system = 1 AND t.sync_target = 'files'
+          AND ${tableId ? 't.id' : 'p.id'} = ?
+      `, [source.data]);
+      if (registry?.space_id && (!projectId || String(registry.project_id) === projectId)) {
+        if (spaceId && String(registry.space_id) !== spaceId) return badRequest(res, 'File source belongs to another space');
+        registrySpace = registry.space_id;
+      }
+    }
+
+    if (spaceId || registrySpace) {
+      const access = await checkSpaceAccess(spaceId || registrySpace, userId, userRole);
       if (!access.allowed) {
         return error(res, 'ACCESS_DENIED', access.error, access.status);
       }
@@ -311,6 +330,10 @@ router.get('/files', async (req, res) => {
     if (rowId) {
       whereClause += ' AND row_id = ?';
       params.push(rowId);
+    }
+    if (registrySpace) {
+      whereClause = `space_id = ? AND ((${whereClause}) OR (project_id IS NULL AND table_id IS NULL AND row_id IS NULL AND column_id IS NULL))`;
+      params.unshift(registrySpace);
     }
     
     const files = await dbAll(`

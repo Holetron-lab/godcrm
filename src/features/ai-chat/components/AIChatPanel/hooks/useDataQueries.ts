@@ -20,12 +20,14 @@ interface MentionDirectoryUser {
   avatar_url?: string;
   avatar?: string;
   color?: string | null;
+  user_type?: string;
   handle?: string | null;
   managed_by_agent_table_id?: number;
   managed_by_agent_row_id?: number;
   agent_icon?: string;
   description?: string;
-  agent_data?: { icon?: string; color?: string; description?: string };
+  agent_config?: { passport?: { status?: string } };
+  agent_data?: { status?: string; icon?: string; color?: string; description?: string };
 }
 
 interface UseDataQueriesParams {
@@ -36,11 +38,14 @@ interface UseDataQueriesParams {
   tasksSource: TasksSourceConfig | undefined;
   tasksSearch: string;
   filesSource: FilesSourceConfig | undefined;
+  filesSpaceId?: number | null;
+  filesProjectId?: number | null;
   showFilePicker: boolean;
   chatOperatorId: number | null;
   currentAgentOperatorId: number | undefined;
   currentAgentProviderId: number | undefined;
   contextSpaceId: number | undefined;
+  invocationSpaceId?: number | null;
   // Inbox filters
   inboxSearch: string;
   inboxAgentFilter: string;
@@ -66,12 +71,12 @@ export function useDataQueries(params: UseDataQueriesParams) {
     showAllContacts,
     tasksSource,
     tasksSearch,
-    filesSource,
+    filesSource, filesSpaceId, filesProjectId,
     showFilePicker,
     chatOperatorId,
     currentAgentOperatorId,
     currentAgentProviderId,
-    contextSpaceId,
+    invocationSpaceId = effectiveSpaceId,
     inboxSearch,
     inboxAgentFilter,
     inboxDateFrom,
@@ -278,25 +283,29 @@ export function useDataQueries(params: UseDataQueriesParams) {
     staleTime: 5 * 60_000
   });
 
-  // Fetch project files for file picker
+  // A saved source can belong to a different space than the open conversation.
+  const pickerSource = !filesProjectId && filesSource && filesSpaceId && allTablesDataMain?.projects?.some(project =>
+    project.spaceId === filesSpaceId && (!filesSource.projectId || project.id === filesSource.projectId)
+    && project.tables.some(table => Number(table.id) === filesSource.tableId)
+  ) ? filesSource : undefined;
   const { data: projectFiles = [], isLoading: isLoadingFiles } = useQuery({
-    queryKey: ['project-files', filesSource?.tableId, filesSource?.projectId, effectiveSpaceId],
+    queryKey: ['project-files', filesSpaceId, pickerSource?.tableId, pickerSource?.projectId, filesProjectId],
     queryFn: async () => {
-      if (filesSource?.tableId) {
-        const response = await filesApi.list({ tableId: filesSource.tableId, limit: 100 });
-        if (response.files?.length) return response.files;
+      if (!filesSpaceId) return [];
+      const scope = { spaceId: filesSpaceId, limit: 100 };
+      if (filesProjectId) return (await filesApi.list({ ...scope, projectId: filesProjectId })).files;
+      if (pickerSource) {
+        const response = await filesApi.list({ ...scope, tableId: pickerSource.tableId });
+        if (response.files.length) return response.files;
+        if (pickerSource.projectId) {
+          const project = await filesApi.list({ ...scope, projectId: pickerSource.projectId });
+          if (project.files.length) return project.files;
+        }
       }
-      if (filesSource?.projectId) {
-        const response = await filesApi.list({ projectId: filesSource.projectId, limit: 100 });
-        if (response.files?.length) return response.files;
-      }
-      if (effectiveSpaceId) {
-        const response = await filesApi.list({ spaceId: effectiveSpaceId, limit: 100 });
-        return response.files || [];
-      }
-      return [];
+      return (await filesApi.list(scope)).files;
     },
-    enabled: showFilePicker && (!!filesSource?.tableId || !!filesSource?.projectId || !!effectiveSpaceId)
+    enabled: showFilePicker && !!filesSpaceId,
+    staleTime: 0,
   });
 
   // Fetch AI operators (providers)
@@ -325,56 +334,7 @@ export function useDataQueries(params: UseDataQueriesParams) {
     enabled: (activePanel === 'settings' || activePanel === 'ai-agents') && !!(chatOperatorId || currentAgentOperatorId) && !!effectiveSpaceId
   });
 
-  // Fetch users for @mentions
-  const { data: localMentionUsers } = useQuery({
-    queryKey: ['users-for-mentions', effectiveSpaceId],
-    queryFn: async () => {
-      if (!effectiveSpaceId) return [];
-      const response = await apiClient.get<{ success: boolean; data: { users: MentionDirectoryUser[] } }>(`/access/space/${effectiveSpaceId}/available-users`);
-      return response.success && response.data?.users ? response.data.users : [];
-    },
-    enabled: panelVisible && !!effectiveSpaceId,
-    staleTime: 60000
-  });
-
-  const { data: passportUsers } = useQuery({
-    queryKey: ['agent-roster', 'agent-users'],
-    queryFn: async () => {
-      const response = await apiClient.get<{ success: boolean; data: MentionDirectoryUser[] }>('/users/agents');
-      if (!response.success || !Array.isArray(response.data)) throw new Error(t('aiChat.ui.passportLoadFailed'));
-      return response.data;
-    },
-    enabled: panelVisible && !!effectiveSpaceId,
-    staleTime: 60000,
-  });
-  const usersForMentions = useMemo(() => {
-    const users = new Map((localMentionUsers ?? []).map(user => [user.id, user]));
-    // Passports enrich identities; only space membership makes a user selectable.
-    for (const user of passportUsers ?? []) {
-      if (!user.handle || !users.has(user.id)) continue;
-      users.set(user.id, {
-        ...users.get(user.id), ...user,
-        avatar_url: user.avatar_url || user.avatar,
-        agent_icon: user.agent_data?.icon,
-        color: user.agent_data?.color || user.color,
-        description: user.agent_data?.description,
-      });
-    }
-    return [...users.values()];
-  }, [localMentionUsers, passportUsers]);
-
-  // Fetch AI Agents for /commands
-  const { data: aiAgentsData } = useQuery({
-    queryKey: ['ai-agents-for-slash', contextSpaceId],
-    queryFn: async () => {
-      const response = await apiClient.get<{ success: boolean; data: { agents: Array<{ id: number; name: string; icon?: string; description?: string; status?: string }> } }>(
-        `/ai/agents/${contextSpaceId}`
-      );
-      return response;
-    },
-    enabled: panelVisible && !!contextSpaceId,
-    staleTime: 60000
-  });
+  const { usersForMentions, aiAgentsData } = useInvocationDirectory(invocationSpaceId, panelVisible);
 
   return {
     // User data
@@ -402,6 +362,7 @@ export function useDataQueries(params: UseDataQueriesParams) {
     taskStatusDict,
     tasksTableColumns,
     // Files
+    pickerSource,
     projectFiles,
     isLoadingFiles,
     // AI settings
@@ -413,4 +374,60 @@ export function useDataQueries(params: UseDataQueriesParams) {
     // Tables data
     allTablesDataMain,
   };
+}
+
+export function useInvocationDirectory(effectiveSpaceId: number | null | undefined, panelVisible: boolean) {
+  const { t } = useLanguage();
+  // Fetch users for @mentions
+  const { data: localMentionUsers } = useQuery({
+    queryKey: ['users-for-mentions', effectiveSpaceId],
+    queryFn: async () => {
+      if (!effectiveSpaceId) return [];
+      const response = await apiClient.get<{ success: boolean; data: { users: MentionDirectoryUser[] } }>(`/access/space/${effectiveSpaceId}/available-users`);
+      return response.success && response.data?.users ? response.data.users : [];
+    },
+    enabled: panelVisible && !!effectiveSpaceId,
+    staleTime: 60000
+  });
+
+  const { data: passportUsers } = useQuery({
+    queryKey: ['agent-roster', 'agent-users'],
+    queryFn: async () => {
+      const response = await apiClient.get<{ success: boolean; data: MentionDirectoryUser[] }>('/users/agents');
+      if (!response.success || !Array.isArray(response.data)) throw new Error(t('aiChat.ui.passportLoadFailed'));
+      return response.data;
+    },
+    enabled: panelVisible && !!effectiveSpaceId,
+    staleTime: 60000,
+  });
+  const usersForMentions = useMemo(() => {
+    const passports = new Map(passportUsers?.map(user => [user.id, user]));
+    return (localMentionUsers ?? []).flatMap(member => {
+      if (!member.managed_by_agent_table_id && !member.managed_by_agent_row_id &&
+          member.user_type !== 'agent' && member.user_type !== 'bot') return [member];
+      const user = passports.get(member.id);
+      if (!user?.handle || user.agent_config?.passport?.status === 'revoked' || !user.agent_data || user.agent_data.status === 'inactive' ||
+          !user.managed_by_agent_row_id || !user.managed_by_agent_table_id) return [];
+      return [{
+        ...member, ...user, avatar_url: user.avatar_url || user.avatar,
+        agent_icon: user.agent_data.icon, color: user.agent_data.color || user.color,
+        description: user.agent_data.description,
+      }];
+    });
+  }, [localMentionUsers, passportUsers]);
+
+  // Fetch AI Agents for /commands
+  const { data: aiAgentsData } = useQuery({
+    queryKey: ['ai-agents-for-slash', effectiveSpaceId],
+    queryFn: async () => {
+      const response = await apiClient.get<{ success: boolean; data: { agents: Array<{ id: number; name: string; agent_slug?: string; icon?: string; description?: string; status?: string }> } }>(
+        `/ai/agents/${effectiveSpaceId}`
+      );
+      return response;
+    },
+    enabled: panelVisible && !!effectiveSpaceId,
+    staleTime: 60000
+  });
+
+  return { usersForMentions, aiAgentsData };
 }

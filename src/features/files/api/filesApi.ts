@@ -44,6 +44,7 @@ export interface StorageProvider {
 export type FileVisibility = 'private' | 'internal' | 'public';
 
 export interface UploadOptions {
+  conversationId?: number;
   spaceId?: number;
   projectId?: number;
   tableId?: number;
@@ -67,6 +68,7 @@ export const filesApi = {
       formData.append('files', file);
     });
     
+    if (options.conversationId) formData.append('conversationId', String(options.conversationId));
     if (options.spaceId) formData.append('spaceId', String(options.spaceId));
     if (options.projectId) formData.append('projectId', String(options.projectId));
     if (options.tableId) formData.append('tableId', String(options.tableId));

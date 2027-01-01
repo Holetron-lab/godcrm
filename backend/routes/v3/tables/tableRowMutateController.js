@@ -14,7 +14,7 @@ import { mergeRowData } from '../../../services/mergeRowData.js';
 import { normalizeTypedCells } from '../../../services/cellNormalizers.js';
 import { resolveSelectValues } from '../../../services/SelectValueResolver.js';
 import { coerceDataObject } from '../../../services/agent-tools/coerceDataInput.js';
-import { checkTableAccess, requireTableWriteAccess } from './helpers.js';
+import { accountRole, canManageAccountRole, checkTableAccess, requireTableWriteAccess } from './helpers.js';
 import { applyAtomVersioning, isAtomsV2Table, ATOMS_V2_TABLE_ID } from '../../../services/atoms-archive.js';
 import { fireRowUpdateTriggers } from '../../../services/AutomationTriggerService.js';
 import { deleteTicketOccurrences } from '../../../services/ticket-occurrences/reconcile.js';
@@ -208,6 +208,19 @@ router.put('/tables/:tableId/rows/:rowId', requireTableWriteAccess, async (req, 
         }
 
         const idColumn = table.source_id_column || 'id';
+        let ownerGuard = '';
+        if (table.source_table_name === 'users' && Object.hasOwn(updateData, 'role')) {
+          const { role } = updateData;
+          if (!accountRole.safeParse(role).success) return badRequest(res, 'Invalid account role');
+          if (idColumn !== 'id' || !await canManageAccountRole(req.user, table, role)) {
+            return forbidden(res, 'Cannot assign account roles');
+          }
+          if (role === 'blocked' && Number(realRowId) === Number(req.user.id)) {
+            return forbidden(res, 'Cannot block your own account');
+          }
+          // Check the target at UPDATE time, including concurrent promotions.
+          if (req.user.role !== 'owner') ownerGuard = " AND role IS DISTINCT FROM 'owner'";
+        }
         const updates = Object.keys(updateData)
           .filter(key => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key))
           .map(key => `"${key}" = ?`)
@@ -218,10 +231,11 @@ router.put('/tables/:tableId/rows/:rowId', requireTableWriteAccess, async (req, 
           return badRequest(res, 'No valid columns to update');
         }
 
-        const sql = `UPDATE "${table.source_table_name}" SET ${updates}, updated_at = ${sqlNow()} WHERE "${idColumn}" = ?`;
+        const sql = `UPDATE "${table.source_table_name}" SET ${updates}, updated_at = ${sqlNow()} WHERE "${idColumn}" = ?${ownerGuard}`;
         apiLogger.debug({ sql }, 'Internal UPDATE SQL');
 
-        await dbRun(sql, values);
+        const result = await dbRun(sql, values);
+        if (ownerGuard && !result.changes) return forbidden(res, 'Cannot change account role');
 
         return success(res, null, 'Row updated successfully');
       }

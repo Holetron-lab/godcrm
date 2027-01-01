@@ -46,6 +46,10 @@ try {
     await page.waitForFunction(() => document.querySelector('output').textContent === '2');
     const highlights = () => page.evaluate(() => [...CSS.highlights.values()].flatMap(highlight => [...highlight].map(range => range.toString())));
     assert.deepEqual(await highlights(), ['First fragment', 'second fragment']);
+    await page.getByRole('button', { name: 'Forward whole message', exact: true }).click();
+    assert.equal(await page.locator('output').textContent(), '3');
+    assert.deepEqual(await highlights(), ['First fragment', 'second fragment']);
+    await page.getByRole('button', { name: /: First fragment and second fragment$/ }).click();
     // Duplicate does not grow the queue.
     await select(0, 14); await button.click();
     assert.equal(await page.locator('output').textContent(), '2');
@@ -57,8 +61,13 @@ try {
     assert.equal(await button.count(), 0);
     await page.getByRole('button', { name: /: second fragment$/ }).click();
     assert.deepEqual(await highlights(), []);
+    await page.getByRole('button', { name: 'Forward whole message', exact: true }).click();
+    assert.equal(await page.locator('output').textContent(), '1');
+    assert.deepEqual(await highlights(), []);
+    await page.getByRole('button', { name: /: First fragment and second fragment$/ }).click();
+    assert.equal(await page.locator('output').textContent(), '0');
     await fixture.assertStable();
-    console.log(`${width}: PASS — selection, two quotes, deduplication, removal, Escape, highlights`);
+    console.log(`${width}: PASS — selection, two quotes, deduplication, removal, Escape, fragment highlights, whole message without highlight`);
     await page.close();
   }
 } finally { await browser?.close(); await server.close(); console.log(`Artifacts: ${artifacts}`); }

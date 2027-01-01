@@ -46,6 +46,11 @@ for (const connector of [null, 1]) {
 client.setQueryData(['connectors', 'compatible', undefined, 'mail'], [{
   id: 1, account_name: 'Test mailbox', email: 'reader@example.test', status: 'active',
 }]);
+client.setQueryData(['mail', 'scheduled', undefined], [1, 2].map(id => ({
+  id, connectorId: 1, status: 'pending', scheduledAt: '2035-01-01T10:00:00Z',
+  to: [`recipient${id}@example.test`], subject: `Queued ${id}`, body: `<p>Body ${id}</p>`,
+  preview: `Body ${id}`, attachmentCount: 0,
+})));
 
 function Fixture() {
   const [body, setBody] = useState('<p>Hello</p>');
@@ -53,7 +58,7 @@ function Fixture() {
   const [sent, setSent] = useState(0);
   return <main className="h-dvh p-2 md:p-4">
     {(kind === 'page' || pagination) && <MailPage />}
-    {kind === 'reply' && <MailReplyBar mode="new" spaceId={undefined} connectorId={1} />}
+    {kind === 'reply' && <MailReplyBar mode="new" spaceId={11} connectorId={1} />}
     {kind === 'picker' && <MailLinkPopover spaceId={11} message={message}
       trigger={<button type="button">Привязать письмо</button>} />}
     {kind === 'composer' && <>

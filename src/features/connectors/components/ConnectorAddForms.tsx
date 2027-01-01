@@ -12,6 +12,7 @@ import {
   connectorsApi,
   CatalogueType,
   CatalogueField,
+  OAuthClient,
   SpaceConnector,
 } from '../api/connectorsApi';
 
@@ -33,7 +34,120 @@ function extractErrorMessage(err: unknown): string | null {
   return null;
 }
 
+export function YandexConfirmation({ oauthState, authorizeUrl, onCollapse, onOAuthLaunched }: {
+  oauthState: string;
+  authorizeUrl: string;
+  onCollapse: () => void;
+  onOAuthLaunched?: (typeSlug: string) => void;
+}) {
+  const { t } = useLanguage();
+  const fieldId = useId();
+  const [confirmationCode, setConfirmationCode] = useState('');
+
+  const handleCodeSubmit = () => {
+    const code = confirmationCode.trim();
+    if (!code) {
+      toast.error(t('spaces.connectors.yandexCodeRequired'));
+      return;
+    }
+    const query = new URLSearchParams({ state: oauthState, code });
+    onOAuthLaunched?.('yandex');
+    window.open(`/api/v3/connectors/oauth/callback?${query.toString()}`, '_self');
+  };
+
+  return (
+    <div className="space-y-3 p-3 bg-[var(--bg-tertiary)]/50 rounded-b-lg border-x border-b border-[var(--border-primary)]">
+      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+        {t('spaces.connectors.yandexCodeHint')}
+      </p>
+      <a
+        href={authorizeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-block text-sm text-[var(--text-primary)] underline"
+      >
+        {t('spaces.connectors.yandexOpenAuthorization')}
+      </a>
+      <div>
+        <label htmlFor={`${fieldId}-code`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+          {t('spaces.connectors.yandexConfirmationCode')}
+        </label>
+        <input
+          id={`${fieldId}-code`}
+          type="text"
+          autoComplete="one-time-code"
+          value={confirmationCode}
+          onChange={(e) => setConfirmationCode(e.target.value)}
+          className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
+        />
+      </div>
+      <div className="flex justify-end gap-2 pt-1">
+        <button
+          type="button"
+          onClick={onCollapse}
+          className="px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        >
+          {t('spaces.connectors.cancelLogin')}
+        </button>
+        <button
+          type="button"
+          onClick={handleCodeSubmit}
+          className="px-3 py-1.5 text-xs bg-primary-600 hover:bg-primary-700 text-white dark:text-slate-950 rounded-md"
+        >
+          {t('spaces.connectors.submitCode')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ─── Branded provider form (no chooser, single provider) ─────────────
+
+export function OAuthClientFields({ slug, clientEnv, value, onChange }: {
+  slug: string;
+  clientEnv?: CatalogueType['client_env'];
+  value: OAuthClient;
+  onChange: (client: OAuthClient) => void;
+}) {
+  const fieldId = useId();
+  const { t } = useLanguage();
+  return (
+    <>
+      <div>
+        <label htmlFor={`${fieldId}-1`} className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+          {t('spaces.connectors.clientId')}
+        </label>
+        <input
+          id={`${fieldId}-1`}
+          type="text"
+          value={value.client_id}
+          onChange={(e) => onChange({ ...value, client_id: e.target.value })}
+          autoComplete="off"
+          placeholder={clientEnv?.id}
+          className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
+        />
+      </div>
+      <div>
+        <label htmlFor={`${fieldId}-2`} className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+          {t('spaces.connectors.clientSecret')}
+        </label>
+        <input
+          id={`${fieldId}-2`}
+          type="password"
+          value={value.client_secret}
+          onChange={(e) => onChange({ ...value, client_secret: e.target.value })}
+          autoComplete="new-password"
+          placeholder={clientEnv?.secret}
+          className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
+        />
+      </div>
+      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+        {t('spaces.connectors.registerRedirectUri')} <code className="font-mono break-all">{slug === 'yandex' ? 'https://oauth.yandex.ru/verification_code' : redirectUriHint()}</code>{' '}
+        {t('spaces.connectors.oauthDashboardHint')}
+      </p>
+    </>
+  );
+}
 
 export function BrandedProviderForm({
   spaceId,
@@ -52,23 +166,19 @@ export function BrandedProviderForm({
   const [scopes, setScopes] = useState<string[]>(selected.scopes_default);
   const [busy, setBusy] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [overrideClientId, setOverrideClientId] = useState('');
-  const [overrideClientSecret, setOverrideClientSecret] = useState('');
+  const [client, setClient] = useState({ client_id: '', client_secret: '' });
   const [oauthState, setOauthState] = useState<string | null>(null);
   const [authorizeUrl, setAuthorizeUrl] = useState('');
   const [connectError, setConnectError] = useState<string | null>(null);
-  const [confirmationCode, setConfirmationCode] = useState('');
 
   useEffect(() => {
     setDisplayName(selected.display_name);
     setScopes(selected.scopes_default);
     setAdvancedOpen(false);
-    setOverrideClientId('');
-    setOverrideClientSecret('');
+    setClient({ client_id: '', client_secret: '' });
     setOauthState(null);
     setAuthorizeUrl('');
     setConnectError(null);
-    setConfirmationCode('');
   }, [selected.slug, selected.display_name, selected.scopes_default]);
 
   const allScopeValues = useMemo(() => {
@@ -88,8 +198,8 @@ export function BrandedProviderForm({
       toast.error('Display name is required');
       return;
     }
-    const clientIdTrim = overrideClientId.trim();
-    const clientSecretTrim = overrideClientSecret.trim();
+    const clientIdTrim = client.client_id.trim();
+    const clientSecretTrim = client.client_secret.trim();
     if ((clientIdTrim || clientSecretTrim) && !(clientIdTrim && clientSecretTrim)) {
       toast.error('Provide BOTH client_id and client_secret in Advanced, or leave both blank.');
       return;
@@ -134,63 +244,9 @@ export function BrandedProviderForm({
     }
   };
 
-  const handleCodeSubmit = () => {
-    const code = confirmationCode.trim();
-    if (!code) {
-      toast.error(t('spaces.connectors.yandexCodeRequired'));
-      return;
-    }
-    if (!oauthState) return;
-    const query = new URLSearchParams({ state: oauthState, code });
-    onOAuthLaunched(selected.slug);
-    window.open(`/api/v3/connectors/oauth/callback?${query.toString()}`, '_self');
-  };
-
   if (oauthState) {
-    return (
-      <div className="space-y-3 p-3 bg-[var(--bg-tertiary)]/50 rounded-b-lg border-x border-b border-[var(--border-primary)]">
-        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-          {t('spaces.connectors.yandexCodeHint')}
-        </p>
-        <a
-          href={authorizeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-block text-sm text-[var(--text-primary)] underline"
-        >
-          {t('spaces.connectors.yandexOpenAuthorization')}
-        </a>
-        <div>
-          <label htmlFor={`${fieldId}-code`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-            {t('spaces.connectors.yandexConfirmationCode')}
-          </label>
-          <input
-            id={`${fieldId}-code`}
-            type="text"
-            autoComplete="one-time-code"
-            value={confirmationCode}
-            onChange={(e) => setConfirmationCode(e.target.value)}
-            className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
-          />
-        </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onCollapse}
-            className="px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={handleCodeSubmit}
-            className="px-3 py-1.5 text-xs bg-primary-600 hover:bg-primary-700 text-white dark:text-slate-950 rounded-md"
-          >
-            {t('spaces.connectors.submitCode')}
-          </button>
-        </div>
-      </div>
-    );
+    return <YandexConfirmation oauthState={oauthState} authorizeUrl={authorizeUrl}
+      onCollapse={onCollapse} onOAuthLaunched={onOAuthLaunched} />;
   }
 
   return (
@@ -261,38 +317,7 @@ export function BrandedProviderForm({
               Leave blank to use the server&apos;s pre-configured client.
               Provide BOTH fields together to override — credentials are encrypted at rest.
             </p>
-            <div>
-              <label htmlFor={`${fieldId}-1`} className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Client ID
-              </label>
-              <input
-                id={`${fieldId}-1`}
-                type="text"
-                value={overrideClientId}
-                onChange={(e) => setOverrideClientId(e.target.value)}
-                autoComplete="off"
-                placeholder={selected.client_env?.id ?? 'client_id'}
-                className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
-              />
-            </div>
-            <div>
-              <label htmlFor={`${fieldId}-2`} className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Client Secret
-              </label>
-              <input
-                id={`${fieldId}-2`}
-                type="password"
-                value={overrideClientSecret}
-                onChange={(e) => setOverrideClientSecret(e.target.value)}
-                autoComplete="new-password"
-                placeholder={selected.client_env?.secret ?? 'client_secret'}
-                className="w-full px-3 py-1.5 bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-md text-[var(--text-primary)] text-sm font-mono"
-              />
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-              {t('spaces.connectors.registerRedirectUri')} <code className="font-mono">{selected.slug === 'yandex' ? 'https://oauth.yandex.ru/verification_code' : redirectUriHint()}</code>{' '}
-              {t('spaces.connectors.oauthDashboardHint')}
-            </p>
+            <OAuthClientFields slug={selected.slug} clientEnv={selected.client_env} value={client} onChange={setClient} />
           </div>
         )}
       </div>}

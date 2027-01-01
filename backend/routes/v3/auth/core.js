@@ -1,6 +1,8 @@
 /**
  * Core auth routes: /register, /login, /logout, /me, /refresh, /password
  */
+import { z } from 'zod';
+import { noContent } from '../../../utils/response.js';
 import { registerUser, loginUser } from '../../../services/AuthService.js';
 import { recordSignup } from '../../../services/SignupService.js';
 import { applyPromoUnlock, isPromoEnabled } from '../../../services/starter-pack/StarterPackService.js';
@@ -236,7 +238,8 @@ export default function registerCoreRoutes(router) {
     });
   });
 
-  // POST /api/v2/auth/refresh
+  // POST /api/v3/auth/refresh
+  const sessionProbe = z.literal('1');
   router.post('/refresh', async (req, res) => {
     try {
       // Every cookie value the browser sent, not just the first (chat 3660):
@@ -246,6 +249,10 @@ export default function registerCoreRoutes(router) {
       if (req.body?.refreshToken) candidates.push(req.body.refreshToken);
 
       if (candidates.length === 0) {
+        // Only startup probes may report an anonymous session. Explicit refresh stays strict.
+        if (req.body?.refreshToken === undefined && sessionProbe.safeParse(req.get('X-Session-Probe')).success) {
+          return noContent(res);
+        }
         return respondError(res, 401, 'NO_REFRESH_TOKEN', 'Refresh token is missing');
       }
 
@@ -284,7 +291,7 @@ export default function registerCoreRoutes(router) {
       // Get user from database
       const user = await dbGet('SELECT id, email, name, role FROM users WHERE id = ?', [decoded.id]);
 
-      if (!user) {
+      if (!user || user.role === 'blocked') {
         return respondError(res, 401, 'USER_NOT_FOUND', 'User not found');
       }
 

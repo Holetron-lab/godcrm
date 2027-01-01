@@ -10,7 +10,7 @@
  *   - Agent thinking/reasoning blocks (services/agent-loop/loop.js)
  *
  * Loop guards:
- *   - Self-trigger: skip if resolved agent.id === sourceAgentId.
+ *   - Self-trigger: skip if the source and target have the same AI Agents row.
  *   - Dedup window (30s): same (conversation, slug, sha1(token + 200 chars))
  *     won't fire twice — keyed on content, not message id, because the
  *     agent-job path persists one text as two messages.
@@ -46,7 +46,6 @@ async function _getHelpers() {
   const mod = await import('../../routes/v3/chat/chatAgentHelpers.js');
   _lazyHelpers = {
     resolveMentionedUser: mod.resolveMentionedUser,
-    resolveAgentUser: mod.resolveAgentUser,
     findAiAgentByCommand: mod.findAiAgentByCommand,
     autoJoinAgentToConversation: mod.autoJoinAgentToConversation,
   };
@@ -133,7 +132,7 @@ export function resolveCommandContent(content, agent, commandIndex) {
  * @param {object} [args.agentOptions] — forwarded to executeAgentResponse
  * @param {string} [args.sourceLabel] — 'http' | 'mcp_tool' | 'thinking' | 'final_text'
  * @param {number|null} [args.sourceMessageId] — for logs only (dedup is content-keyed)
- * @param {number|null} [args.sourceAgentId] — originating agent id (skip self)
+ * @param {number|null} [args.sourceAgentId] — originating AI Agents row id (skip self)
  * @returns {Promise<{triggered:number, skipped:number}>}
  */
 export async function dispatchInvocationsFromContent({
@@ -153,51 +152,48 @@ export async function dispatchInvocationsFromContent({
       agentCommands.push(cmd);
     }
   }
-  const commandSlugs = new Set(agentCommands.map(c => c.slug));
-  const mentionsFiltered = agentMentions.filter(slug => !commandSlugs.has(slug));
-
-  if (agentCommands.length === 0 && mentionsFiltered.length === 0) {
+  if (agentCommands.length === 0 && agentMentions.length === 0) {
     return { triggered: 0, skipped: 0 };
   }
 
-  let _spaceId = spaceId;
-  if (_spaceId == null) {
-    const conv = await dbGet(
-      isPostgres() ? `SELECT space_id FROM conversations WHERE id = $1`
-                   : `SELECT space_id FROM conversations WHERE id = ?`,
-      [conversationId]
-    );
-    _spaceId = conv?.space_id || null;
+  const conv = await dbGet(
+    isPostgres() ? 'SELECT space_id FROM conversations WHERE id = $1'
+                 : 'SELECT space_id FROM conversations WHERE id = ?',
+    [conversationId]
+  );
+  const _spaceId = conv?.space_id;
+  if (!_spaceId || (spaceId != null && Number(spaceId) !== Number(_spaceId))) {
+    return { triggered: 0, skipped: agentCommands.length + agentMentions.length };
   }
 
   const executeAgentResponse = await _getExecutor();
-  const { resolveMentionedUser, resolveAgentUser, findAiAgentByCommand, autoJoinAgentToConversation } = await _getHelpers();
+  const { resolveMentionedUser, findAiAgentByCommand, autoJoinAgentToConversation } = await _getHelpers();
 
   apiLogger.info({
     conversationId, sourceLabel, sourceMessageId, sourceAgentId,
-    agentCommands: agentCommands.map(c => c.slug), agentMentions: mentionsFiltered,
+    agentCommands: agentCommands.map(c => c.slug), agentMentions,
   }, 'ADR-117 dispatcher: invocations detected');
 
   let triggered = 0;
   let skipped = 0;
 
+  const commandedRows = new Set();
   for (const cmd of agentCommands) {
     const { slug, commandIndex } = cmd;
     if (_isDuplicate(conversationId, slug, _contentKey(content, new RegExp(`<<\\/${slug}(?:\\/\\d+)?>>`, 'i')))) {
       apiLogger.debug({ conversationId, slug, sourceLabel, sourceMessageId }, 'ADR-117 dispatcher: dedup skip /command');
       skipped++; continue;
     }
-    let agent = await resolveAgentUser(slug, _spaceId);
-    if (!agent) agent = await findAiAgentByCommand(slug, _spaceId);
+    const agent = await findAiAgentByCommand(slug, _spaceId);
     if (!agent) {
       apiLogger.warn({ conversationId, slug, sourceLabel }, 'ADR-117 dispatcher: /command agent not found');
       skipped++; continue;
     }
-    if (sourceAgentId != null && agent.id === sourceAgentId) {
+    if (sourceAgentId != null && Number(agent.managed_by_agent_row_id) === Number(sourceAgentId)) {
       apiLogger.debug({ conversationId, slug, sourceAgentId }, 'ADR-117 dispatcher: skip self-invocation /command');
       skipped++; continue;
     }
-    if (agent.id) await autoJoinAgentToConversation(Number(conversationId), agent.id, { source: 'command' });
+    commandedRows.add(agent.managed_by_agent_row_id);
     const commandContent = resolveCommandContent(content, agent, commandIndex);
 
     apiLogger.info({ conversationId, slug, agentName: agent.name, sourceLabel }, 'ADR-117 dispatcher: triggering /command');
@@ -211,31 +207,23 @@ export async function dispatchInvocationsFromContent({
     });
   }
 
-  for (const slug of mentionsFiltered) {
+  for (const slug of agentMentions) {
     if (_isDuplicate(conversationId, slug, _contentKey(content, new RegExp(`<<@${slug}>>`, 'i')))) {
       apiLogger.debug({ conversationId, slug, sourceLabel, sourceMessageId }, 'ADR-117 dispatcher: dedup skip @mention');
       skipped++; continue;
     }
-    let agent = null;
-    let isAgent = false;
-    const resolved = await resolveMentionedUser(slug);
-    if (resolved) {
-      agent = resolved.user;
-      isAgent = resolved.isAgent;
-    } else {
-      const fallback = await resolveAgentUser(slug, _spaceId);
-      if (fallback) { agent = fallback; isAgent = true; }
-    }
+    const { user: agent, isAgent } = await resolveMentionedUser(slug, _spaceId) || {};
     if (!agent) {
       apiLogger.warn({ conversationId, slug, sourceLabel }, 'ADR-117 dispatcher: @mention user/agent not found');
       skipped++; continue;
     }
+    if (isAgent && commandedRows.has(agent.managed_by_agent_row_id)) { skipped++; continue; }
     if (!isAgent) {
       apiLogger.debug({ conversationId, slug, userName: agent.name }, 'ADR-117 dispatcher: @mention is human — no execution');
       if (agent.id) await autoJoinAgentToConversation(Number(conversationId), agent.id, { source: 'mention' });
       skipped++; continue;
     }
-    if (sourceAgentId != null && agent.id === sourceAgentId) {
+    if (sourceAgentId != null && Number(agent.managed_by_agent_row_id) === Number(sourceAgentId)) {
       apiLogger.debug({ conversationId, slug, sourceAgentId }, 'ADR-117 dispatcher: skip self-invocation @mention');
       skipped++; continue;
     }

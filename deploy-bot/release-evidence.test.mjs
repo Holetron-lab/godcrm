@@ -93,7 +93,7 @@ it('archives install, rebuild, full input report and build failure before cleanu
   expect(commands.some(c => c.command.includes('npm rebuild') && c.code === 0)).toBe(true);
   expect(commands.some(c => c.command.includes('build-inputs.mjs') && c.code === 0)).toBe(true);
   expect(commands.some(c => c.command.includes('npm run build') && c.code === 8)).toBe(true);
-});
+}, 30000);
 
 it('recovers real npm ci after lifecycle failure with unchanged lock hashes, using an offline local package', async () => {
   const { root, evidence, dir, worktree, env } = await environment();

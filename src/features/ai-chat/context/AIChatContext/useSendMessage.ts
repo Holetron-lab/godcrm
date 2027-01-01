@@ -59,7 +59,7 @@ export function useSendMessage({
           if (!conversationId) throw new Error(t('aiChat.ui.attachmentSpaceUnknown'));
           const response = await apiClient.get<{ data: { space_id: number | null } }>(`/chat/conversations/${conversationId}`);
           if (!response.data.space_id) throw new Error(t('aiChat.ui.attachmentSpaceUnknown'));
-          const uploadResult = await filesApi.upload(attachments, { spaceId: response.data.space_id });
+          const uploadResult = await filesApi.upload(attachments, { spaceId: response.data.space_id, conversationId });
           const uploadedFiles: FileModel[] = Array.isArray(uploadResult) ? uploadResult : [uploadResult];
           if (uploadedFiles.length !== attachments.length || uploadedFiles.some(file => !file?.url)) {
             throw new Error(t('aiChat.ui.attachmentUploadFailed'));

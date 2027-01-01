@@ -7,6 +7,7 @@ export interface Conversation {
   id: number;
   created_by: number;
   space_id: number | null;
+  file_project_id?: number | null;
   type: string;
   bound_table_id?: number | null;
   bound_row_id?: number | null;
@@ -165,6 +166,7 @@ export function useConversationSpace(options: Options) {
   };
   return { scopeKey: session.scopeKey, resolveTarget, ensureConversation, ensureSpace, assertActive, openSettings, save, cancel,
     dialogOpen: dialogSession === session && !!session.selection, saving, error,
+    isOwner: !!options.userId && Number(metadata.data?.created_by) === options.userId,
     conversation: metadata.data, loading: !!options.conversationId && metadata.isPending, loadError: metadata.isError,
     retryMetadata: metadata.refetch,
     restriction: metadata.data ? spaceBindingRestriction(metadata.data, options.userId) : null,

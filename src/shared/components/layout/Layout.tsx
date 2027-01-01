@@ -21,7 +21,7 @@ import { StatusBar } from '@/shared/components/desktop/StatusBar';
 import { useTabSync } from '@/shared/hooks/useTabSync';
 import { useDesktopApp } from '@/shared/hooks/useDesktopApp';
 import { useHeaderLanguageSwitcher } from '@/shared/hooks/useHeaderLanguageSwitcher';
-import { readSidebarDefault } from '@/shared/hooks/useSidebarDefault';
+import { useSidebarLayoutUrl } from '@/shared/hooks/useSidebarLayoutUrl';
 import { isDesktopApp, getPlatform } from '@/shared/types/electron.types';
 import { Menu, X } from 'lucide-react';
 import { logger } from '@/shared/utils/logger';
@@ -42,15 +42,11 @@ export const Layout = () => {
     initialized: state.initialized
   }));
 
-  // CALL ALL HOOKS FIRST (before any conditionals)
-  useProjectsQuery();
-  useSpacesQuery();
   const currentProject = useCurrentProject();
   const projects = useProjectStore((state) => state.projects);
   const spaces = useSpaces();
   const selectProject = useProjectStore((state) => state.selectProject);
 
-  // NOW check conditionals AFTER all hooks
   if (!initialized) {
     return <LayoutLoader />;
   }
@@ -79,6 +75,9 @@ const LayoutContent = ({
   spaces,
   selectProject
 }: LayoutContentProps) => {
+  // Mount protected queries only after Layout confirms the session.
+  useProjectsQuery();
+  useSpacesQuery();
   const user = useAuthStore((state) => state.user);
   const navigate = useNavigate();
   const mailSpace = useCurrentSpace();
@@ -158,16 +157,9 @@ const LayoutContent = ({
 
   const [activeSpaceToolbar, setActiveSpaceToolbar] = useState<number | null>(null);
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768 && readSidebarDefault() === 'show');
-  const [isSidebarLocked, setIsSidebarLocked] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768 && readSidebarDefault() === 'show');
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('sidebar-width');
-      return saved ? parseInt(saved, 10) : 256;
-    }
-    return 256;
-  });
   const [isResizing, setIsResizing] = useState(false);
+  const { sidebarWidth, setSidebarWidth, isSidebarLocked, setIsSidebarLocked } = useSidebarLayoutUrl(isResizing);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !isMobile && isSidebarLocked);
   const sidebarRef = useRef<HTMLElement>(null);
   const sidebarHoverTimerRef = useRef<number | null>(null);
 
@@ -180,12 +172,15 @@ const LayoutContent = ({
       setIsMobile(mobile);
       if (mobile) {
         setIsSidebarOpen(false);
-        setIsSidebarLocked(false);
       }
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  useEffect(() => {
+    setIsSidebarOpen(!isMobile && isSidebarLocked);
+  }, [isMobile, isSidebarLocked]);
 
   // Notify width-sensitive consumers (chat panel) when sidebar layout changes
   // — locking or resizing the sidebar changes the available viewport width
@@ -194,7 +189,7 @@ const LayoutContent = ({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.dispatchEvent(new Event('app:layout-changed'));
-  }, [isSidebarLocked, sidebarWidth]);
+  }, [isMobile, isSidebarLocked, sidebarWidth]);
 
   const toggleSpace = useCallback((spaceId: number) => {
     setExpandedSpaces(prev => {
@@ -250,7 +245,7 @@ const LayoutContent = ({
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isResizing, sidebarWidth]);
+  }, [isResizing, sidebarWidth, setSidebarWidth]);
 
   // Get tables store to find table's project
   const tables = useTablesStore((state) => state.tables);

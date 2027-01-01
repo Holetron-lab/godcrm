@@ -214,6 +214,8 @@ interface TableRowHeightConfig {
 
 // Extended props for TableViewWidget
 interface TableViewWidgetProps extends PresetWidgetProps {
+  /** The parent supplies the border and clips the outer corners. */
+  embedded?: boolean;
   isEditMode?: boolean;
   columnsInfo?: ColumnInfo[];
   relationData?: RelationDataMap;
@@ -230,7 +232,7 @@ interface TableViewWidgetProps extends PresetWidgetProps {
  * Table View Widget - displays table data with beautiful column headers and typed cells
  * Now supports real column types from schema via columnsInfo prop
  */
-export function TableViewWidget({ widget, data, columnsInfo, relationData, tableConfig, onRowClick, onRowDoubleClick, onConfigChange, onCellUpdate, savingConfig, tableColumns, isEditMode = false }: TableViewWidgetProps) {
+export function TableViewWidget({ widget, data, columnsInfo, relationData, tableConfig, onRowClick, onRowDoubleClick, onConfigChange, onCellUpdate, savingConfig, tableColumns, isEditMode = false, embedded = false }: TableViewWidgetProps) {
   const { t } = useLanguage();
   const publicReadOnly = useIsPublicReadOnly();
   const [sort, setSort] = useState<{ column: string; order: 'asc' | 'desc' } | null>(null);
@@ -383,7 +385,7 @@ export function TableViewWidget({ widget, data, columnsInfo, relationData, table
 
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users must be able to scroll the table container.
-    <div tabIndex={0} className="isolate h-full overflow-auto rounded-2xl border border-[var(--border-primary)] bg-[var(--bg-secondary)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--text-primary)]">
+    <div tabIndex={0} className={`isolate h-full overflow-auto ${embedded ? '' : 'rounded-2xl border border-[var(--border-primary)]'} bg-[var(--bg-secondary)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--text-primary)]`}>
       {columns.length === 0 && <p className="p-4 text-sm text-[var(--text-secondary)]">{t('widgets.tableControls.allColumnsHidden')}</p>}
       <table className="w-full text-sm border-collapse border-b border-[var(--border-primary)]">
         <thead className="sticky top-0 z-30 bg-[var(--bg-secondary)] border-b border-[var(--border-primary)]">

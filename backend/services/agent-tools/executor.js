@@ -4,6 +4,7 @@
  * Routes tool calls to the correct handler module.
  */
 
+import { authorizeInvocationTool } from './invocation-access.js';
 import { aiLogger } from '../../utils/logger.js';
 import { handleManagePlan, handleMcpPlan } from '../chat/agent-execution-shared/processing-state.js';
 import { fileToolHandlers } from './file-tools.js';
@@ -100,6 +101,18 @@ export const toolHandlers = {
 export async function executeTool(toolName, args, userId, context) {
   const startedAt = Date.now();
   try {
+    // manage_plan validates its own live job binding and never selects a target from arguments.
+    if (toolName !== 'manage_plan' && (context?.invocationType || (context?.source === 'mcp' && context.jobId))) {
+      // Level verifies its connector and live job itself before exchanging a per-request token.
+      const connector = toolName === 'level_admin_request' ||
+        !!connectorRequirements[toolName] || !Object.hasOwn(toolHandlers, toolName);
+      const actor = await authorizeInvocationTool(toolName, args, context, connector);
+      if (actor === false) return { error: 'invocation_access_denied' };
+      if (actor) {
+        userId = actor;
+        context = { ...context, principal: { kind: 'agent', userId, label: context.agentName } };
+      }
+    }
     if (!await guardHistoricalTool(toolName,args,userId,context)) return {error:'Conversation not found'};
     const result = await dispatchTool(toolName, args, userId, context);
     if (toolName === 'list_conversations' && Array.isArray(result?.conversations)) {

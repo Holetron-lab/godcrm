@@ -41,6 +41,12 @@ try {
     await page.getByRole('button', { name: 'Действия: Quality Reviewer' }).click();
     await page.getByRole('menuitem', { name: 'Отозвать паспорт' }).click();
     await expect(issue).toBeEnabled();
+    await input.fill('Draft /local-review');
+    await expect(page.locator('button[data-index]').filter({ hasText: 'Quality Reviewer' })).toBeVisible();
+    await input.press('Enter');
+    await expect(input).toHaveValue('Draft <</local-review>> ');
+    await input.fill('Draft @quality');
+    await expect(page.getByText('Нет совпадений по запросу «@quality»')).toBeVisible();
     await page.getByRole('button', { name: 'Изменить участие в спейсе' }).click();
     await input.fill('Draft @audit');
     await expect(page.getByText('Нет совпадений по запросу «@audit»')).toBeVisible();

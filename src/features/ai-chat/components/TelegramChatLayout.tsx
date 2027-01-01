@@ -39,6 +39,7 @@ import { ParticipantSelector, Participant } from './ParticipantSelector';
 import { NewChatDialog, SelectedParticipant } from './NewChatDialog';
 import { RowBinding, BoundRow } from './RowBinding';
 import { MentionUser } from './MentionInput';
+import { useInvocationDirectory } from './AIChatPanel/hooks/useDataQueries';
 
 export interface TelegramChatLayoutProps {
   className?: string;
@@ -322,29 +323,17 @@ export function TelegramChatLayout({ className }: TelegramChatLayoutProps) {
     }
   }, [pinMutation.capReached, pinMutation.clearCapNotice, t]);
 
-  // Build mention users
-  // ADR-069: @ shows humans + bots, / shows agents
-  const mentionUsers: MentionUser[] = useMemo(() => {
-    return agents.map(agent => ({
-      id: agent.id,
-      name: agent.name,
-      icon: agent.icon,
-      color: agent.color,
-      description: agent.description,
-      type: 'agent' as const
-    }));
-  }, [agents]);
-
-  const mentionAgents: MentionUser[] = useMemo(() => {
-    return agents.map(agent => ({
-      id: agent.id,
-      name: agent.name,
-      icon: agent.icon,
-      color: agent.color,
-      description: agent.description,
-      type: 'agent' as const
-    }));
-  }, [agents]);
+  const { usersForMentions, aiAgentsData } = useInvocationDirectory(
+    currentConversationId ? convMeta?.space_id : currentSpace?.id, isOpen
+  );
+  const mentionUsers: MentionUser[] = usersForMentions.map(user => ({
+    id: user.id, name: user.name, handle: user.handle, icon: user.agent_icon,
+    color: user.color || undefined, description: user.description,
+    type: user.managed_by_agent_table_id ? 'bot' : 'human',
+  }));
+  const mentionAgents: MentionUser[] = (aiAgentsData?.data?.agents ?? [])
+    .filter(agent => agent.status !== 'inactive' && agent.name)
+    .map(agent => ({ ...agent, command: agent.agent_slug, type: 'agent' }));
 
   // Load conversations on mount
   useEffect(() => {

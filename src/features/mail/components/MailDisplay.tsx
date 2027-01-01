@@ -1,4 +1,6 @@
-import { Paperclip } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/shared/components/ui';
+import { Paperclip, MessageCirclePlus, Reply } from 'lucide-react';
 import { Avatar } from '@/shared/components/ui/Avatar';
 import { SafeHtml } from '@/shared/components/SafeHtml';
 import { isOutgoingFolder, type MailMessage } from '../types';
@@ -8,6 +10,8 @@ import { useLanguage } from '@/shared/i18n/LanguageContext';
 
 interface MailDisplayProps {
   message: MailMessage | null;
+  onAttachQuote?: (text: string) => void;
+  onReplyQuote?: (text: string) => void;
   /**
    * Render the body as sanitized HTML (true) or as escaped raw source (false).
    * Owned by MailPage and driven from the toolbar's body view-type selector.
@@ -34,10 +38,30 @@ function formatFullDate(iso: string): string {
   return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-export function MailDisplay({ message, renderHtml, bodyTheme, spaceId }: MailDisplayProps) {
+export function MailDisplay({ message, renderHtml, bodyTheme, spaceId, onAttachQuote, onReplyQuote }: MailDisplayProps) {
   // Attachment strip dialogs (all-files modal + image viewer) — same chips as the list row.
   const { openImage, dialogs } = useMailAttachmentDialogs(spaceId);
   const { t } = useLanguage();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [selection, setSelection] = useState('');
+  useEffect(() => {
+    const update = () => {
+      const selected = window.getSelection();
+      const body = bodyRef.current;
+      setSelection(selected && body && body.contains(selected.anchorNode) && body.contains(selected.focusNode)
+        ? selected.toString().trim() : '');
+    };
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setSelection(''); window.getSelection()?.removeAllRanges(); }
+    };
+    document.addEventListener('selectionchange', update);
+    document.addEventListener('keydown', dismiss);
+    return () => {
+      document.removeEventListener('selectionchange', update);
+      document.removeEventListener('keydown', dismiss);
+    };
+  }, [message?.id, renderHtml]);
+
   if (!message) {
     return (
       <div className="flex h-full items-center justify-center p-8 text-sm text-[var(--text-tertiary)]">
@@ -117,7 +141,17 @@ export function MailDisplay({ message, renderHtml, bodyTheme, spaceId }: MailDis
           bodies through unchanged (no tags to strip). Toolbar toggle swaps to a
           raw source view — escaped by React's text node, never interpreted.
           `data-mail-theme` picks the light/dark body surface (mail.css). */}
-      <div data-mail-theme={bodyTheme} className="flex min-h-0 flex-1 flex-col">
+      {selection && (onAttachQuote || onReplyQuote) && (
+        <div role="toolbar" aria-label={t('mail.display.quoteSelection')} className="flex shrink-0 gap-2 border-b border-[var(--border-primary)] bg-[var(--bg-primary)] p-2">
+          {onAttachQuote && <Button size="sm" variant="ghost" onMouseDown={event => event.preventDefault()} onClick={() => onAttachQuote(selection)}>
+            <MessageCirclePlus size={16} aria-hidden="true" />{t('mail.display.quoteToChat')}
+          </Button>}
+          {onReplyQuote && <Button size="sm" variant="ghost" onMouseDown={event => event.preventDefault()} onClick={() => { onReplyQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(''); }}>
+            <Reply size={16} aria-hidden="true" />{t('mail.display.quoteInReply')}
+          </Button>}
+        </div>
+      )}
+      <div ref={bodyRef} data-mail-theme={bodyTheme} className="flex min-h-0 flex-1 flex-col">
         {renderHtml ? (
           <SafeHtml
             html={message.body}

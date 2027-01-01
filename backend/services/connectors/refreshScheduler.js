@@ -92,6 +92,10 @@ async function refreshOne(row) {
     return { id: row.id, status: 'skipped', reason: 'type_no_refresh' };
   }
 
+  // The user may reconnect or revoke this row after the batch was read.
+  const current = "WHERE id = ? AND status = 'active' AND encrypted_payload = ?::jsonb";
+  const original = [row.id, row.encrypted_payload];
+  const stale = { id: row.id, status: 'skipped', reason: 'credentials_changed' };
   let decrypted;
   try {
     const blob = typeof row.encrypted_payload === 'string'
@@ -100,10 +104,11 @@ async function refreshOne(row) {
     decrypted = credentialVault.decrypt(blob);
   } catch (err) {
     log.error({ err, id: row.id }, 'refresh decrypt failed');
-    await dbRun(
-      `UPDATE space_connectors SET last_error = ?, updated_at = now() WHERE id = ?`,
-      [`decrypt_failed:${err?.message || 'unknown'}`, row.id]
+    const { changes } = await dbRun(
+      `UPDATE space_connectors SET last_error = ?, updated_at = now() ${current}`,
+      [`decrypt_failed:${err?.message || 'unknown'}`, ...original]
     );
+    if (!changes) return stale;
     return { id: row.id, status: 'error', reason: 'decrypt_failed' };
   }
 
@@ -144,7 +149,7 @@ async function refreshOne(row) {
       : null;
 
     const enc = credentialVault.encrypt(newPayload);
-    await dbRun(
+    const { changes } = await dbRun(
       `UPDATE space_connectors
           SET encrypted_payload = ?::jsonb,
               status = 'active',
@@ -152,9 +157,10 @@ async function refreshOne(row) {
               last_refresh_at = now(),
               last_error = NULL,
               updated_at = now()
-        WHERE id = ?`,
-      [JSON.stringify(enc), expires_at, row.id]
+        ${current}`,
+      [JSON.stringify(enc), expires_at, ...original]
     );
+    if (!changes) return stale;
     await audit({
       connectorId: row.id,
       spaceId: row.space_id,
@@ -166,41 +172,24 @@ async function refreshOne(row) {
   } catch (err) {
     const status = err?.response?.status;
     const errStr = `refresh_failed${status ? `:${status}` : ''}:${err?.message?.slice(0, 80) || 'unknown'}`;
-    if (status && status >= 400 && status < 500) {
-      // Hard fail — refresh_token revoked / invalid.
-      await dbRun(
-        `UPDATE space_connectors
-            SET status = 'expired',
-                last_error = ?,
-                updated_at = now()
-          WHERE id = ?`,
-        [errStr, row.id]
-      );
-      await audit({
-        connectorId: row.id,
-        spaceId: row.space_id,
-        typeSlug: row.type_slug,
-        action: 'connector.scheduler_refresh_failed',
-        extra: { error: errStr, hard: true },
-      });
-      return { id: row.id, status: 'expired', reason: errStr };
-    }
-    // Soft fail — leave for next tick, just record last_error.
-    await dbRun(
+    const hard = status >= 400 && status < 500;
+    const { changes } = await dbRun(
       `UPDATE space_connectors
-          SET last_error = ?,
+          SET status = CASE WHEN ? THEN 'expired' ELSE status END,
+              last_error = ?,
               updated_at = now()
-        WHERE id = ?`,
-      [errStr, row.id]
+        ${current}`,
+      [hard, errStr, ...original]
     );
+    if (!changes) return stale;
     await audit({
       connectorId: row.id,
       spaceId: row.space_id,
       typeSlug: row.type_slug,
       action: 'connector.scheduler_refresh_failed',
-      extra: { error: errStr, hard: false },
+      extra: { error: errStr, hard },
     });
-    return { id: row.id, status: 'soft_fail', reason: errStr };
+    return { id: row.id, status: hard ? 'expired' : 'soft_fail', reason: errStr };
   }
 }
 

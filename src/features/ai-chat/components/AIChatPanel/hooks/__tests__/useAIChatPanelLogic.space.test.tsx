@@ -34,7 +34,7 @@ vi.mock('@/features/ai-chat/hooks/useInflightAgents', () => ({
 
 import { apiClient } from '@/shared/utils/apiClient';
 import { filesApi } from '@/features/files/api/filesApi';
-vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('@/shared/utils/apiClient', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), getAccessToken: () => null } }));
 vi.mock('@/features/files/api/filesApi', () => ({ filesApi: { upload: vi.fn() } }));
 vi.mock('@/features/auth/store/authStore', () => ({ useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: '1' } }) }));
 const file = new File(['file'], 'draft.txt', { type: 'text/plain' });
@@ -108,7 +108,7 @@ it.each(['agent', 'user', 'group'] as const)('resumes %s send once after success
   expect(send).not.toHaveBeenCalled();
   await act(() => result.current.conversationSpace.save(11));
   await act(() => sending);
-  expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 11 });
+  expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 11, conversationId: 201 });
   expect(send).toHaveBeenCalledOnce();
   expect(result.current.attachments).toEqual([]);
 });
@@ -174,6 +174,45 @@ it.each(['agent', 'user'] as const)('creates a single %s conversation and keeps 
   expect(apiClient.post).toHaveBeenCalledWith('/chat/conversations', expect.objectContaining({ type: 'chat' }));
   expect(send).toHaveBeenCalledOnce();
 });
+it.each([false, true])('uses the conversation registry for picking and sending stored files (embed=%s)', async embed => {
+  space = 11;
+  const { result } = setup('agent', embed);
+  await waitFor(() => expect(result.current.filesSpaceId).toBe(11));
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => file }));
+  try {
+    await act(() => result.current.events.attachStoredFile({ ...uploaded, name: 'file_123.txt', space_id: 11 }));
+    expect(result.current.attachments[0].name).toBe(file.name);
+    await act(() => result.current.events.handleSubmit());
+    expect(filesApi.upload).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ id: uploaded.id, name: file.name, url: uploaded.url })],
+    }));
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps a picked registry file in its own space after rebinding the chat', async () => {
+  space = 11;
+  const { result } = setup();
+  await waitFor(() => expect(result.current.filesSpaceId).toBe(11));
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => file }));
+  try {
+    await act(() => result.current.events.attachStoredFile({ ...uploaded, space_id: 11 }));
+    space = 12;
+    await act(() => result.current.events.handleSubmit());
+    expect(filesApi.upload).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(result.current.attachments).toHaveLength(1);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('does not return placeholder attachments for scheduling after an upload error', async () => {
+  space = 11;
+  const { result } = setup();
+  vi.mocked(filesApi.upload).mockRejectedValueOnce(new Error('offline'));
+  await expect(result.current.events.uploadAttachments([file], 201)).rejects.toThrow('offline');
+  expect(filesApi.upload).toHaveBeenCalledWith([file], { spaceId: 11, conversationId: 201 });
+});
+
 it('keys retries by File and persisted Space, without reusing an A upload after binding B', async () => {
   space = 11;
   send.mockRejectedValueOnce(new Error('send failed'));
@@ -183,6 +222,18 @@ it('keys retries by File and persisted Space, without reusing an A upload after 
   expect(result.current.attachments).toEqual([file]);
   space = 12;
   await act(() => result.current.events.handleSubmit());
-  expect(filesApi.upload).toHaveBeenNthCalledWith(1, [file], { spaceId: 11 });
-  expect(filesApi.upload).toHaveBeenNthCalledWith(2, [file], { spaceId: 12 });
+  expect(filesApi.upload).toHaveBeenNthCalledWith(1, [file], { spaceId: 11, conversationId: 201 });
+  expect(filesApi.upload).toHaveBeenNthCalledWith(2, [file], { spaceId: 12, conversationId: 201 });
+});
+
+it('uploads again after switching projects within the same conversation space', async () => {
+  let project = 31;
+  vi.mocked(apiClient.get).mockImplementation(async () => ({ data: { id: 201, space_id: 11, file_project_id: project } }));
+  const { result } = setup();
+  await act(() => result.current.events.uploadAttachments([file], 201));
+  await act(() => result.current.events.uploadAttachments([file], 201));
+  expect(filesApi.upload).toHaveBeenCalledOnce();
+  project = 32;
+  await act(() => result.current.events.uploadAttachments([file], 201));
+  expect(filesApi.upload).toHaveBeenCalledTimes(2);
 });

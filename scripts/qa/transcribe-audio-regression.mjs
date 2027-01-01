@@ -24,7 +24,7 @@ const dbGet = mock.fn(async (sql, params) => {
   assert.deepEqual(params, [7, 13, 42, 9]);
   return row;
 });
-mock.module('../../backend/database/connection.js', { exports: { dbGet, safeJsonParse: (x) => x } });
+mock.module('../../backend/database/connection.js', { exports: { dbGet, withTransactionAsync: mock.fn(), safeJsonParse: (x) => x } });
 mock.module('../../backend/services/chat/historical-access.js', {
   exports: { canAccessHistoricalChat: async () => permitted }
 });

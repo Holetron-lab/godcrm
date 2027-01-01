@@ -24,6 +24,8 @@ import { RecipientInput, isValidEmail } from './RecipientInput';
 export type ComposeMode = 'reply' | 'forward' | 'new' | 'scheduled';
 
 interface MailReplyBarProps {
+  onQuoteConsumed?: () => void;
+  quote?: { messageId: string; text: string } | null;
   /**
    * The message being replied to / forwarded. Absent in `new`/`scheduled` mode (a
    * fresh message, or a queued send reopened from the outbox).
@@ -141,7 +143,7 @@ function htmlToText(html: string): string {
  * ⌘/Ctrl+Enter or the Send button fires; a Sent copy is persisted and the lists
  * refresh.
  */
-export function MailReplyBar({ message, scheduled, mode, spaceId, connectorId, onSent, fill = false }: MailReplyBarProps) {
+export function MailReplyBar({ quote, onQuoteConsumed, message, scheduled, mode, spaceId, connectorId, onSent, fill = false }: MailReplyBarProps) {
   const { t, language } = useLanguage();
   const templateNameId = useId();
   const [attachments, setAttachments] = useState<File[]>([]);
@@ -225,9 +227,11 @@ export function MailReplyBar({ message, scheduled, mode, spaceId, connectorId, o
   useEffect(() => {
     setTo(seed.to);
     setSubject(seed.subject);
-    setBody(seed.body);
+    if (!quote || quote.messageId !== message?.id) {
+      setBody(seed.body);
+      setAttachments([]);
+    }
     setScheduledAt(scheduled?.scheduledAt ?? '');
-    setAttachments([]);
     setEncodeError(undefined);
     setMissingTo(false);
     setScheduleOpen(false);
@@ -240,6 +244,13 @@ export function MailReplyBar({ message, scheduled, mode, spaceId, connectorId, o
     // (switching rows, or opening a different queued send) is intentional.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [message?.id, mode, scheduled?.id]);
+
+  useEffect(() => {
+    if (quote && quote.messageId === message?.id && mode === 'reply') {
+      setBody(current => `${current}<blockquote>${textToHtml(quote.text)}</blockquote><p><br></p>`);
+      onQuoteConsumed?.();
+    }
+  }, [quote, message?.id, mode, onQuoteConsumed]);
 
   // Dirty flag drives the "не сохранено" badge in scheduled-edit: any change to
   // recipient / subject / body / fire time, or a newly-attached file.
@@ -592,6 +603,8 @@ export function MailReplyBar({ message, scheduled, mode, spaceId, connectorId, o
         </p>
       )}
       <MailComposer
+        spaceId={spaceId}
+        voiceScope={`${spaceId}:${connectorId}:${message?.id ?? scheduled?.id ?? 'new'}:${mode}`}
         value={body}
         onChange={setBody}
         {...composerActionProps}

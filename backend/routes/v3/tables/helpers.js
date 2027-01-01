@@ -1,11 +1,27 @@
 /**
  * Shared helper functions for tables routes
  */
+import { z } from 'zod';
 import { dbGet } from '../../../database/connection.js';
 import { getUserAccessData, checkUserAccessViaTableV2 } from '../../../services/SpaceService.js';
 import { getEffectiveRole, ACCESS_LEVEL_VALUES } from '../../../services/EffectiveRoleService.js';
 import { forbidden, notFound, success } from '../../../utils/response.js';
 import { attachRelationLens } from '../../../services/RelationLensResolver.js';
+
+export const accountRole = z.enum(['owner', 'admin', 'editor', 'user', 'viewer', 'blocked']);
+
+export async function isGlobalUsersTable(table) {
+  if (!table.is_system || table.sync_target !== 'users') return false;
+  const project = await dbGet('SELECT space_id FROM projects WHERE id = ?', [table.project_id]);
+  return project?.space_id === 1;
+}
+
+export async function canManageAccountRole(actor, table, role) {
+  if (actor.role !== 'owner' && (actor.role !== 'admin' || role === 'owner')) return false;
+  if (!await isGlobalUsersTable(table)) return false;
+  const account = await dbGet('SELECT role FROM users WHERE id = ?', [actor.id]);
+  return account?.role === actor.role;
+}
 
 /** `?include=relations` (comma list or repeated param) — ADR-205 D2. */
 export function wantsRelations(include) {

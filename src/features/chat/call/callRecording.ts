@@ -135,7 +135,7 @@ export function recordCall(room: Room, spaceId: number, conversationId: number, 
       if (!chunks.length) throw new Error('Нет аудиоданных');
       if (!fileId) {
         const file = new File(chunks, `call-${started}.${format}`, { type: mimeType });
-        const uploaded = await filesApi.upload([file], { spaceId, visibility: 'private' });
+        const uploaded = await filesApi.upload([file], { spaceId, conversationId, visibility: 'private' });
         fileId = (Array.isArray(uploaded) ? uploaded[0] : uploaded)?.id;
         if (!fileId) throw new Error('Не удалось загрузить запись');
       }

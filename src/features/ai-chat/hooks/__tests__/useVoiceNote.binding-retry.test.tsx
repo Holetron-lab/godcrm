@@ -64,7 +64,7 @@ it('uses the persisted Space after confirmation for transcription and file uploa
   await act(() => result.current.binding.save(22));
   await waitFor(() => expect(onSent).toHaveBeenCalledWith(44));
   expect(apiClient.post).toHaveBeenCalledWith('/ai/transcribe', expect.objectContaining({ space_id: 22, audio: expect.any(String) }));
-  expect(filesApi.upload).toHaveBeenCalledWith([expect.any(File)], { spaceId: 22 });
+  expect(filesApi.upload).toHaveBeenCalledWith([expect.any(File)], { spaceId: 22, conversationId: 44 });
   expect(apiClient.post).toHaveBeenCalledWith('/chat/conversations/44/voice-notes', expect.objectContaining({ text: 'transcript' }));
   expect(microphone).toHaveBeenCalledOnce();
 });
@@ -86,7 +86,7 @@ it('retains queued segments on cancel, then resumes once on explicit retry witho
   await waitFor(() => expect(result.current.binding.dialogOpen).toBe(true));
   await act(() => result.current.binding.save(22));
   await act(() => retry);
-  expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 22 });
+  expect(filesApi.upload).toHaveBeenCalledExactlyOnceWith([file], { spaceId: 22, conversationId: 44 });
   expect(apiClient.post).toHaveBeenCalledWith('/chat/conversations/44/voice-notes', expect.objectContaining({ text: 'transcript transcript' }));
   expect(apiClient.post).toHaveBeenCalledTimes(3);
   expect(microphone).toHaveBeenCalledOnce();

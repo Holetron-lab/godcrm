@@ -13,7 +13,8 @@ import {
   parseStatusDirective, TICKET_STATE_MAP, TICKET_TRANSITIONS,
   TICKETS_TABLE_ID_CHAT, BASE_URL_FOR_ATTACHMENTS,
 } from './chatShared.js';
-import { resolveMentionedUser, resolveAgentUser, autoJoinAgentToConversation } from './chatAgentHelpers.js';
+import { resolveMentionedUser, findAiAgentByCommand, autoJoinAgentToConversation } from './chatAgentHelpers.js';
+import { resolveCommandContent } from '../../../services/chat/invocation-dispatcher.js';
 
 // ── ADR-077 Task 3: Delegation loop prevention constants ──
 const MAX_DELEGATION_DEPTH = 5;
@@ -65,12 +66,16 @@ function _triggerAutoSummary(conversationId, agentConfig, convForSpace) {
 // NOTE: executeAgentResponse is passed as a parameter to avoid circular dependency
 function _handleDelegation(conversationId, responseText, agent, userId, options, convForSpace, executeAgentResponse) {
   const responseMentions = parseInvocationMentions(responseText);
-  const responseCommands = parseInvocationCommands(responseText).map(c => c.slug);
-  const allDelegations = [...new Set([...responseMentions, ...responseCommands])];
+  const commands = parseInvocationCommands(responseText);
+  const responseCommands = commands.map(c => c.slug);
+  const allDelegations = [
+    ...new Set(responseCommands.map(slug => '/' + slug)),
+    ...new Set(responseMentions.map(slug => '@' + slug)),
+  ];
   if (allDelegations.length === 0) return;
 
   const respondingAgentName = agent.name || 'unknown';
-  const respondingAgentId = agent.id || agent.managed_by_agent_row_id || respondingAgentName;
+  const respondingAgentId = agent.managed_by_agent_row_id || agent.id || respondingAgentName;
   const chain = getDelegationChain(conversationId);
   chain.depth += 1;
   chain.agentIds.add(respondingAgentId);
@@ -91,58 +96,26 @@ function _handleDelegation(conversationId, responseText, agent, userId, options,
       'ADR-077: Agent response mentions too many agents — capping to MAX_MENTIONS_PER_RESPONSE');
   }
 
-  for (const mentionSlug of cappedMentions) {
+  for (const token of cappedMentions) {
+    const mentionSlug = token.slice(1);
     (async () => {
       try {
-        const resolved = await resolveMentionedUser(mentionSlug);
-        if (resolved) {
-          const { user: mentionedUser, isAgent } = resolved;
-          if (isAgent) {
-            const mentionedAgentId = mentionedUser.id || mentionedUser.managed_by_agent_row_id || mentionedUser.name;
-            if (mentionedUser.id === agent.id) return;
-            if (chain.agentIds.has(mentionedAgentId)) {
-              apiLogger.warn({ conversationId, fromAgent: respondingAgentName, toAgent: mentionedUser.name, toAgentId: mentionedAgentId, chainAgents: [...chain.agentIds] },
-                'ADR-077: Circular delegation detected — agent already in chain, skipping');
-              return;
-            }
-            if (mentionedUser.id) await autoJoinAgentToConversation(Number(conversationId), mentionedUser.id, { source: 'agent_delegation' });
-            apiLogger.info({ conversationId, fromAgent: respondingAgentName, toAgent: mentionedUser.name, toUserId: mentionedUser.id, delegationDepth: chain.depth },
-              'Ticket #43777: Delegating to @mentioned agent from agent response');
-            chain.agentIds.add(mentionedAgentId);
-            conversationLock.withLock(Number(conversationId), () =>
-              executeAgentResponse(Number(conversationId), mentionedUser, userId, { ...options, message_content: responseText })
-            ).catch(delegateErr => {
-              apiLogger.error({ err: delegateErr.message, conversationId, fromAgent: respondingAgentName, toAgent: mentionedUser.name },
-                'Ticket #43777: Agent @mention delegation failed');
-            });
-          } else {
-            apiLogger.debug({ conversationId, slug: mentionSlug, userName: mentionedUser.name },
-              'Ticket #43777: Agent mentioned a human user — no delegation (human only)');
-          }
-        } else {
-          const fallbackAgent = await resolveAgentUser(mentionSlug, convForSpace?.space_id || null);
-          if (fallbackAgent) {
-            const fallbackAgentId = fallbackAgent.id || fallbackAgent.managed_by_agent_row_id || fallbackAgent.name;
-            if (fallbackAgent.id === agent.id) return;
-            if (chain.agentIds.has(fallbackAgentId)) {
-              apiLogger.warn({ conversationId, fromAgent: respondingAgentName, toAgent: fallbackAgent.name, toAgentId: fallbackAgentId, chainAgents: [...chain.agentIds] },
-                'ADR-077: Circular delegation detected (fallback) — agent already in chain, skipping');
-              return;
-            }
-            if (fallbackAgent.id) await autoJoinAgentToConversation(Number(conversationId), fallbackAgent.id, { source: 'agent_delegation' });
-            apiLogger.info({ conversationId, fromAgent: respondingAgentName, toAgent: fallbackAgent.name, delegationDepth: chain.depth },
-              'Ticket #43777: Delegating to @mentioned agent (fallback resolution)');
-            chain.agentIds.add(fallbackAgentId);
-            conversationLock.withLock(Number(conversationId), () =>
-              executeAgentResponse(Number(conversationId), fallbackAgent, userId, { ...options, message_content: responseText })
-            ).catch(delegateErr => {
-              apiLogger.error({ err: delegateErr.message, conversationId, fromAgent: respondingAgentName, toAgent: fallbackAgent.name },
-                'Ticket #43777: Agent @mention delegation (fallback) failed');
-            });
-          } else {
-            apiLogger.debug({ conversationId, slug: mentionSlug }, 'Ticket #43777: No agent found for @mention in response');
-          }
-        }
+        const command = token.startsWith('/') && commands.find(c => c.slug === mentionSlug);
+        const spaceId = convForSpace?.space_id;
+        const resolved = command ? null : await resolveMentionedUser(mentionSlug, spaceId);
+        const target = command ? await findAiAgentByCommand(mentionSlug, spaceId)
+          : resolved?.isAgent ? resolved.user : null;
+        if (!target) return;
+        const targetId = target.managed_by_agent_row_id || target.id || target.name;
+        if (chain.agentIds.has(targetId)) return;
+        chain.agentIds.add(targetId);
+        if (target.id) await autoJoinAgentToConversation(Number(conversationId), target.id, { source: 'agent_delegation' });
+        await conversationLock.withLock(Number(conversationId), () =>
+          executeAgentResponse(Number(conversationId), target, userId, {
+            ...options, invocation_type: command ? 'command' : 'mention',
+            message_content: command ? resolveCommandContent(responseText, target, command.commandIndex) : responseText,
+          })
+        );
       } catch (mentionErr) {
         apiLogger.error({ err: mentionErr.message, conversationId, slug: mentionSlug }, 'Ticket #43777: Error processing @mention delegation');
       }

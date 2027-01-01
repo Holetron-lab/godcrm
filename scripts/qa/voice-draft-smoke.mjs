@@ -39,9 +39,15 @@ try {
       requestFailures.push(request.url());
     });
     let segments = 0;
+    let refinements = 0;
     await page.route('**/api/v3/ai/transcribe', route => {
+      const { engine } = route.request().postDataJSON();
+      if (engine === 'tinyasr-final') {
+        refinements++;
+        return route.fulfill({ json: { success: true, data: { data: { engine: 'tinyasr', text: 'Complete sentence.' } } } });
+      }
       segments++;
-      return route.fulfill({ json: { success: true, data: { text: `Phrase ${segments}` } } });
+      return route.fulfill({ json: { success: true, data: { text: `Phrase ${segments}`, engine } } });
     });
     const composer = page.getByRole('region', { name: 'Composer', exact: true });
     const draft = composer.getByRole('textbox');
@@ -51,9 +57,12 @@ try {
     await mic.click();
     await page.waitForFunction(() => document.querySelector('textarea')?.value.includes('Phrase 1'));
     assert.ok(await stop.isVisible(), 'Transcription arrives while recording');
+    if (width === 390) await draft.fill('Manual edit');
     await stop.focus(); await page.keyboard.press('Enter');
     await mic.waitFor();
-    assert.equal(await draft.inputValue(), 'Typed draft Phrase 1 Phrase 2');
+    const expected = width === 390 ? 'Manual edit Phrase 2' : 'Typed draft Complete sentence.';
+    assert.equal(await draft.inputValue(), expected);
+    assert.equal(refinements, width === 390 ? 0 : 1);
     assert.equal(await page.getByLabel('Sent messages').textContent(), '[]');
     assert.equal(await page.getByLabel('Recording count').textContent(), '1');
     await draft.fill(`${await draft.inputValue()} edited`);
@@ -61,12 +70,12 @@ try {
     await stop.waitFor();
     await stop.click();
     await mic.waitFor();
-    assert.equal(await draft.inputValue(), 'Typed draft Phrase 1 Phrase 2 edited Phrase 3');
+    assert.equal(await draft.inputValue(), expected + ' edited Phrase 3');
     assert.equal(await page.getByLabel('Recording count').textContent(), '2');
     assert.equal(await page.getByLabel('Sent messages').textContent(), '[]');
     await page.screenshot({ path: join(artifacts, `${width}.png`) });
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    assert.equal(await page.getByLabel('Sent messages').textContent(), '["Typed draft Phrase 1 Phrase 2 edited Phrase 3"]');
+    assert.deepEqual(JSON.parse(await page.getByLabel('Sent messages').textContent()), [expected + ' edited Phrase 3']);
     await fixture.assertStable();
     assert.deepEqual(requestFailures, []);
     console.log(`PASS ${width}: live transcription, stop without send, repeat, edited draft, explicit send`);

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { WIDGET_STRIP_RISE } from '../nodes/TableWidgetStrips';
 import { useStore, useViewport } from '@xyflow/react';
 import type { SchemaNode, TableNode } from '../../types/schema-editor.types';
@@ -57,6 +57,7 @@ const generateBoundaryPath = (b: TableBoundary, style: PathStyle): string => {
 };
 
 export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = false }: ProjectBoundariesProps) => {
+  const instanceId = useId();
   const { x, y, zoom } = useViewport();
   const viewportWidth = useStore(state => state.width);
   const viewportHeight = useStore(state => state.height);
@@ -213,8 +214,13 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
       >
         <g transform={`translate(${x}, ${y}) scale(${zoom})`}>
           {Array.from(projectGroups.entries()).map(([projectId, group]) => {
-            const maskId = `project-mask-${projectId}`;
-            const clipId = `project-clip-${projectId}`;
+            if (group.visibleBoundaries.length === 0) return generateConnectionLines(group.boundaries, group.color);
+            const maskId = `${instanceId}-project-mask-${projectId}`;
+            const left = Math.min(...group.visibleBoundaries.map(b => b.x)) - 2;
+            const top = Math.min(...group.visibleBoundaries.map(b => b.y)) - 2;
+            const right = Math.max(...group.visibleBoundaries.map(b => b.x + b.width)) + 2;
+            const bottom = Math.max(...group.visibleBoundaries.map(b => b.y + b.height)) + 2;
+            const maskBounds = { x: left, y: top, width: right - left, height: bottom - top };
             
             return (
               <g key={`project-${projectId}`}>
@@ -222,16 +228,9 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
               {generateConnectionLines(group.boundaries, group.color)}
               
               <defs>
-                {/* Clip path for unified fill */}
-                <clipPath id={clipId}>
-                  {group.visibleBoundaries.map(b => (
-                    <path key={`clip-${b.id}`} d={generateBoundaryPath(b, pathStyle)} />
-                  ))}
-                </clipPath>
-                
                 {/* Mask for stroke - shows only outer edges */}
-                <mask id={maskId}>
-                  <rect x="-100000" y="-100000" width="200000" height="200000" fill="white" />
+                <mask id={maskId} maskUnits="userSpaceOnUse" {...maskBounds}>
+                  <rect {...maskBounds} fill="white" />
                   {group.visibleBoundaries.map(b => {
                     const inset = 1.5;
                     const insetB = { ...b, x: b.x + inset, y: b.y + inset, width: b.width - inset * 2, height: b.height - inset * 2 };
@@ -240,15 +239,12 @@ export const ProjectBoundaries = ({ nodes, projectColors, showConnectionLines = 
                 </mask>
               </defs>
               
-              {/* Unified fill */}
-              <rect
-                x={-100000}
-                y={-100000}
-                width={200000}
-                height={200000}
+              {/* One compound path fills overlaps once without a canvas-sized clip surface. */}
+              <path
+                d={group.visibleBoundaries.map(b => generateBoundaryPath(b, pathStyle)).join(' ')}
+                fillRule="nonzero"
                 fill={group.color}
                 fillOpacity={opacity * 0.25}
-                clipPath={`url(#${clipId})`}
               />
               
               {/* Unified stroke */}

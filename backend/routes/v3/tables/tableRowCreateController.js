@@ -18,7 +18,7 @@ import { resolveSelectValues } from '../../../services/SelectValueResolver.js';
 import { guardRowKeys, unknownKeysMessage } from '../../../services/row-schema-guard.js';
 import { normalizeTypedCells, NORMALIZED_CELL_TYPES } from '../../../services/cellNormalizers.js';
 import { coerceDataObject } from '../../../services/agent-tools/coerceDataInput.js';
-import { checkTableAccess, requireTableWriteAccess } from './helpers.js';
+import { accountRole, canManageAccountRole, checkTableAccess, requireTableWriteAccess } from './helpers.js';
 import { validateVerificationSettingsAtom } from '../../../services/verification/applyOverrideValidator.js';
 import { validateTicketRefAtom } from '../../../services/atoms/ticket-ref-serializer.js';
 import { validateWidgetAtomRecursion } from '../../../services/atoms/widget-atom-recursion-guard.js';
@@ -52,7 +52,7 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
       }
     }
 
-    apiLogger.debug({ tableId, data }, 'POST row request');
+    apiLogger.debug({ tableId, dataKeys: Object.keys(data) }, 'POST row request');
 
     const table = await dbGet(`
       SELECT id, data_source_id, source_table_name, source_id_column, is_system, sync_target, project_id, name,
@@ -138,9 +138,9 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
           }
         });
 
-        apiLogger.debug({ normalizedData }, 'POST users normalizedData');
-
-        const { email, name, role, password_hash } = normalizedData;
+        const { email, name, role = 'user', password_hash } = normalizedData;
+        if (!accountRole.safeParse(role).success) return badRequest(res, 'Invalid account role');
+        if (!await canManageAccountRole(req.user, table, role)) return forbidden(res, 'Cannot assign account roles');
 
         if (!email || !name) {
           return badRequest(res, 'Email and name are required');
@@ -159,7 +159,7 @@ router.post('/tables/:tableId/rows', requireTableWriteAccess, async (req, res) =
         const result = await dbRun(`
           INSERT INTO users (email, name, role, password_hash, encryption_key_encrypted, email_verified, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ${sqlNow()}, ${sqlNow()})
-        `, [email, name, role || 'user', hashedPassword, encryption_key_encrypted, toBool(false)]);
+        `, [email, name, role, hashedPassword, encryption_key_encrypted, toBool(false)]);
 
         return created(res, { id: result.lastInsertRowid || result.lastID }, 'User created successfully');
       }

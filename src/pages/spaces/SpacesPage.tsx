@@ -95,7 +95,7 @@ const SpacesPage = () => {
                 GOD CRM
               </h1>
               <p className="mt-0.5 text-xs text-[var(--text-tertiary)] tracking-wide">
-                Generative Orchestration & Development · Critical Resource Manager
+                {t('common.brand.full')}
               </p>
             </div>
             <button

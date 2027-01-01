@@ -1,5 +1,12 @@
+// Brand names intentionally stay in English in every locale.
+const brand = {
+  crm: 'Context · Rights · Memory',
+  full: 'Generative Orchestration & Development · Context · Rights · Memory',
+} as const;
+
 export const common = {
   en: {
+    brand,
     language: 'Language',
     loading: 'Loading...',
     cancel: 'Cancel',
@@ -25,6 +32,7 @@ export const common = {
     matches: 'matches',
   },
   ru: {
+    brand,
     language: 'Язык',
     loading: 'Загрузка...',
     cancel: 'Отмена',
@@ -49,4 +57,7 @@ export const common = {
     total: 'Всего',
     matches: 'совп.',
   },
+  fr: { brand },
+  de: { brand },
+  zh: { brand },
 } as const;

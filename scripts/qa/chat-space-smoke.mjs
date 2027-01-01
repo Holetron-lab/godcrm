@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
+import { expect } from '@playwright/test';
 import { createFixtureServer, openFixture } from './browser-fixture.mjs';
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -49,13 +50,35 @@ try {
     await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     await page.getByText('Design #12', { exact: true }).waitFor();
+    const project = page.getByRole('combobox', { name: 'Проект чата', exact: true });
+    await expect(project).toBeVisible();
+    await expect(project).toBeEnabled();
+    assert.deepEqual(await project.locator('option').allTextContents(), ['Без проекта', 'Design project #121']);
+    await project.selectOption('121');
+    await expect(project).toHaveValue('121');
+    await expect(project).toBeEnabled();
     await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.getAttribute('title') === 'Ещё');
+    await page.getByRole('button', { name: 'Ещё' }).click();
+    await page.getByRole('menuitem', { name: 'Настройки чата' }).click();
+    await expect(project).toHaveValue('121');
+    await project.selectOption('');
+    await expect(project).toHaveValue('');
+    await expect(project).toBeEnabled();
+    await project.selectOption('121');
+    await expect(project).toHaveValue('121');
+    await expect(project).toBeEnabled();
+    await opener.click();
+    await select.selectOption('11');
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await expect(project).toHaveValue('');
+    assert.deepEqual(await project.locator('option').allTextContents(), ['Без проекта', 'Development project #111']);
     await fixture.assertStable();
-    evidence.push({ width, keyboard: 'PASS', accessibility: 'PASS', savedSpace: 12, console: 'clean' });
+    evidence.push({ width, keyboard: 'PASS', accessibility: 'PASS', projectSelection: 'PASS', projectResetOnSpaceChange: 'PASS', console: 'clean' });
     await page.close();
   }
-  for (const variant of ['participant', 'empty']) {
+  for (const variant of ['participant', 'empty', 'bound', 'save-error']) {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     const opener = page.getByRole('button', { name: 'Выбрать Space', exact: true });
     const fixture = await openFixture({ server, page, entry: `${entry}?variant=${variant}`, ready: page.getByRole('button', { name: 'Ещё' }) });
@@ -64,6 +87,20 @@ try {
     if (variant === 'participant') {
       await page.getByText('Владелец чата должен выбрать Space', { exact: true }).waitFor();
       assert.equal(await opener.isDisabled(), true);
+    } else if (variant === 'bound') {
+      await expect(page.getByRole('combobox', { name: 'Проект чата', exact: true })).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Проект чата', exact: true })).toBeDisabled();
+      await expect(opener).toBeDisabled();
+    } else if (variant === 'save-error') {
+      await opener.click();
+      await page.getByLabel('Выберите Space', { exact: true }).selectOption('11');
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+      const project = page.getByRole('combobox', { name: 'Проект чата', exact: true });
+      await expect(project).toBeEnabled();
+      await project.selectOption('111');
+      await expect(page.getByRole('alert')).toHaveText('Не удалось загрузить или сохранить проект чата.');
+      await expect(project).toHaveValue('');
+      await expect(project).toBeEnabled();
     } else {
       await opener.click();
       await page.getByText('Нет доступных Spaces. Нужны права владельца или администратора Space.', { exact: true }).waitFor();
@@ -73,6 +110,14 @@ try {
     evidence.push({ variant, result: 'PASS' });
     await page.close();
   }
+} catch (error) {
+  for (const context of browser?.contexts() ?? []) {
+    for (const page of context.pages()) {
+      console.error(await page.locator('body').innerText());
+      await page.screenshot({ path: join(artifacts, 'failure.png') });
+    }
+  }
+  throw error;
 } finally {
   await browser?.close();
   await server.close();

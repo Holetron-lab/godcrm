@@ -53,21 +53,25 @@ export function MailMessageChip({ mailRef }: MailMessageChipProps) {
     <button
       type="button"
       onClick={openInReader}
-      className="flex w-full items-center gap-2 px-2.5 py-1.5 rounded-lg text-left bg-[rgba(59,130,246,0.08)] border border-[rgba(59,130,246,0.2)] hover:bg-[rgba(59,130,246,0.12)] transition-colors"
+      className="flex w-full items-center gap-2 px-2.5 py-1.5 rounded-lg text-left bg-[var(--bg-secondary)] border border-[var(--border-primary)] hover:bg-[var(--bg-tertiary)] transition-colors"
       title={`${sender} · ${subject}${when ? ` · ${when}` : ''}`}
     >
-      <Mail className="w-3.5 h-3.5 flex-shrink-0 text-blue-400" aria-hidden="true" />
+      <Mail className="w-3.5 h-3.5 flex-shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1.5">
-          <span className={`text-xs truncate ${mailRef.read ? 'text-blue-300' : 'font-semibold text-blue-200'}`}>
+          <span className={`text-xs truncate ${mailRef.read ? 'text-[var(--text-primary)]' : 'font-semibold text-[var(--text-primary)]'}`}>
             {sender}
           </span>
           {hasAttachments && (
-            <Paperclip className="w-3 h-3 flex-shrink-0 text-blue-400/70" aria-label={t('mail.chip.hasAttachments')} />
+            <Paperclip className="w-3 h-3 flex-shrink-0 text-[var(--text-secondary)]" aria-label={t('mail.chip.hasAttachments')} />
           )}
-          {when && <span className="ml-auto text-[10px] flex-shrink-0 text-blue-400/60">{when}</span>}
+          {when && <span className="ml-auto text-[10px] flex-shrink-0 text-[var(--text-secondary)]">{when}</span>}
         </div>
-        <div className="text-[11px] truncate text-blue-300/80">{subject}</div>
+        {mailRef.fromName && mailRef.fromAddress && <div className="break-all text-xs text-[var(--text-secondary)]">{mailRef.fromAddress}</div>}
+        <div className="break-words text-sm font-medium text-[var(--text-primary)]">{subject}</div>
+        <div className={`mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)] ${mailRef.quoteText ? 'border-l-2 border-current pl-3' : ''}`}>
+          {mailRef.quoteText ?? mailRef.bodyText ?? mailRef.preview}
+        </div>
       </div>
     </button>
   );

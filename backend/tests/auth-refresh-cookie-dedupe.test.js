@@ -99,6 +99,24 @@ describe('POST /auth/refresh — duplicate cookies from another *.godcrm.ai box'
     expect(res.body.error?.code ?? res.body.code).toBe('NO_REFRESH_TOKEN');
   });
 
+  test('session probe without credentials → anonymous, no tokens issued', async () => {
+    const res = await request(app).post('/api/v3/auth/refresh').set('X-Session-Probe', '1');
+    expect(res.status).toBe(204);
+    expect(res.text).toBe('');
+    expect(setCookies(res)).toHaveLength(0);
+  });
+
+  test('session probe restores a valid cookie but rejects expired or invalid credentials', async () => {
+    const probe = () => request(app).post('/api/v3/auth/refresh').set('X-Session-Probe', '1');
+    const res = await probe().set('Cookie', `godcrm_refresh=${ownToken(fx.userId)}`).expect(200);
+    expect(res.body.data.user.id).toBe(fx.userId);
+    expect(res.body.data.accessToken).toBeTruthy();
+
+    const expired = jwt.sign({ id: fx.userId, type: 'refresh' }, JWT_SECRET, { expiresIn: -1 });
+    await probe().set('Cookie', `godcrm_refresh=${expired}`).expect(401);
+    await probe().send({ refreshToken: 'invalid' }).expect(401);
+  });
+
   test('body refreshToken still works as a fallback', async () => {
     const res = await request(app)
       .post('/api/v3/auth/refresh')

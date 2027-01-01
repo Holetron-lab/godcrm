@@ -66,7 +66,7 @@ export function useVoiceNote(options: Options) {
       if (!note.fileId) {
         note.target = await note.resolveTarget();
         note.assertTargetActive?.();
-        const result = await filesApi.upload([note.file], { spaceId: note.target.spaceId });
+        const result = await filesApi.upload([note.file], note.target);
         const uploaded = Array.isArray(result) ? result[0] : result;
         if (!uploaded?.id) throw new Error(t('aiChat.ui.attachmentUploadFailed'));
         note.fileId = uploaded.id;

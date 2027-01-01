@@ -94,16 +94,11 @@ export const useAuthStore = create<AuthStore>()(
           }
         }
         
-        // Try to refresh session using cookie
-        try {
-          const response = await authApi.refresh();
-          apiClient.setAccessToken(response.data.accessToken);
-          set({ user: response.data.user, token: response.data.accessToken, initialized: true });
-        } catch {
-          // Refresh also failed - clear everything and redirect to login
-          apiClient.setAccessToken(null);
-          set({ token: null, user: null, initialized: true });
-        }
+        // A valid HttpOnly cookie can restore the session even without a persisted token.
+        const session = await authApi.restoreSession().catch(() => null);
+        const nextToken = session?.data?.accessToken ?? null;
+        apiClient.setAccessToken(nextToken);
+        set({ token: nextToken, user: session?.data?.user ?? null, initialized: true });
       },
       async refreshSession() {
         try {

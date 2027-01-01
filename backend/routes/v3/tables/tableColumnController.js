@@ -6,7 +6,7 @@ import express from 'express';
 import { dbAll, dbGet } from '../../../database/connection.js';
 import { apiLogger } from '../../../utils/logger.js';
 import { success, error } from '../../../utils/response.js';
-import { mapPostgresTypeToInternal, filterColumnsByRole, resolveUserRoleForTable } from './helpers.js';
+import { mapPostgresTypeToInternal, filterColumnsByRole, isGlobalUsersTable, resolveUserRoleForTable } from './helpers.js';
 
 const router = express.Router();
 
@@ -26,7 +26,7 @@ router.get('/tables/:tableId/columns', async (req, res) => {
 
     // Check if table has external data source and get project_id
     const table = await dbGet(`
-      SELECT data_source_id, source_table_name, project_id
+      SELECT data_source_id, source_table_name, project_id, is_system, sync_target
       FROM universal_tables
       WHERE id = ?
     `, [tableId]);
@@ -136,7 +136,19 @@ router.get('/tables/:tableId/columns', async (req, res) => {
       });
 
       // Apply role-based and granular column filtering
-      const filteredColumns = filterColumnsByRole(columns, userRole, userAccessData);
+      let filteredColumns = filterColumnsByRole(columns, userRole, userAccessData);
+      // Only the admin Users grid shows account roles. Other spaces show membership.
+      if (await isGlobalUsersTable(table)) {
+        filteredColumns = filteredColumns.filter(col => col.name !== 'created_at');
+        const role = filteredColumns.find(col => col.name === 'role');
+        if (role) {
+          role.config ??= {};
+          const options = role.config.options ??= [];
+          for (const option of [{ label: 'Viewer', value: 'viewer' }, { label: 'Blocked', value: 'blocked' }]) {
+            if (!options.some(o => (o?.value ?? o) === option.value)) options.push(option);
+          }
+        }
+      }
 
       apiLogger.debug({ total: columns.length, filtered: filteredColumns.length, userRole }, "External table columns filtered");
       apiLogger.debug({ columns: filteredColumns.slice(0, 3).map(c => ({ name: c.name, display_name: c.display_name })) }, 'First 3 columns with displayName');

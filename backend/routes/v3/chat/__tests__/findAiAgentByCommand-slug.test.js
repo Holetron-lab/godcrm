@@ -3,7 +3,7 @@
 // own `slug` key, not only by the slug derived from `name`. Before this,
 // `<</marketer>>` never matched "Marketing Strategist" (name-slug
 // `marketing-strategist`) even though the row carries slug = marketer.
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 
 const rows = [
   { row_id: 44465, data: JSON.stringify({ name: 'Marketing Strategist', slug: 'marketer', status: 'active' }) },
@@ -25,24 +25,32 @@ vi.mock('../chatAgentSubAgents.js', () => ({
 }));
 
 const { findAiAgentByCommand } = await import('../chatAgentHelpers.js');
+const { dbAll } = await import('../chatShared.js');
 
 describe('findAiAgentByCommand', () => {
+  const spaceId = 11;
+
+  afterEach(() => {
+    expect(dbAll).toHaveBeenCalledWith(expect.any(String), [spaceId]);
+    dbAll.mockClear();
+  });
+
   it('matches the row slug', async () => {
-    const agent = await findAiAgentByCommand('marketer');
+    const agent = await findAiAgentByCommand('marketer', spaceId);
     expect(agent?.managed_by_agent_row_id).toBe(44465);
     expect(agent._agentConfig.slug).toBe('marketer');
   });
 
   it('still matches the name-derived slug when the row has no slug', async () => {
-    const agent = await findAiAgentByCommand('table-architect');
+    const agent = await findAiAgentByCommand('table-architect', spaceId);
     expect(agent?.managed_by_agent_row_id).toBe(33487);
   });
 
   it('skips inactive agents even on a slug match', async () => {
-    expect(await findAiAgentByCommand('cryptoralph-ton')).toBeNull();
+    expect(await findAiAgentByCommand('cryptoralph-ton', spaceId)).toBeNull();
   });
 
   it('returns null for an unknown command', async () => {
-    expect(await findAiAgentByCommand('nobody')).toBeNull();
+    expect(await findAiAgentByCommand('nobody', spaceId)).toBeNull();
   });
 });

@@ -23,7 +23,8 @@ import { cn } from '@/shared/utils/cn';
 import { MentionInput, MentionUser } from '../../MentionInput';
 import { RowBindingV2, BoundRow } from '../../RowBindingV2';
 import { FilesSourceInlineSelector } from '../../FilesSourceInlineSelector';
-import { filesApi, formatFileSize } from '@/features/files/api/filesApi';
+import { showToast } from '@/shared/hooks/useToast';
+import { filesApi, formatFileSize, type FileModel } from '@/features/files/api/filesApi';
 import type { TasksSourceConfig, FilesSourceConfig } from '../../AIChatPanel.types';
 import type { FavoritesConfig, AttachTabId } from '../types';
 import type { ChatMessage } from '../../../types';
@@ -33,19 +34,8 @@ import { formatCronLabel } from '../utils/scheduleRecurrence';
 import { QuoteChipStrip } from './QuoteChipStrip';
 import { ImageDraftAttachment } from './ImageDraftAttachment';
 import { AudioDraftAttachment } from './AudioDraftAttachment';
+import { ChatEmojiPicker } from './ChatEmojiPicker';
 import { RecordingWaveform } from './RecordingWaveform';
-
-/* ── Emoji data (Telegram-style categories) ───────────────── */
-const EMOJI_CATEGORIES = [
-  { label: 'aiChat.ui.frequent', icon: '🕐', emojis: ['👍', '❤️', '😂', '🔥', '👀', '✅', '🎉', '💯', '🤔', '😊', '👋', '🙏', '💪', '⭐', '🚀', '💡', '👏', '🤝', '💫', '✨'] },
-  { label: 'aiChat.ui.faces', icon: '😀', emojis: ['😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '😉', '😊', '😇', '🥰', '😍', '🤩', '😘', '😗', '😚', '😙', '🥲', '😋', '😛', '😜', '🤪', '😝', '🤑', '🤗', '🤭', '🤫', '🤔', '😐', '😑', '😶', '😏', '😒', '🙄', '😬', '🤥', '😌', '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢', '🤮', '🥴', '😵', '🤯', '🤠', '🥳', '🥸', '😎', '🤓', '🧐', '😤', '😡', '🤬', '😈', '👿', '💀', '☠️', '💩', '🤡', '👹', '👺', '👻', '👽', '🤖', '🎃', '😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾'] },
-  { label: 'aiChat.ui.gestures', icon: '👋', emojis: ['👋', '🤚', '🖐️', '✋', '🖖', '👌', '🤌', '🤏', '✌️', '🤞', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕', '👇', '☝️', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌', '👐', '🤲', '🤝', '🙏', '✍️', '💅', '🤳', '💪', '🦾', '🦿', '🦵', '🦶', '👂', '🦻', '👃', '👶', '👧', '🧑', '👱'] },
-  { label: 'aiChat.ui.animals', icon: '🐶', emojis: ['🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🙈', '🙉', '🙊', '🐔', '🐧', '🐦', '🐤', '🦆', '🦅', '🦉', '🦇', '🐺', '🐗', '🐴', '🦄', '🐝', '🪱', '🐛', '🦋', '🐌', '🐞', '🐜', '🪰', '🪲', '🪳', '🦟', '🦗', '🕷️', '🐢', '🐍', '🦎', '🦂', '🐠', '🐟', '🐡', '🐬', '🐳', '🐋', '🦈', '🐙', '🐚'] },
-  { label: 'aiChat.ui.food', icon: '🍔', emojis: ['🍏', '🍎', '🍐', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🫐', '🍈', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🍆', '🥑', '🥦', '🥬', '🥒', '🌶️', '🫑', '🌽', '🥕', '🧄', '🧅', '🥔', '🍠', '🥐', '🍞', '🥖', '🥨', '🧀', '🥚', '🍳', '🧈', '🥞', '🧇', '🥩', '🍗', '🍖', '🌭', '🍔', '🍟', '🍕', '🫔', '🌮', '🌯', '🫕', '🥗', '🍝', '🍜', '🍲', '🍛', '🍣', '🍱', '🍙', '🍘'] },
-  { label: 'aiChat.ui.symbols', icon: '❤️', emojis: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '⭐', '🌟', '✨', '💫', '🔥', '💥', '💢', '💦', '💨', '🕳️', '💣', '💬', '👁️‍🗨️', '🗨️', '🗯️', '💭', '❗', '❓', '❕', '❔', '‼️', '⁉️', '💤', '🎵', '🎶', '🔔', '📢', '📣', '💹', '🏷️'] },
-  { label: 'aiChat.ui.travel', icon: '✈️', emojis: ['🚗', '🚕', '🚙', '🚌', '🚎', '🏎️', '🚓', '🚑', '🚒', '🚐', '🛻', '🚚', '🚛', '🚜', '🛵', '🏍️', '🚲', '🛴', '🛹', '🚁', '✈️', '🛩️', '🚀', '🛸', '🚢', '⛵', '🚤', '🛥️', '⛴️', '🏠', '🏡', '🏢', '🏣', '🏥', '🏦', '🏨', '🏩', '🏪', '🏫', '🏬', '🏭', '🏯', '🏰', '💒', '🗼', '🗽', '⛪', '🕌', '🛕', '🕍', '🗾', '🎑', '🏞️', '🌅', '🌄', '🌠', '🎇', '🎆', '🌇', '🌆'] },
-  { label: 'aiChat.ui.objects', icon: '💻', emojis: ['⌚', '📱', '💻', '⌨️', '🖥️', '🖨️', '🖱️', '🖲️', '🕹️', '🗜️', '💽', '💾', '💿', '📀', '📷', '📸', '📹', '🎥', '📽️', '🎞️', '📞', '☎️', '📟', '📠', '📺', '📻', '🎙️', '🎚️', '🎛️', '🧭', '⏱️', '⏲️', '⏰', '🕰️', '⌛', '📡', '🔋', '🔌', '💡', '🔦', '🕯️', '🪔', '🧯', '🛢️', '💸', '💵', '💴', '💶', '💷', '🪙', '💰', '💳', '🔑', '🗝️', '🔒', '🔓', '🔏', '🔐'] },
-];
 
 /* ── Format helpers ────────────────────────────────────────── */
 type FormatAction = 'bold' | 'italic' | 'strike' | 'spoiler' | 'code' | 'codeblock';
@@ -76,7 +66,10 @@ interface InputAreaProps {
   setAttachTab: (v: AttachTabId) => void;
   filesSource: FilesSourceConfig | undefined;
   updateFilesSource: (v: FilesSourceConfig | undefined) => void;
-  projectFiles: any[];
+  filesSpaceId?: number;
+  filesProjectId?: number | null;
+  attachStoredFile?: (file: FileModel) => Promise<void>;
+  projectFiles: FileModel[];
   isLoadingFiles: boolean;
   filesSearch: string;
   setFilesSearch: (v: string) => void;
@@ -145,7 +138,7 @@ export function InputArea(props: InputAreaProps) {
     inputValue, setInputValue, attachments, setAttachments, mentionedUsers, setMentionedUsers,
     messageBoundRows, setMessageBoundRows,
     showFilePicker, setShowFilePicker, attachTab, setAttachTab,
-    filesSource, updateFilesSource, projectFiles, isLoadingFiles, filesSearch, setFilesSearch,
+    filesSource, filesSpaceId, filesProjectId, attachStoredFile, updateFilesSource, projectFiles, isLoadingFiles, filesSearch, setFilesSearch,
     effectiveSpaceId, tasksSource, favoritesConfig,
     chatPartner, hasSlashCommand, thinkingEnabled, setThinkingEnabled,
     agentMode, setAgentMode, markdownEnabled, setMarkdownEnabled,
@@ -175,6 +168,18 @@ export function InputArea(props: InputAreaProps) {
   const hasPendingSchedule = !!pendingScheduleDate || !!pendingSeries;
   const clearPendingSchedule = () => { setPendingScheduleDate(null); setPendingSeries(null); };
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [inputHeight, setInputHeight] = useState<number>();
+  const resizeStart = useRef<{ y: number; height: number } | null>(null);
+  const [viewportHeight, setViewportHeight] = useState(() => window.visualViewport?.height ?? window.innerHeight);
+  useEffect(() => {
+    const viewport = window.visualViewport ?? window;
+    const updateHeight = () => setViewportHeight(window.visualViewport?.height ?? window.innerHeight);
+    viewport.addEventListener('resize', updateHeight);
+    return () => viewport.removeEventListener('resize', updateHeight);
+  }, []);
+  const maxInputHeight = Math.max(48, Math.min(320, viewportHeight * 0.4));
+  const resizeInput = (height: number) => setInputHeight(Math.max(48, Math.min(maxInputHeight, height)));
+
   const sourceUploadInputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
 
@@ -182,21 +187,23 @@ export function InputArea(props: InputAreaProps) {
   const handleSourceUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!files.length || !filesSource) return;
+    if (!files.length || !filesSpaceId) return;
     setIsUploadingToSource(true);
     try {
       await filesApi.upload(files, {
-        spaceId: effectiveSpaceId,
-        projectId: filesSource.projectId,
-        tableId: filesSource.tableId,
+        spaceId: filesSpaceId,
+        ...(currentConversationId
+          ? { conversationId: currentConversationId }
+          : { projectId: filesSource?.projectId, tableId: filesSource?.tableId }),
       });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
       await queryClient.invalidateQueries({ queryKey: ['project-files'] });
-    } catch (err) {
-      console.error('[InputArea] upload to filesSource failed', err);
+    } catch {
+      showToast(t('aiChat.ui.attachmentUploadFailed'), 'error');
     } finally {
       setIsUploadingToSource(false);
     }
-  }, [filesSource, effectiveSpaceId, queryClient]);
+  }, [filesSource, filesSpaceId, currentConversationId, queryClient, t]);
 
   // Pick up initialScheduleDate from parent (e.g. when editing a scheduled message)
   useEffect(() => {
@@ -260,7 +267,7 @@ export function InputArea(props: InputAreaProps) {
       onScheduleMessage(pendingScheduleDate, pendingSeries).then(() => {
         setPendingScheduleDate(null);
         setPendingSeries(null);
-      });
+      }).catch(() => showToast(t('aiChat.ui.sendMessageFailed'), 'error'));
       return;
     }
     if (moveMessages.length > 0) {
@@ -272,7 +279,7 @@ export function InputArea(props: InputAreaProps) {
       }
     }
     handleSubmit(e);
-  }, [isRecording, isTranscribing, pendingScheduleDate, pendingSeries, onScheduleMessage, handleSubmit, moveMessages, currentConversationId, onMoveAttempt]);
+  }, [isRecording, isTranscribing, pendingScheduleDate, pendingSeries, onScheduleMessage, handleSubmit, moveMessages, currentConversationId, onMoveAttempt, t]);
 
   if (panelMode === 'fullscreen') return null;
 
@@ -407,7 +414,7 @@ export function InputArea(props: InputAreaProps) {
           <div className="min-h-[260px]">
 
           {attachTab === 'files' && (
-            filesSource ? (
+            filesSpaceId && (filesSpaceId !== effectiveSpaceId || filesProjectId || filesSource || projectFiles.length || isLoadingFiles) ? (
               <>
                 <input
                   ref={sourceUploadInputRef}
@@ -431,7 +438,7 @@ export function InputArea(props: InputAreaProps) {
                       type="button"
                       onClick={() => sourceUploadInputRef.current?.click()}
                       disabled={isUploadingToSource}
-                      title={t('aiChat.ui.uploadTo', { name: filesSource.tableName })}
+                      title={t('aiChat.ui.uploadTo', { name: filesSource?.tableName || t('aiChat.ui.files') })}
                       className="p-2 rounded-lg transition-colors flex-shrink-0 border bg-[var(--bg-tertiary)] text-[var(--color-primary-500)] border-[var(--border-primary)] hover:bg-[var(--color-primary-500)]/10 disabled:opacity-50"
                     >
                       {isUploadingToSource
@@ -448,21 +455,24 @@ export function InputArea(props: InputAreaProps) {
                   ) : (
                     projectFiles.filter(file => {
                       if (!filesSearch.trim()) return true;
-                      return (file.name || file.originalName || file.original_name || '').toLowerCase().includes(filesSearch.toLowerCase());
+                      return (file.original_name || file.originalName || file.name || '').toLowerCase().includes(filesSearch.toLowerCase());
                     }).map(file => (
-                      <button key={file.id} onClick={() => {
-                        if (filesSource.tableId) {
-                          setMessageBoundRows(prev => [...prev, {
-                            table_id: filesSource.tableId, row_id: parseInt(file.id) || 0,
-                            table_name: filesSource.tableName, table_icon: filesSource.tableIcon || '📁',
-                            row_title: file.name || file.originalName || file.original_name || 'File'
-                          }]);
+                      <button key={file.id} type="button" disabled={isUploadingToSource} onClick={async () => {
+                        if (!attachStoredFile) return;
+                        setIsUploadingToSource(true);
+                        try {
+                          await attachStoredFile(file);
+                          setShowFilePicker(false);
+                          setFilesSearch('');
+                        } catch {
+                          showToast(t('aiChat.ui.attachmentUploadFailed'), 'error');
+                        } finally {
+                          setIsUploadingToSource(false);
                         }
-                        setShowFilePicker(false); setFilesSearch('');
                       }} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-tertiary)] border-b border-[var(--border-secondary)] last:border-0 transition-colors">
                         <span className="text-base flex-shrink-0">{getFileIcon(file.mimeType || file.mime_type || '')}</span>
                         <div className="flex-1 min-w-0">
-                          <div className="text-xs text-[var(--text-primary)] truncate">{file.name || file.originalName || file.original_name}</div>
+                          <div className="text-xs text-[var(--text-primary)] truncate">{file.original_name || file.originalName || file.name}</div>
                           <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-tertiary)]">
                             <span>{formatFileSize(file.size)}</span><span>·</span>
                             <span>{(file.mimeType || file.mime_type || 'unknown').split('/').pop()}</span>
@@ -585,8 +595,30 @@ export function InputArea(props: InputAreaProps) {
       )}
 
       {/* ═══ Input Box ═══ */}
-      <div className="bg-[var(--bg-tertiary)] rounded-xl border border-[var(--border-primary)] overflow-hidden">
+      <div className="relative bg-[var(--bg-tertiary)] rounded-xl border border-[var(--border-primary)] overflow-hidden">
         <form onSubmit={handleActualSubmit}>
+          <div role="slider" tabIndex={0} aria-label={t('aiChat.ui.messageInputHeight')}
+            aria-orientation="vertical" aria-valuemin={48} aria-valuemax={maxInputHeight}
+            aria-valuenow={Math.max(48, Math.min(maxInputHeight, inputHeight ?? 48))}
+            className="absolute inset-x-0 top-0 z-10 h-2 cursor-ns-resize touch-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary-500)]"
+            onPointerDown={event => {
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              resizeStart.current = { y: event.clientY, height: textareaRef.current?.offsetHeight ?? 48 };
+            }}
+            onPointerMove={event => {
+              if (resizeStart.current) resizeInput(resizeStart.current.height + resizeStart.current.y - event.clientY);
+            }}
+            onPointerUp={event => { resizeStart.current = null; event.currentTarget.releasePointerCapture(event.pointerId); }}
+            onPointerCancel={() => { resizeStart.current = null; }}
+            onLostPointerCapture={() => { resizeStart.current = null; }}
+            onKeyDown={event => {
+              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+              event.preventDefault();
+              resizeInput(event.key === 'Home' ? 48 : event.key === 'End' ? maxInputHeight
+                : (textareaRef.current?.offsetHeight ?? 48) + (event.key === 'ArrowUp' ? 24 : -24));
+            }}>
+          </div>
           <input type="file" ref={fileInputRef} onChange={handleFileSelect} multiple className="hidden" />
 
           {/* ── Expandable Toolbar (ABOVE input) ── */}
@@ -660,35 +692,8 @@ export function InputArea(props: InputAreaProps) {
 
           {/* ── Emoji Picker Panel ── */}
           {showEmojiPicker && (
-            <div className="mx-1.5 mt-1 rounded-lg border border-[var(--border-secondary)] bg-[var(--bg-secondary)] overflow-hidden animate-in slide-in-from-top-1 duration-150">
-              <div className="flex items-center border-b border-[var(--border-secondary)] bg-[var(--bg-tertiary)] overflow-x-auto scrollbar-none">
-                {EMOJI_CATEGORIES.map((cat, idx) => (
-                  <button key={cat.label} type="button" onClick={() => setEmojiCategory(idx)}
-                    className={cn('flex items-center gap-1 px-2.5 py-1.5 text-xs whitespace-nowrap transition-colors border-b-2 flex-shrink-0',
-                      emojiCategory === idx
-                        ? 'text-[var(--color-primary-500)] border-[var(--color-primary-500)]'
-                        : 'text-[var(--text-tertiary)] border-transparent hover:text-[var(--text-primary)]')}>
-                    <span className="text-sm">{cat.icon}</span>
-                    <span className="text-[11px]">{t(cat.label)}</span>
-                  </button>
-                ))}
-                <div className="flex-1" />
-                <button type="button" onClick={() => setShowEmojiPicker(false)} aria-label={t('aiChat.ui.close')}
-                  className="p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors flex-shrink-0">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="h-[144px] overflow-y-auto p-2">
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(32px,1fr))] gap-0.5">
-                  {EMOJI_CATEGORIES[emojiCategory].emojis.map((emoji, i) => (
-                    <button key={`${emoji}-${i}`} type="button" onClick={() => insertEmoji(emoji)}
-                      className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-tertiary)] transition-colors text-lg">
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <ChatEmojiPicker emojiCategory={emojiCategory} onCategoryChange={setEmojiCategory}
+              onSelect={insertEmoji} onClose={() => setShowEmojiPicker(false)} />
           )}
 
           {isRecording && (
@@ -722,7 +727,7 @@ export function InputArea(props: InputAreaProps) {
                 placeholder={chatPartner?.type === 'agent' ? t('aiChat.ui.askAgent', { name: chatPartner.name || '' }) : t('aiChat.ui.messagePlaceholder')}
                 disabled={isLoading} className="w-full"
                 inputClassName="px-2 py-1 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] border-none focus:outline-none resize-none disabled:opacity-50 text-sm leading-5"
-                maxRows={4} />
+                maxRows={4} height={inputHeight === undefined ? undefined : Math.min(inputHeight, maxInputHeight)} />
 
               {/* Pending schedule indicator (below textarea) */}
               {hasPendingSchedule && !showToolbar && (

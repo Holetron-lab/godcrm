@@ -1,3 +1,4 @@
+import type { BoundRow } from '../../RowBindingV2';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 import { useChatSearch } from './useChatSearch';
 import { useChatDeepLink } from './useChatDeepLink';
@@ -39,7 +40,7 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     isOpen, closeChat, currentAgent, agents, mentionAgents, messages, isLoading, isLoadingAgents,
     error, selectAgent, sendMessage, clearMessages, loadAgents,
     conversations, currentConversationId: storedAgentConversationId, setCurrentConversationId, loadConversations, selectConversation: loadConversation,
-    createNewConversation, deleteConversation: removeConversation, isLoadingConversations,
+    createNewConversation: resetAgentConversation, deleteConversation: removeConversation, isLoadingConversations,
     spaceId: contextSpaceId, pendingTaskChat, openTaskChat, clearPendingTaskChat,
     rowFilter, clearRowFilter,
     isAgentProcessing, setIsAgentProcessing, processingAgentName, processingStartedAt,
@@ -159,13 +160,34 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const forceNewChatRef = useRef(false);
 
+  const conversationId = chatPartner?.type === 'agent' ? currentConversationId ?? null : userConversationId;
+  const conversationSpace = usePanelConversationSpace({
+    conversationId: pendingConversationId ?? conversationId,
+    partnerKey: `${chatPartner?.type}:${chatPartner?.id}`, userId: currentUser?.id ? Number(currentUser.id) : undefined,
+    draft: chatPartner ? {
+      spaceId: effectiveSpaceId, title: inputValue || t('aiChat.ui.voiceNote'),
+      agentId: chatPartner?.type === 'agent' ? currentAgent?.id : undefined,
+      participantIds: chatPartner?.type === 'user' ? [chatPartner.id] : (chatPartner?.participants ?? []).map(participant => participant.id),
+      labId: ctx.labId, boundRow: boundRows[0],
+    } : null,
+    onSaved: loadConversations,
+    onCreated: id => {
+      if (chatPartner?.type === 'agent') setCurrentConversationId(id);
+      else setUserConversationId(id);
+      void loadConversations();
+    },
+  });
+  const filesSpaceId = pendingConversationId || conversationId
+    ? conversationSpace.conversation?.space_id
+    : boundRows[0]?.space_id ?? effectiveSpaceId;
+
   const dataQueries = useDataQueries({
     panelVisible: isOpen || Boolean(opts?.fillContainer),
     activePanel, effectiveSpaceId, showAllContacts, tasksSource, tasksSearch,
-    filesSource, showFilePicker, chatOperatorId,
+    filesSource, filesSpaceId, filesProjectId: conversationSpace.conversation?.file_project_id, showFilePicker, chatOperatorId,
     currentAgentOperatorId: currentAgent?.operator_id,
     currentAgentProviderId: currentAgent?.provider_id,
-    contextSpaceId, inboxSearch, inboxAgentFilter, inboxUserFilter, inboxParticipantMode, inboxDateFrom, inboxDateTo,
+    contextSpaceId, invocationSpaceId: filesSpaceId ?? null, inboxSearch, inboxAgentFilter, inboxUserFilter, inboxParticipantMode, inboxDateFrom, inboxDateTo,
     inboxSortBy, inboxSortDir, inboxUnreadOnly, inboxSpaceOnly,
     isWideMode,
   });
@@ -206,6 +228,35 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     adaptivePolling: true, chatActivityState: 'active',
     currentUserId: currentUser?.id ? Number(currentUser.id) : undefined,
   });
+
+  // Freeze the active group's confirmed membership before leaving its query.
+  // Header participants and the original inbox/deep-link partner can be stale.
+  const createNewConversation = useCallback(() => {
+    if (chatPartner?.type === 'group' && userConversationId) {
+      // A refetch keeps the previous members under the same conversation ID.
+      const metadata = queryClient.getQueryState(['conversation', userConversationId]);
+      if (metadata?.status !== 'success' || metadata.fetchStatus !== 'idle' || metadata.isInvalidated ||
+          metadata.data !== userConversationData || userConversationData?.id !== userConversationId ||
+          !userConversationData.participants || !currentUser?.id) {
+        setLocalError(t('aiChat.ui.loadingParticipants'));
+        return;
+      }
+      const participants = userConversationData.participants
+        .filter(p => p.user_id !== Number(currentUser.id))
+        .map(p => ({ id: p.user_id, name: p.name, type: (p.user_type === 'agent' ? 'agent' : 'user') as 'agent' | 'user' }));
+      setChatPartner({ ...chatPartner, participants });
+      setChatParticipants(participants);
+    }
+    setUserConversationId(null);
+    setBoundRows([]);
+    setShowBoundRowsBar(false);
+    setReplyTo(null);
+    setLocalError(null);
+    setVectorSearchResults(null);
+    return resetAgentConversation();
+  }, [chatPartner, userConversationId, userConversationData, queryClient, currentUser?.id, t, resetAgentConversation,
+    setChatPartner, setChatParticipants, setUserConversationId, setBoundRows, setShowBoundRowsBar,
+    setReplyTo, setLocalError, setVectorSearchResults]);
 
   const {
     messages: aiConversationMessages, conversation: aiConversationData,
@@ -330,24 +381,8 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     setIsGlued, setSidebarWidth: setSidebarWidth as any, setIsResizingSidebar,
     activePanel, setActivePanel,
   });
-  const conversationId = chatPartner?.type === 'agent' ? currentConversationId ?? null : userConversationId;
-  const conversationSpace = usePanelConversationSpace({
-    conversationId: pendingConversationId ?? conversationId,
-    partnerKey: `${chatPartner?.type}:${chatPartner?.id}`, userId: currentUser?.id ? Number(currentUser.id) : undefined,
-    draft: chatPartner ? {
-      spaceId: effectiveSpaceId, title: inputValue || t('aiChat.ui.voiceNote'),
-      agentId: chatPartner?.type === 'agent' ? currentAgent?.id : undefined,
-      participantIds: chatPartner?.type === 'user' ? [chatPartner.id] : (chatPartner?.participants ?? []).map(participant => participant.id),
-      labId: ctx.labId, boundRow: boundRows[0],
-    } : null,
-    onSaved: loadConversations,
-    onCreated: id => {
-      if (chatPartner?.type === 'agent') setCurrentConversationId(id);
-      else setUserConversationId(id);
-      void loadConversations();
-    },
-  });
   const voiceMessage = useVoiceMessage({
+    draft: { value: inputValue, setValue: setInputValue },
     scopeKey: conversationSpace.scopeKey,
     resolveSpaceId: async () => {
       conversationSpace.assertActive();
@@ -404,17 +439,13 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   const availableSlashAgents: MentionUser[] = useMemo(() => {
     return (aiAgentsData?.data?.agents || [])
       .filter(agent => agent.status !== 'inactive' && agent.name)
-      .map(agent => ({ id: agent.id, name: agent.name, icon: agent.icon, email: agent.description, description: agent.description, type: 'agent' as const }));
+      .map(agent => ({ id: agent.id, name: agent.name, command: agent.agent_slug, icon: agent.icon, email: agent.description, description: agent.description, type: 'agent' as const }));
   }, [aiAgentsData]);
 
   const resolvedConvTitle = useMemo(() => {
     const convId = pendingConversationId ?? currentConversationId ?? userConversationId;
     if (!convId) return null;
-    const conv = conversations.find(c => c.id === convId);
-    if (conv?.title) return conv.title;
-    const inboxConv = inboxConversations?.find(c => c.id === convId);
-    if (inboxConv?.title) return inboxConv.title;
-    return null;
+    return conversations.find(c => c.id === convId)?.title || inboxConversations?.find(c => c.id === convId)?.title || null;
   }, [pendingConversationId, currentConversationId, userConversationId, conversations, inboxConversations]);
 
   const hasSlashCommand = useMemo(() => /(^|\s)\/[a-z][a-z0-9_-]*(\s|$)/i.test(inputValue), [inputValue]);
@@ -438,7 +469,11 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   });
 
   // Extra effects not in useSyncEffects
-  useChatDeepLink(ctx.openChat, selectConversation, setUserConversationId, chatActions);
+  useChatDeepLink(ctx.openChat, selectConversation, setUserConversationId, chatActions, {
+    isOpen, conversationId: currentConversationId ?? userConversationId,
+    panelWidth, isGlued, isResizingWidth, disabled: opts?.fillContainer,
+    pending: pendingConversationId !== null || !!pendingTaskChat,
+  });
 
   useEffect(() => {
     setContextSettings(currentAgent ? (currentAgent as unknown as Record<string, unknown>).context_settings as ContextSettings | string | undefined : undefined);
@@ -545,8 +580,12 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
   const { pendingMessageRow, clearPendingMessageRow, pendingBoundRow, clearPendingBoundRow } = ctx;
   useEffect(() => {
     if (pendingMessageRow) {
-      setMessageBoundRows((prev: any[]) => {
-        if (prev.some((r: any) => r.table_id === pendingMessageRow.table_id && r.row_id === pendingMessageRow.row_id)) return prev;
+      setMessageBoundRows((prev: BoundRow[]) => {
+        if (prev.some(r => r.table_id === pendingMessageRow.table_id && r.row_id === pendingMessageRow.row_id)) {
+          return pendingMessageRow.mailRef
+            ? prev.map(r => r.table_id === pendingMessageRow.table_id && r.row_id === pendingMessageRow.row_id ? pendingMessageRow : r)
+            : prev;
+        }
         return [...prev, pendingMessageRow];
       });
       clearPendingMessageRow();
@@ -663,7 +702,7 @@ export function useAIChatPanelLogic(opts?: { fillContainer?: boolean }) {
     chatParticipants, setChatParticipants,
     // ADR-0031 §Z follow-up: navigation primitives needed by ChatLinkCard click
     selectConversation, setUserConversationId,
-    tasksSource, filesSource, favoritesConfig,
+    tasksSource, filesSource: dataQueries.pickerSource, filesSpaceId, favoritesConfig,
     showFilePicker, setShowFilePicker,
     attachTab, setAttachTab,
     panelHeight, panelMode,

@@ -790,10 +790,13 @@ export async function getMailMessagesPage(projectId, opts = {}) {
   const totalRow = await dbGet(`SELECT COUNT(*)::int AS total FROM mail_messages ${whereSql}`, params);
   const total = totalRow?.total || 0;
 
+  // Only projected headers can be ordered. Missing optional fields are NULL aliases.
+  const key = [...MAIL_BASE_SELECT, ...MAIL_OPTIONAL_COLS].find(name => name === opts.sortColumn);
+  const order = key ? `${key} ${opts.sortDirection === 'asc' ? 'ASC' : 'DESC'}` : 'date DESC';
   const rows = await dbAll(`
     ${mailSelect(cols)}
     ${whereSql}
-    ORDER BY date DESC NULLS LAST, id DESC
+    ORDER BY ${order} NULLS LAST, id DESC
     LIMIT ? OFFSET ?
   `, [...params, limit, offset]);
 

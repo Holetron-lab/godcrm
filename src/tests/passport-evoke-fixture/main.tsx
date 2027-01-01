@@ -37,7 +37,7 @@ apiClient.get = async <T,>(url: string): Promise<T> => {
   if (url === '/users') return { success: true, data: [human, ...agentUsers()] } as T;
   if (url.includes('/available-users')) return { success: true, data: { users: [human, ...(member ? agentUsers() : [])] } } as T;
   if (url.includes('/rows/')) return { success: true, data: { row: { data: { main_instructions: 'Original' } } } } as T;
-  if (url.startsWith('/ai/agents')) return { success: true, data: { agents: [agent], total: 1 } } as T;
+  if (url.startsWith('/ai/agents')) return { success: true, data: { agents: [{ ...agent, agent_slug: 'local-review' }], total: 1 } } as T;
   if (url === '/chat/unread') return { success: true, data: { total_unread: 0 } } as T;
   throw new Error(`Unexpected fixture GET: ${url}`);
 };
@@ -59,14 +59,15 @@ apiClient.delete = async <T,>(url: string): Promise<T> => {
 };
 function Fixture() {
   const [value, setValue] = useState('Draft ');
-  const { usersForMentions = [] } = useDataQueries({ activePanel: 'none', effectiveSpaceId: 11, showAllContacts: false, tasksSource: undefined, tasksSearch: '', filesSource: undefined, showFilePicker: false, chatOperatorId: null, currentAgentOperatorId: undefined, currentAgentProviderId: undefined, contextSpaceId: 11, inboxSearch: '', inboxAgentFilter: '', inboxUserFilter: [], inboxParticipantMode: 'any', inboxDateFrom: '', inboxDateTo: '', inboxSortBy: 'updated', inboxSortDir: 'desc', inboxUnreadOnly: false, isWideMode: false });
+  const { usersForMentions = [], aiAgentsData } = useDataQueries({ activePanel: 'none', effectiveSpaceId: 11, showAllContacts: false, tasksSource: undefined, tasksSearch: '', filesSource: undefined, showFilePicker: false, chatOperatorId: null, currentAgentOperatorId: undefined, currentAgentProviderId: undefined, contextSpaceId: 11, inboxSearch: '', inboxAgentFilter: '', inboxUserFilter: [], inboxParticipantMode: 'any', inboxDateFrom: '', inboxDateTo: '', inboxSortBy: 'updated', inboxSortDir: 'desc', inboxUnreadOnly: false, isWideMode: false });
+  const commands: MentionUser[] = (aiAgentsData?.data.agents ?? []).map(a => ({ ...a, command: a.agent_slug, type: 'agent' }));
   const users: MentionUser[] = usersForMentions.map(user => ({ id: user.id, name: user.name, handle: user.handle, icon: user.agent_icon, color: user.color || undefined, type: user.managed_by_agent_table_id ? 'bot' : 'human' }));
   return <main className="mx-auto max-w-xl p-4 text-[var(--text-primary)]">
     <h1 className="mb-3 text-xl">Паспорта и эвоки</h1>
     <AgentConfigurationFields agent={agent} operators={[]} disabled={false} />
     <section aria-label="Агенты"><AgentRowWidget widget={{ config: { space_id: 11 } } as unknown as Parameters<typeof AgentRowWidget>[0]['widget']} data={[]} /></section>
-    <div className="mt-8 border border-[var(--border-primary)] p-2"><MentionInput value={value} onChange={setValue} availableUsers={users} placeholder="Сообщение" /></div>
-    <ValidSlugsProvider mentionUsers={users}><MentionUsersProvider agents={[agent]} mentionUsers={users} spaceId={11}><HighlightedText text={value} /></MentionUsersProvider></ValidSlugsProvider>
+    <div className="mt-8 border border-[var(--border-primary)] p-2"><MentionInput value={value} onChange={setValue} availableUsers={users} availableAgents={commands} placeholder="Сообщение" /></div>
+    <ValidSlugsProvider mentionUsers={users} slashAgents={commands}><MentionUsersProvider agents={[agent]} mentionUsers={users} spaceId={11}><HighlightedText text={value} /></MentionUsersProvider></ValidSlugsProvider>
     <button type="button" onClick={() => { member = !member; void client.invalidateQueries({ queryKey: ['users-for-mentions'] }); }}>Изменить участие в спейсе</button>
     <button type="button" onClick={() => { fail = true; }}>Сбой следующей выдачи</button>
   </main>;

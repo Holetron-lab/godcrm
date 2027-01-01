@@ -58,7 +58,7 @@ const RegisterPage = () => {
             Generative Orchestration &amp; Development
           </span>
           <span className="text-xs font-medium tracking-wide text-[var(--text-secondary)]">
-            Critical Resource Manager
+            {t('common.brand.crm')}
           </span>
         </div>
 

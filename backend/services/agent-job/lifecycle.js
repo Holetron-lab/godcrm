@@ -217,6 +217,15 @@ async function _tryRedispatchJob(job) {
       return false;
     }
 
+    // A restart is not a new grant. Validate the original sender before any find-or-create lookup.
+    if (context.invocation_type) {
+      const { canRunInvocation } = await import('../agent-tools/invocation-access.js');
+      if (!await canRunInvocation({
+        agentId: job.agent_row_id, senderId: job.agent_user_id,
+        conversationId: job.conversation_id, invocationType: context.invocation_type,
+      })) return false;
+    }
+
     // ADR-0057 WP-A: serialize recovery per source-job-id with an advisory lock.
     // pg_try_advisory_xact_lock returns false when another transaction already
     // holds the lock for the same hash — we abort cleanly. The lock auto-releases

@@ -13,7 +13,7 @@ const entry = 'src/tests/mail-accessibility-fixture/index.html';
 const server = await createFixtureServer({ root, artifacts, entry });
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   for (const width of [1440, 390, 320]) for (const theme of ['light', 'dark']) {
     for (const kind of ['composer', 'page', 'picker', 'reply']) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -105,6 +105,28 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(page.locator('.ql-editor')).toHaveText('Template body');
+        const more = page.getByRole('button', { name: 'Другие действия' });
+        const send = page.getByRole('button', { name: 'Отправить', exact: true });
+        const transcription = Promise.withResolvers();
+        await page.route('**/ai/transcribe', async route => {
+          await transcription.promise;
+          await route.fulfill({ json: { success: true, data: { text: 'Voice', engine: 'tinyasr' } } });
+        });
+        await page.getByRole('button', { name: 'Голосовой ввод' }).click();
+        const stop = page.getByRole('button', { name: 'Остановить запись' });
+        await expect(stop).toBeVisible();
+        await expect(send).toBeDisabled();
+        await expect(more).toBeDisabled();
+        await expect(page.getByText('0:01', { exact: true })).toBeVisible();
+        const request = page.waitForRequest('**/ai/transcribe');
+        await stop.click();
+        await request;
+        await expect(send).toBeDisabled();
+        await expect(more).toBeDisabled();
+        transcription.resolve();
+        await expect(page.locator('.ql-editor')).toContainText('Voice');
+        await expect(send).toBeEnabled();
+        await expect(more).toBeEnabled();
       }
       if (axeScope) {
         await page.addScriptTag({ content: await readFile(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8') });
@@ -115,6 +137,14 @@ try {
         assert.deepEqual(violations.map(({ id }) => id), []);
       }
       await page.screenshot({ path: join(artifacts, `${kind}-${width}-${theme}.png`), fullPage: true });
+      if (kind === 'page' && width >= 768) {
+        await page.getByTitle('Отложенные', { exact: true }).click();
+        for (const id of [1, 2]) {
+          await page.getByText(`Queued ${id}`, { exact: true }).click();
+          await expect(page.getByRole('button', { name: `recipient${id}@example.test`, exact: true })).toBeVisible();
+          await expect(page.locator('.ql-editor')).toHaveText(`Body ${id}`);
+        }
+      }
       await fixture.assertStable();
       process.stdout.write(JSON.stringify({ kind, width, theme, status: 'PASS' }) + '\n');
       await page.close();

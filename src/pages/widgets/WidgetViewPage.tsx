@@ -440,6 +440,7 @@ export function WidgetViewPage() {
       case 'table_view':
         return (
           <TableViewWidget
+            embedded
             tableColumns={tableColumns}
             onCellUpdate={tableControls.canConfigure ? tableControls.onCellUpdate : undefined}
             onConfigChange={tableControls.canConfigure ? tableControls.onConfigChange : undefined}

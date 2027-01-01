@@ -50,9 +50,7 @@ export function validateAndWrapCommands(
   const slugSet = new Set(
     availableAgents
       .filter((u) => u.type === 'agent')
-      .map((u) =>
-        u.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
-      )
+      .flatMap(u => [u.command?.toLowerCase(), u.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')])
   );
 
   return content.replace(

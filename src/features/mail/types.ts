@@ -73,6 +73,9 @@ export interface MailMessage {
  * carries the display snapshot inline (no N+1 at render time).
  */
 export interface MailMessageRef {
+  /** Plain text snapshot; absent on older attachments. */
+  bodyText?: string;
+  quoteText?: string;
   /** `String(id)` — `Number()` it when keying numerically. */
   messageId: string;
   spaceId: number;

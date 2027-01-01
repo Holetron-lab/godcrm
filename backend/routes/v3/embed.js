@@ -126,7 +126,7 @@ async function getActiveUser(userId) {
     'SELECT id, email, role, status, user_type FROM users WHERE id = ?',
     [userId],
   );
-  if (!user || (user.status || 'active') !== 'active' || (user.user_type || 'human') !== 'human') {
+  if (!user || user.role === 'blocked' || (user.status || 'active') !== 'active' || (user.user_type || 'human') !== 'human') {
     return null;
   }
   return user;

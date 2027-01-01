@@ -83,7 +83,7 @@ export default function registerGoogleOAuthRoutes(router) {
       // Check if user exists
       let user = await dbGet('SELECT id, email, name, role FROM users WHERE email = ?', [googleEmail]);
 
-      if (!user) {
+      if (!user || user.role === 'blocked') {
         // User not found - return error (no auto-registration)
         authLogger.debug('[Google Token] User not found:', googleEmail);
         return respondError(res, 401, 'USER_NOT_FOUND', `User with email ${googleEmail} is not registered in the system. Please contact administrator.`);
@@ -160,7 +160,7 @@ export default function registerGoogleOAuthRoutes(router) {
       // Check if user exists
       let user = await dbGet('SELECT id, email, name, role FROM users WHERE email = ?', [googleEmail]);
 
-      if (!user) {
+      if (!user || user.role === 'blocked') {
         // User not found - return error (no auto-registration)
         authLogger.debug(' User not found:', googleEmail);
         return respondError(res, 401, 'USER_NOT_FOUND', `User with email ${googleEmail} is not registered in the system. Please contact administrator.`);
@@ -263,7 +263,7 @@ export default function registerGoogleOAuthRoutes(router) {
       // Check if user exists
       let user = await dbGet('SELECT id, email, name, role FROM users WHERE email = ?', [googleEmail]);
 
-      if (!user) {
+      if (!user || user.role === 'blocked') {
         authLogger.debug('[Google Mobile] User not found:', googleEmail);
         return res.send(`<html><body style="font-family:sans-serif;background:#0f0f23;color:#e2e8f0;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0"><div style="text-align:center"><h2 style="color:#f87171">User Not Found</h2><p>Email ${googleEmail} is not registered in GOD CRM.</p><p>Please contact administrator.</p></div></body></html>`);
       }

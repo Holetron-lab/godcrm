@@ -106,6 +106,8 @@ interface SuccessEnvelope<T> {
   timestamp: string;
 }
 
+export type OAuthClient = { client_id: string; client_secret: string };
+
 export interface StartOAuthBody {
   type_slug: string;
   display_name: string;
@@ -122,7 +124,7 @@ export interface StartOAuthBody {
    * If both present, takes precedence over server env vars (n8n-style).
    * Persisted into row payload so refresh works without re-paste.
    */
-  client_overrides?: { client_id: string; client_secret: string };
+  client_overrides?: OAuthClient;
 }
 
 export interface McpTool {
@@ -192,11 +194,18 @@ export const connectorsApi = {
 
   async startOAuth(
     spaceId: number,
-    body: StartOAuthBody
+    body: StartOAuthBody | { reconnect_id: number }
   ): Promise<{ authorize_url: string; state: string }> {
     const r = await apiClient.post<
       SuccessEnvelope<{ authorize_url: string; state: string }>
     >(`/spaces/${spaceId}/connectors/start`, body);
+    return r.data;
+  },
+
+  async reconnectOAuth(spaceId: number, reconnect_id: number, client_overrides: OAuthClient | null) {
+    const r = await apiClient.post<SuccessEnvelope<
+      { authorize_url: string; state: string } | { needs_client_credentials: true }
+    >>(`/spaces/${spaceId}/connectors/start`, { reconnect_id, client_overrides });
     return r.data;
   },
 

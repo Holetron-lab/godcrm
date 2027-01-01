@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
 import CryptoJS from 'crypto-js';
 import { dbGet, dbRun, dbAll } from '../../../database/connection.js';
+import { verifySession } from '../../../middleware/auth.js';
 import { authLogger } from '../../../utils/logger.js';
 import { success as _success, error as _error } from '../../../utils/response.js';
 
@@ -149,7 +150,7 @@ export const createRefreshToken = (user) =>
 // ---------------------------------------------------------------------------
 // Middleware: Require authentication
 // ---------------------------------------------------------------------------
-export const requireAuth = (req, res, next) => {
+export const requireAuth = async (req, res, next) => {
   const token = req.headers.authorization?.split(' ')[1] || req.cookies?.[ACCESS_COOKIE_NAME];
 
   if (!token) {
@@ -157,7 +158,7 @@ export const requireAuth = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = await verifySession(req, token, JWT_SECRET);
     req.user = decoded;
     next();
   } catch (error) {

@@ -19,9 +19,9 @@ it('keeps the project label and outline above every visible widget strip, includ
       ] } };
   const { container } = render(<ProjectBoundaries nodes={[node]} projectColors={{ 1: '#123456' }} />);
   // Two strips protrude by 42px (28px content + 1px border - 8px tuck each).
-  expect(container.querySelector('clipPath path')?.getAttribute('d')).toContain('M 80 22');
+  expect(container.querySelector('g[mask] > path')?.getAttribute('d')).toContain('M 80 22');
   expect(container.querySelector('text')).toHaveAttribute('y', '36');
   act(() => useSchemaEditorStore.getState().toggleWidgets());
-  expect(container.querySelector('clipPath path')?.getAttribute('d')).toContain('M 80 64');
+  expect(container.querySelector('g[mask] > path')?.getAttribute('d')).toContain('M 80 64');
   expect(container.querySelector('text')).toHaveAttribute('y', '78');
 });

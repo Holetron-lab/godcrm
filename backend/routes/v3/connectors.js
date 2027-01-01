@@ -233,6 +233,35 @@ const startLimiter = rateLimit({
   },
 });
 
+// Re-read credentials at both ends of OAuth. Never put the old tokens in state.
+async function loadReconnect(res, spaceId, userId, id) {
+  try {
+    const row = await dbGet(
+      'SELECT *, xmin::text AS version FROM space_connectors WHERE id = ? AND space_id = ?',
+      [id, spaceId]
+    );
+    if (!row || row.space_id !== spaceId || row.kind !== 'oauth2' || row.status === 'revoked') {
+      notFound(res, 'Connector');
+      return null;
+    }
+    if (row.created_by !== userId || row.type_slug === 'google_agent') {
+      const { effectiveRole } = await getEffectiveRole(userId, { spaceId });
+      if (!['owner_owner', 'owner', 'admin'].includes(effectiveRole)) {
+        forbidden(res, 'Connector creator or space admin required');
+        return null;
+      }
+    }
+    const blob = row.encrypted_payload;
+    const credentials = credentialVault.decrypt(typeof blob === 'string' ? JSON.parse(blob) : blob);
+    // Migration 074 used this placeholder before provider identities were recorded.
+    if (row.account_sub === `legacy:${id}`) row.account_sub = null;
+    return { row, credentials };
+  } catch {
+    error(res, 'RECONNECT_FAILED', 'Cannot load connector credentials', 503);
+    return null;
+  }
+}
+
 // POST /spaces/:spaceId/connectors/start
 authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req, res) => {
   const spaceId = Number(req.params.spaceId);
@@ -241,8 +270,42 @@ authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req,
   const space = await ensureSpaceAccess(req, res, spaceId);
   if (!space) return; // response already sent
 
-  const { type_slug, display_name, scopes, custom_definition, fields, client_overrides } =
-    req.body || {};
+  let body = req.body || {};
+  let reconnect;
+  let fallbackClient;
+  if (body.reconnect_id !== undefined) {
+    const parsed = z.strictObject({
+      reconnect_id: z.number().int().positive().max(2147483647),
+      client_overrides: z.strictObject({
+        client_id: z.string().trim().min(1).max(512),
+        client_secret: z.string().trim().min(1).max(512),
+      }).nullish(),
+    }).safeParse(body);
+    if (!parsed.success) return badRequest(res, 'Invalid reconnect request');
+    reconnect = await loadReconnect(res, spaceId, req.user.id, parsed.data.reconnect_id);
+    if (!reconnect) return;
+    const { row, credentials } = reconnect;
+    // Explicit null opts into the setup prompt. ID-only clients retain the 503 contract.
+    const supplied = parsed.data.client_overrides;
+    if (supplied !== undefined && ['google', 'yandex'].includes(row.type_slug)) {
+      const current = resolveOAuthEnv(getConnectorType(row.type_slug), null, credentials);
+      if (!current.client_id || !current.client_secret) {
+        // Google labels are email addresses. Yandex display names are not unique.
+        if (!row.account_sub && !(row.type_slug === 'google' && (row.account_label || row.email))) {
+          return error(res, 'ACCOUNT_UNKNOWN', 'Cannot verify the original account for a new OAuth client', 409);
+        }
+        if (!supplied) return success(res, { needs_client_credentials: true });
+        fallbackClient = supplied;
+      }
+    }
+    if (supplied && !fallbackClient) return badRequest(res, 'Cannot replace OAuth client on reconnect');
+    body = {
+      type_slug: row.type_slug, display_name: row.display_name, scopes: row.scopes_requested,
+      custom_definition: row.custom_definition, fields: { client_secret: credentials.client_secret },
+      client_overrides: fallbackClient ?? credentials.client_overrides,
+    };
+  }
+  const { type_slug, display_name, scopes, custom_definition, fields, client_overrides } = body;
   if (!type_slug || !display_name) {
     return badRequest(res, 'type_slug and display_name are required');
   }
@@ -251,7 +314,7 @@ authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req,
   if (type.auth_kind !== 'oauth2') {
     return badRequest(res, 'Use POST /spaces/:spaceId/connectors for api_key kinds');
   }
-  if (!await requireGoogleAgentAdmin(req, res, spaceId, type_slug)) return;
+  if (!reconnect && !await requireGoogleAgentAdmin(req, res, spaceId, type_slug)) return;
   if (type_slug === 'google_agent' && client_overrides !== undefined) {
     return badRequest(res, 'google_agent uses only the server-owned OAuth client');
   }
@@ -311,14 +374,14 @@ authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req,
   // plaintext outside the vault, and get persisted into the row's payload
   // post-callback so refresh works without re-paste.
   let encrypted_user_fields = null;
-  if (type.slug === 'custom_oauth2') {
+  if (!reconnect && type.slug === 'custom_oauth2') {
     try {
       encrypted_user_fields = credentialVault.encrypt({ client_secret: fields.client_secret });
     } catch (err) {
       log.error({ err }, '/start vault encrypt failed');
       return error(res, 'VAULT_NOT_CONFIGURED', err.message, 503);
     }
-  } else if (hasOverride) {
+  } else if ((!reconnect && hasOverride) || fallbackClient) {
     try {
       encrypted_user_fields = credentialVault.encrypt({
         client_overrides: {
@@ -332,9 +395,12 @@ authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req,
     }
   }
 
-  const scopes_requested = Array.isArray(scopes) && scopes.length ? scopes : type.scopes_default || [];
+  const scopes_requested = reconnect || (Array.isArray(scopes) && scopes.length)
+    ? scopes : type.scopes_default || [];
 
   const statePayload = {
+    reconnect_id: reconnect?.row.id,
+    reconnect_version: reconnect?.row.version,
     space_id: spaceId,
     type_slug,
     display_name,
@@ -371,7 +437,7 @@ authedRouter.post('/spaces/:spaceId/connectors/start', startLimiter, async (req,
   await audit({
     userId: req.user.id,
     action: 'connector.start',
-    connectorId: null,
+    connectorId: reconnect?.row.id ?? null,
     spaceId,
     typeSlug: type_slug,
     extra: { display_name, scopes: scopes_requested },
@@ -770,7 +836,7 @@ authedRouter.post('/spaces/:spaceId/connectors/:id/refresh', async (req, res) =>
       : null;
 
     const enc = credentialVault.encrypt(newPayload);
-    await dbRun(
+    const { changes } = await dbRun(
       `UPDATE space_connectors
           SET encrypted_payload = ?::jsonb,
               status = 'active',
@@ -778,9 +844,10 @@ authedRouter.post('/spaces/:spaceId/connectors/:id/refresh', async (req, res) =>
               last_refresh_at = now(),
               last_error = NULL,
               updated_at = now()
-        WHERE id = ?`,
-      [JSON.stringify(enc), expires_at, id]
+        WHERE id = ? AND status <> 'revoked' AND encrypted_payload = ?::jsonb`,
+      [JSON.stringify(enc), expires_at, id, row.encrypted_payload]
     );
+    if (!changes) return error(res, 'CONNECTOR_CHANGED', 'Connector changed during refresh', 409);
 
     await audit({
       userId: req.user.id,
@@ -796,14 +863,15 @@ authedRouter.post('/spaces/:spaceId/connectors/:id/refresh', async (req, res) =>
   } catch (err) {
     const status = err?.response?.status;
     const errStr = `refresh_failed${status ? `:${status}` : ''}`;
-    await dbRun(
+    const { changes } = await dbRun(
       `UPDATE space_connectors
           SET status = CASE WHEN ? BETWEEN 400 AND 499 THEN 'expired' ELSE status END,
               last_error = ?,
               updated_at = now()
-        WHERE id = ?`,
-      [status || 0, errStr, id]
+        WHERE id = ? AND status <> 'revoked' AND encrypted_payload = ?::jsonb`,
+      [status || 0, errStr, id, row.encrypted_payload]
     );
+    if (!changes) return error(res, 'CONNECTOR_CHANGED', 'Connector changed during refresh', 409);
     await audit({
       userId: req.user.id,
       action: 'connector.refresh_failed',
@@ -943,6 +1011,8 @@ callbackRouter.get('/oauth/callback', async (req, res) => {
     custom_definition,
     encrypted_user_fields,
     user_id,
+    reconnect_id,
+    reconnect_version,
   } = stateData;
 
   // Re-verify access.
@@ -966,7 +1036,14 @@ callbackRouter.get('/oauth/callback', async (req, res) => {
     log.error({ err }, 'callback access recheck failed');
     return res.status(500).send('Access recheck failed');
   }
-  if (!await requireGoogleAgentAdmin(req, res, space_id, type_slug, user_id)) return;
+  let reconnect;
+  if (reconnect_id !== undefined) {
+    reconnect = await loadReconnect(res, space_id, user_id, reconnect_id);
+    if (!reconnect) return;
+    if (reconnect.row.version !== reconnect_version || reconnect.row.type_slug !== type_slug) {
+      return res.status(409).send('Connector changed. Please sign in again.');
+    }
+  } else if (!await requireGoogleAgentAdmin(req, res, space_id, type_slug, user_id)) return;
 
   // Recompute redirect_uri from current request and compare with state.
   const currentRedirect = buildRedirectUri(req);
@@ -980,7 +1057,7 @@ callbackRouter.get('/oauth/callback', async (req, res) => {
 
   // Resolve client creds. encrypted_user_fields carries either custom_oauth2's
   // client_secret OR a branded provider's per-row client_overrides (paste-in-UI).
-  let decryptedUserFields = null;
+  let decryptedUserFields = reconnect?.credentials ?? null;
   if (encrypted_user_fields) {
     try {
       decryptedUserFields = credentialVault.decrypt(encrypted_user_fields);
@@ -1043,12 +1120,25 @@ callbackRouter.get('/oauth/callback', async (req, res) => {
     }
   }
 
+  const identity = deriveIdentity(info);
+  const previous = reconnect?.row;
+  if (previous) {
+    const label = previous.account_label || previous.email;
+    const sameAccount = previous.account_sub
+      ? previous.account_sub === identity.account_sub
+      : !label || label === info.account_label || label === identity.email;
+    if (!sameAccount || (['google', 'google_agent', 'yandex'].includes(type_slug) && !identity.account_sub)) {
+      return res.status(409).send('Sign in with the original connector account.');
+    }
+  }
+
   // Build encrypted payload. Persist branded paste-in-UI client_overrides so
   // the refresh job and per-row /test/revoke can reuse them later without
   // re-pasting. custom_oauth2's client_secret is preserved too.
   const payload = {
     access_token: tokenResponse.access_token,
-    refresh_token: tokenResponse.refresh_token || null,
+    refresh_token: tokenResponse.refresh_token
+      || (previous?.account_sub ? decryptedUserFields.refresh_token : null) || null,
     raw: tokenResponse,
   };
   if (decryptedUserFields?.client_overrides) {
@@ -1071,59 +1161,74 @@ callbackRouter.get('/oauth/callback', async (req, res) => {
   const scopes_granted = info.scopes_granted
     || (typeof tokenResponse.scope === 'string' ? tokenResponse.scope.split(/[ ,]+/).filter(Boolean) : []);
 
-  // Identity block from UserInfo (ADR-159 §Schema). Drives the switcher.
-  const identity = deriveIdentity(info);
-
   let newId;
   try {
-    // Re-authing the same account (same provider `sub` in the same space) must
-    // UPDATE the existing row, not violate the new UNIQUE — refresh creds +
-    // identity + status, but keep the user-editable `display_name` and original
-    // `created_by`/`created_at`. Rows with a NULL account_sub never conflict, so
-    // they take the plain INSERT path (current multi-row behaviour preserved).
-    const result = await dbRun(
-      `INSERT INTO space_connectors
-         (space_id, type_slug, kind, display_name, status, scopes_requested, scopes_granted,
-          account_label, account_sub, email, account_name, avatar_url, profile,
-          encrypted_payload, custom_definition, expires_at, created_by)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)
-       ON CONFLICT ON CONSTRAINT space_connectors_account_uq DO UPDATE SET
-            status = 'active',
-            scopes_requested = EXCLUDED.scopes_requested,
-            scopes_granted = EXCLUDED.scopes_granted,
-            account_label = EXCLUDED.account_label,
-            email = EXCLUDED.email,
-            account_name = EXCLUDED.account_name,
-            avatar_url = EXCLUDED.avatar_url,
-            profile = EXCLUDED.profile,
-            encrypted_payload = EXCLUDED.encrypted_payload,
-            expires_at = EXCLUDED.expires_at,
-            last_error = NULL,
-            updated_at = now()
-       RETURNING id`,
-      [
-        space_id,
-        type_slug,
-        'oauth2',
-        display_name,
-        scopes_requested || [],
-        scopes_granted || [],
-        info.account_label || null,
-        identity.account_sub,
-        identity.email,
-        identity.account_name,
-        identity.avatar_url,
-        identity.profile ? JSON.stringify(identity.profile) : null,
-        JSON.stringify(encrypted),
-        custom_definition ? JSON.stringify(custom_definition) : null,
-        expires_at,
-        user_id,
-      ]
-    );
-    newId = result.lastInsertRowid;
+    if (previous) {
+      // One conditional write: a revoke or concurrent login invalidates this callback.
+      const updated = await dbGet(
+        `UPDATE space_connectors SET status = 'active', last_error = NULL,
+                encrypted_payload = ?::jsonb, expires_at = ?, scopes_granted = ?,
+                account_sub = ?, account_label = ?, email = ?, account_name = ?,
+                avatar_url = ?, profile = ?::jsonb, updated_at = now()
+          WHERE id = ? AND space_id = ? AND type_slug = ? AND xmin::text = ?
+            AND status <> 'revoked' RETURNING id`,
+        [JSON.stringify(encrypted), expires_at, scopes_granted, identity.account_sub,
+          info.account_label || null, identity.email, identity.account_name, identity.avatar_url,
+          JSON.stringify(identity.profile), reconnect_id, space_id, type_slug, reconnect_version]
+      );
+      if (!updated) return res.status(409).send('Connector changed. Please sign in again.');
+      newId = updated.id;
+    } else {
+      // Re-authing the same account (same provider `sub` in the same space) must
+      // UPDATE the existing row, not violate the new UNIQUE — refresh creds +
+      // identity + status, but keep the user-editable `display_name` and original
+      // `created_by`/`created_at`. Rows with a NULL account_sub never conflict, so
+      // they take the plain INSERT path (current multi-row behaviour preserved).
+      const result = await dbRun(
+        `INSERT INTO space_connectors
+           (space_id, type_slug, kind, display_name, status, scopes_requested, scopes_granted,
+            account_label, account_sub, email, account_name, avatar_url, profile,
+            encrypted_payload, custom_definition, expires_at, created_by)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)
+         ON CONFLICT ON CONSTRAINT space_connectors_account_uq DO UPDATE SET
+              status = 'active',
+              scopes_requested = EXCLUDED.scopes_requested,
+              scopes_granted = EXCLUDED.scopes_granted,
+              account_label = EXCLUDED.account_label,
+              email = EXCLUDED.email,
+              account_name = EXCLUDED.account_name,
+              avatar_url = EXCLUDED.avatar_url,
+              profile = EXCLUDED.profile,
+              encrypted_payload = EXCLUDED.encrypted_payload,
+              expires_at = EXCLUDED.expires_at,
+              last_error = NULL,
+              updated_at = now()
+         RETURNING id`,
+        [
+          space_id,
+          type_slug,
+          'oauth2',
+          display_name,
+          scopes_requested || [],
+          scopes_granted || [],
+          info.account_label || null,
+          identity.account_sub,
+          identity.email,
+          identity.account_name,
+          identity.avatar_url,
+          identity.profile ? JSON.stringify(identity.profile) : null,
+          JSON.stringify(encrypted),
+          custom_definition ? JSON.stringify(custom_definition) : null,
+          expires_at,
+          user_id,
+        ]
+      );
+      newId = result.lastInsertRowid;
+    }
   } catch (err) {
-    log.error({ err }, 'callback insert failed');
-    return res.status(500).send('DB insert failed');
+    if (previous && err.code === '23505') return res.status(409).send('Account already connected.');
+    log.error({ code: err.code }, 'callback save failed');
+    return res.status(500).send('DB save failed');
   }
 
   await audit({

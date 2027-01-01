@@ -110,6 +110,7 @@ export default function registerConversationExtrasRoutes(router) {
 
   // POST /conversations/:id/settings - Save chat settings
   router.post('/conversations/:id/settings', requireAuth, async (req, res) => {
+    if (req.body?.file_project_id !== undefined) return badRequest(res, 'Use the conversation project endpoint');
     try {
       const { id } = req.params;
       const newSettings = req.body;
@@ -177,6 +178,7 @@ export default function registerConversationExtrasRoutes(router) {
 
   // PATCH /conversations/:id/settings - Update conversation settings
   router.patch('/conversations/:id/settings', requireAuth, async (req, res) => {
+    if (req.body?.file_project_id !== undefined) return badRequest(res, 'Use the conversation project endpoint');
     const conversationId = Number(req.params.id);
     if (!conversationId) return badRequest(res, 'Invalid conversation ID');
     try {

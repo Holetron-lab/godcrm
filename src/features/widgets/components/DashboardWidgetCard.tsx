@@ -381,6 +381,7 @@ export function DashboardWidgetCard({ widgetId, borderRadius = 12, isMobile = fa
       case 'table_widget':
         return (
           <TableViewWidget
+            embedded
             isEditMode={isEditMode}
             tableColumns={tableColumns}
             onCellUpdate={tableControls.canConfigure ? tableControls.onCellUpdate : undefined}

@@ -13,6 +13,6 @@ function Fixture() {
   return <LanguageProvider><main className="p-4 max-w-xl"><div ref={root}>
     <div data-chat-turn><div data-message-id="42"><p>First <strong>fragment</strong> and second fragment</p></div></div>
     <SelectionForward containerRef={root} messages={messages} forwarded={queue} onForward={message => setQueue(prev => prev.some(m => sameForward(m, message)) ? prev : [...prev, message])} />
-  </div><output>{queue.length}</output><QuoteChipStrip messages={queue} setMessages={setQueue} tone="orange" leadIcon={null} /></main></LanguageProvider>;
+  </div><button type="button" onClick={() => setQueue(prev => [...prev, messages[0]])}>Forward whole message</button><output>{queue.length}</output><QuoteChipStrip messages={queue} setMessages={setQueue} tone="orange" leadIcon={null} /></main></LanguageProvider>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture />);

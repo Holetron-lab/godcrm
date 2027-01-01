@@ -1,4 +1,4 @@
-import type { useConversationSpace } from './useConversationSpace';
+import type { Conversation, useConversationSpace } from './useConversationSpace';
 import { useLanguage } from '@/shared/i18n/LanguageContext';
 /**
  * useEventHandlers — Event handler callbacks for AIChatPanel.
@@ -9,7 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/shared/utils/apiClient';
 import { logger } from '@/shared/utils/logger';
 import { showToast } from '@/shared/hooks/useToast';
-import { filesApi } from '@/features/files/api/filesApi';
+import { filesApi, type FileModel } from '@/features/files/api/filesApi';
 import { validateAndWrapCommands, stripInvocationTokens } from '../../../utils/invocationTokens';
 import { generateConversationTitle } from '../../../context/AIChatContext/helpers';
 import type { MentionUser } from '../../MentionInput';
@@ -86,7 +86,8 @@ export function useEventHandlers(params: UseEventHandlersParams) {
   paramsRef.current = params;
 
   const isSendingRef = useRef(false);
-  const uploadedFiles = useRef(new WeakMap<File, Map<number, { id: string; name: string; type: string; size: number; url: string }>>());
+  const pickedFiles = useRef(new WeakSet<File>());
+  const uploadedFiles = useRef(new WeakMap<File, Map<string, { id: string; name: string; type: string; size: number; url: string }>>());
   const queryClient = useQueryClient();
 
   // ADR-0031 P5: physically move queued messages from their source conversations
@@ -107,25 +108,29 @@ export function useEventHandlers(params: UseEventHandlersParams) {
       cur.push(mid);
       groups.set(srcId, cur);
     }
-    if (groups.size === 0) return;
-
     let movedTotal = 0;
+    let allMoved = true;
     for (const [srcId, ids] of groups) {
       try {
-        const resp: any = await apiClient.post(
+        const resp = await apiClient.post<{ data?: { moved_count?: number } }>(
           `/chat/conversations/${srcId}/messages/move`,
           { target_conversation_id: targetConvId, message_ids: ids },
         );
         movedTotal += Number(resp?.data?.moved_count ?? ids.length);
+        paramsRef.current.setMoveMessages?.(value => value.filter(message =>
+          !queue.includes(message) || Number(message.conversation_id) !== srcId,
+        ));
         // ADR-0031: source rows are mutated in place (content_type→'moved'),
         // not appended — incremental polling (`?after=lastId`) won't refresh
         // them. resetQueries clears cached pages so the source refetches fresh
         // on next mount (useConversationMessages has refetchOnMount:false).
         queryClient.resetQueries({ queryKey: ['conversation-messages', srcId] });
         queryClient.invalidateQueries({ queryKey: ['conversation', srcId] });
-      } catch (err: any) {
-        const status = err?.status;
-        const msg = err?.data?.error?.message || err?.data?.message || err?.message || t('aiChat.ui.moveFailed');
+      } catch (err) {
+        allMoved = false;
+        const error = err as { status?: number; data?: { error?: { message?: string }; message?: string }; message?: string } | null;
+        const status = error?.status;
+        const msg = error?.data?.error?.message || error?.data?.message || error?.message || t('aiChat.ui.moveFailed');
         logger.error('[Chat v2] move failed:', err);
         if (status === 403) showToast(t('aiChat.ui.moveForbidden'), 'error');
         else showToast(msg, 'error');
@@ -135,6 +140,66 @@ export function useEventHandlers(params: UseEventHandlersParams) {
     queryClient.invalidateQueries({ queryKey: ['conversation', targetConvId] });
     queryClient.invalidateQueries({ queryKey: ['inbox-conversations'] });
     if (movedTotal > 0) showToast(t('aiChat.ui.messagesMoved', { count: movedTotal }), 'success');
+    // Also discard snapshot entries that were already in the target chat.
+    if (allMoved) paramsRef.current.setMoveMessages?.(value => value.filter(message => !queue.includes(message)));
+    return allMoved;
+  }, [queryClient, t]);
+
+  // The composer previews File objects. Reuse the registry ID on send in the same space.
+  const attachStoredFile = async (stored: FileModel) => {
+    const { setAttachments, conversationSpace } = paramsRef.current;
+    const spaceId = stored.space_id ?? stored.spaceId;
+    if (!spaceId || !stored.url.startsWith('/uploads/')) throw new Error(t('aiChat.ui.attachmentUploadFailed'));
+    const token = apiClient.getAccessToken();
+    const response = await fetch(stored.url, {
+      mode: 'same-origin', redirect: 'error', headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw new Error(t('aiChat.ui.attachmentUploadFailed'));
+    const name = stored.original_name || stored.originalName || stored.name;
+    const file = new File([await response.blob()], name, { type: stored.mime_type || stored.mimeType });
+    conversationSpace?.assertActive();
+    pickedFiles.current.add(file);
+    uploadedFiles.current.set(file, new Map([[String(spaceId), { id: stored.id, name, type: file.type, size: file.size, url: stored.url }]]));
+    setAttachments(previous => [...previous, file]);
+  };
+
+  const uploadAttachments = useCallback(async (files: File[], conversationId?: number | null) => {
+    const { conversationSpace, effectiveSpaceId } = paramsRef.current;
+    if (!files.length) return [];
+    let spaceId = effectiveSpaceId;
+    let projectId: number | null | undefined;
+    if (conversationSpace) {
+      const activeId = await conversationSpace.ensureConversation();
+      if (conversationId && conversationId !== activeId) throw new Error(t('aiChat.ui.attachmentUploadFailed'));
+      conversationId = activeId;
+      spaceId = await conversationSpace.ensureSpace();
+      projectId = queryClient.getQueryData<Conversation>(['conversation', conversationId])?.file_project_id;
+      conversationSpace.assertActive();
+    } else if (conversationId) {
+      const response = await apiClient.get<{ data: Conversation }>(`/chat/conversations/${conversationId}`);
+      spaceId = response.data.space_id ?? undefined;
+      projectId = response.data.file_project_id;
+    }
+    if (!spaceId) throw new Error(t('aiChat.ui.attachmentSpaceUnknown'));
+    const scopeKey = (file: File) => pickedFiles.current.has(file) ? String(spaceId) : `${spaceId}:${projectId ?? ''}`;
+    const missing = files.filter(file => !uploadedFiles.current.get(file)?.has(scopeKey(file)));
+    // A selected registry entry must never become a fresh upload in a different space.
+    if (missing.some(file => pickedFiles.current.has(file))) throw new Error(t('aiChat.ui.attachmentUploadFailed'));
+    if (missing.length) {
+      const response = await filesApi.upload(missing, { spaceId, conversationId: conversationId ?? undefined });
+      const uploaded = Array.isArray(response) ? response : [response];
+      if (uploaded.length !== missing.length || uploaded.some(file => !file?.url)) {
+        throw new Error(t('aiChat.ui.attachmentUploadFailed'));
+      }
+      void queryClient.invalidateQueries({ queryKey: ['project-files', spaceId] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      missing.forEach((file, index) => {
+        const cache = uploadedFiles.current.get(file) ?? new Map();
+        cache.set(scopeKey(file), { id: uploaded[index].id, name: file.name, type: file.type, size: file.size, url: uploaded[index].url });
+        uploadedFiles.current.set(file, cache);
+      });
+    }
+    return files.map(file => uploadedFiles.current.get(file)!.get(scopeKey(file))!);
   }, [queryClient, t]);
 
   const handleSubmit = useCallback(async (e?: React.FormEvent) => {
@@ -152,7 +217,7 @@ export function useEventHandlers(params: UseEventHandlersParams) {
       currentConversationId, setCurrentConversationId,
       labId, setIsAgentProcessing, loadConversations,
       forwardMessages = [], setForwardMessages,
-      moveMessages = [], setMoveMessages,
+      moveMessages = [],
       setQuoteMessage,
       replyTo, setReplyTo, conversationSpace,
     } = paramsRef.current;
@@ -186,11 +251,9 @@ export function useEventHandlers(params: UseEventHandlersParams) {
       trimmed = fwdBlocks + (trimmed ? '\n\n' + trimmed : '');
     }
 
-    // ADR-0031 P5: snapshot move queue, clear UI immediately. Actual physical
-    // move happens via POST /messages/move after the target conv is ensured.
-    // No quote-block injection — moved messages physically relocate.
+    // Snapshot the queue; remove each source batch only after its move succeeds.
+    // Moves must finish before sending text that can trigger an agent.
     const moveQueue: ChatMessage[] = moveMessages.length > 0 ? [...moveMessages] : [];
-    if (moveQueue.length > 0) setMoveMessages?.([]);
     const hasOtherContent = trimmed.length > 0
       || attachments.length > 0
       || messageBoundRows.length > 0
@@ -207,32 +270,6 @@ export function useEventHandlers(params: UseEventHandlersParams) {
       setInputValue(value => value === inputValue ? '' : value);
       setAttachments(value => value.filter(file => !attachments.includes(file)));
       setMentionedUsers(value => value.filter(user => !mentionedUsers.includes(user)));
-    };
-    const uploadAttachments = async (files: File[], conversationId?: number | null) => {
-      if (!files.length) return [];
-      let spaceId = effectiveSpaceId;
-      if (conversationSpace) {
-        spaceId = await conversationSpace.ensureSpace();
-        conversationSpace.assertActive();
-      } else if (conversationId) {
-        const response = await apiClient.get<{ data: { space_id: number | null } }>(`/chat/conversations/${conversationId}`);
-        spaceId = response.data.space_id ?? undefined;
-      }
-      if (!spaceId) throw new Error(t('aiChat.ui.attachmentSpaceUnknown'));
-      const missing = files.filter(file => !uploadedFiles.current.get(file)?.has(spaceId));
-      if (missing.length) {
-        const response = await filesApi.upload(missing, { spaceId });
-        const uploaded = Array.isArray(response) ? response : [response];
-        if (uploaded.length !== missing.length || uploaded.some(file => !file?.url)) {
-          throw new Error(t('aiChat.ui.attachmentUploadFailed'));
-        }
-        missing.forEach((file, index) => {
-          const cache = uploadedFiles.current.get(file) ?? new Map();
-          cache.set(spaceId, { id: uploaded[index].id, name: file.name, type: file.type, size: file.size, url: uploaded[index].url });
-          uploadedFiles.current.set(file, cache);
-        });
-      }
-      return files.map(file => uploadedFiles.current.get(file)!.get(spaceId)!);
     };
     try {
       const ensuredId = await conversationSpace?.ensureConversation();
@@ -281,6 +318,9 @@ export function useEventHandlers(params: UseEventHandlersParams) {
             ...(rowAtts?.map(r => ({ name: r.name, type: r.type, size: r.size, rowReference: r.rowReference })) || []),
           ];
 
+          if (moveQueue.length > 0 && !await performMoves(moveQueue, targetConvId)) return;
+          conversationSpace?.assertActive();
+
           // Set processing state for fast polling
           if (agentMode === 'agent' && hasOtherContent) setIsAgentProcessing?.(true);
 
@@ -297,26 +337,24 @@ export function useEventHandlers(params: UseEventHandlersParams) {
             setReplyTo?.(null);
           }
 
-          // ADR-0031 P5: physical move via API (after target conv is ensured).
-          if (moveQueue.length > 0 && targetConvId) {
-            await performMoves(moveQueue, targetConvId);
-          }
-
           // Refresh conversations list
           loadConversations?.();
         } else {
           // Fallback: use old path. Same reason for forwarding boundRows[0] as Variant B above.
           const convBound = boundRows[0];
           const convBoundPayload = convBound ? { table_id: convBound.table_id, row_id: convBound.row_id } : undefined;
-          if (hasOtherContent) {
-            const uploaded = await uploadAttachments(files, ensuredId ?? currentConversationId);
+          const targetConvId = ensuredId ?? currentConversationId;
+          const uploaded = hasOtherContent ? await uploadAttachments(files, targetConvId) : [];
+          conversationSpace?.assertActive();
+          if (moveQueue.length > 0) {
+            if (!targetConvId) throw new Error(t('aiChat.ui.moveFailed'));
+            if (!await performMoves(moveQueue, targetConvId)) return;
             conversationSpace?.assertActive();
+          }
+          if (hasOtherContent) {
             await sendMessage(trimmed, undefined, undefined, mentions, agentMode === 'agent', undefined, undefined, [...forwardedAttachments, ...uploaded, ...(rowAtts ?? [])], convBoundPayload, replyTo || undefined);
             clearSentDraft();
             setReplyTo?.(null);
-          }
-          if (moveQueue.length > 0 && currentConversationId) {
-            await performMoves(moveQueue, currentConversationId);
           }
         }
         return;
@@ -336,6 +374,8 @@ export function useEventHandlers(params: UseEventHandlersParams) {
         const rowRefs = messageBoundRows.map(boundRowToAttachment);
         const allAtts = [...forwardedAttachments, ...(uploadedAtts || []), ...rowRefs];
         scrollToBottom?.();
+        if (moveQueue.length > 0 && !await performMoves(moveQueue, convId!)) return;
+        conversationSpace?.assertActive();
         if (hasOtherContent) {
           await sendUserMessageMutation.mutateAsync({
             conversationId: convId!, content: trimmed,
@@ -347,10 +387,6 @@ export function useEventHandlers(params: UseEventHandlersParams) {
           clearSentDraft();
           setReplyTo?.(null);
         }
-        // ADR-0031 P5: physical move via API.
-        if (moveQueue.length > 0 && convId) {
-          await performMoves(moveQueue, convId);
-        }
         return;
       }
       if (!currentAgent && !chatPartner) setLocalError(t('aiChat.ui.chooseChatPartner'));
@@ -360,7 +396,7 @@ export function useEventHandlers(params: UseEventHandlersParams) {
       logger.error('[Chat v2] Error sending message:', err);
       setLocalError(typeof msg === 'string' ? msg : t('aiChat.ui.sendMessageFailed'));
     } finally { isSendingRef.current = false; }
-  }, [t]);
+  }, [performMoves, t, uploadAttachments]);
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const { setAttachments } = paramsRef.current;
@@ -399,5 +435,5 @@ export function useEventHandlers(params: UseEventHandlersParams) {
     setInputValue(prev => prev ? `${prev}\n${prefix}${status} ${info.lineText}` : `${prefix}${status} ${info.lineText}`);
   }, []);
 
-  return { handleSubmit, handleFileSelect, handleDrop, handleAgentSelect, handleCheckboxClick };
+  return { handleSubmit, attachStoredFile, uploadAttachments, handleFileSelect, handleDrop, handleAgentSelect, handleCheckboxClick };
 }

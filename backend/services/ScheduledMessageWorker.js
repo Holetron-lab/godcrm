@@ -3,11 +3,9 @@ import {
 } from '../database/connection.js';
 import { apiLogger } from '../utils/logger.js';
 import { executeAgentResponse } from '../routes/v3/chat/chatAgentExecution.js';
-import {
-  getAutoRespondAgents, shouldAutoRespondWithAI, getDefaultAgentForConversation,
-} from '../routes/v3/chat/chatAgentAutoRespond.js';
+import { getAutoRespondAgents } from '../routes/v3/chat/chatAgentAutoRespond.js';
 import { conversationLock, parseInvocationMentions } from '../routes/v3/chat/chatShared.js';
-import { resolveMentionedUser, resolveAgentUser } from '../routes/v3/chat/chatAgentHelpers.js';
+import { resolveMentionedUser } from '../routes/v3/chat/chatAgentHelpers.js';
 import {
   dispatchInvocationsFromContent, hasInvocationTokens,
 } from './chat/invocation-dispatcher.js';
@@ -253,24 +251,12 @@ async function triggerScheduledAgents(row, messageId, scheduleReplyCheck) {
       executeAgentResponse(Number(conversationId), agent, senderId, { message_content: content, trigger_message_id: messageId })
     );
   }
-  if (autoRespondAgents.length > 0) return;
-
-  if (await shouldAutoRespondWithAI(Number(conversationId), senderId)) {
-    const defaultAgent = await getDefaultAgentForConversation(Number(conversationId));
-    if (defaultAgent) {
-      await conversationLock.withLock(Number(conversationId), () =>
-        executeAgentResponse(Number(conversationId), defaultAgent, senderId, { message_content: content, trigger_message_id: messageId })
-      );
-    }
-  }
 }
 
 async function resolveExpectedReplyAgent(content, spaceId) {
   for (const slug of new Set(parseInvocationMentions(content))) {
-    const resolved = await resolveMentionedUser(slug);
-    const agent = resolved?.isAgent
-      ? resolved.user
-      : (!resolved ? await resolveAgentUser(slug, spaceId) : null);
+    const resolved = await resolveMentionedUser(slug, spaceId);
+    const agent = resolved?.isAgent ? resolved.user : null;
     const agentRowId = agent?.managed_by_agent_row_id || agent?._agentConfig?.row_id;
     if (agentRowId) return Number(agentRowId);
   }

@@ -43,7 +43,7 @@ it('uploads to the conversation space and reuses the upload after a failed send'
   expect(p.setAttachments).not.toHaveBeenCalled();
   await act(() => result.current.handleSubmit());
   expect(filesApi.upload).toHaveBeenCalledTimes(1);
-  expect(filesApi.upload).toHaveBeenCalledWith([file], { spaceId: 11 });
+  expect(filesApi.upload).toHaveBeenCalledWith([file], { spaceId: 11, conversationId: 44 });
   expect(p.sendUserMessageMutation.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'edited transcript', attachments: [expect.objectContaining({ url: '/uploads/voice.webm' })] }));
   expect(p.setAttachments).toHaveBeenCalledOnce();
 });
